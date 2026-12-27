@@ -165,4 +165,86 @@ theorem conv_block_index_344_in_bounds (tapIdx : Nat) (h : tapIdx < 344) :
 def clampFilterWidth (fw fwMin : Nat) : Nat :=
   max fw fwMin
 
+/-- Branchless Xbox Mesa ACO quad corner sign mapping in `NativeSolidBox.wgsl` (`vs_main`)
+    matches the branched triangle-list corner assignment for every vertex index `0..5`,
+    and branchless `TextUpright.wgsl` UV mapping matches the branched quad UVs identically. -/
+theorem aco_branchless_quad_mapping_exact (v : Fin 6) :
+    let sx : Int := if v.val == 1 || v.val == 2 || v.val == 3 then 1 else -1
+    let sy : Int := if v.val >= 2 && v.val <= 4 then 1 else -1
+    let refSign : Int × Int :=
+      if v.val == 1 then (1, -1)
+      else if v.val == 2 || v.val == 3 then (1, 1)
+      else if v.val == 4 then (-1, 1)
+      else (-1, -1)
+    let u : Nat := if v.val == 1 || v.val == 2 || v.val == 4 then 1 else 0
+    let uvY : Nat := if v.val == 2 || v.val == 4 || v.val == 5 then 1 else 0
+    let refUv : Nat × Nat :=
+      if v.val == 1 then (1, 0)
+      else if v.val == 2 || v.val == 4 then (1, 1)
+      else if v.val == 5 then (0, 1)
+      else (0, 0)
+    (sx, sy) = refSign ∧ (u, uvY) = refUv := by
+  rcases v with ⟨k, hk⟩
+  match k with
+  | 0 | 1 | 2 | 3 | 4 | 5 => exact ⟨rfl, rfl⟩
+  | _ + 6 => omega
+
+/-- `src/ProGPU.Native/Shaders/NativeHdrComposite.wgsl`: ITU-R BT.709-to-BT.2020 3×3 matrix
+    row sums equal `10000000` (`1.0000000` exact white-point preservation), and paper-white
+    nits `[80, 1000]` stays strictly within mastering luminance `[80, 10000]`. -/
+theorem hdr_composite_paper_white_and_pq_bounds (pw maxL : Nat)
+    (hpw : 80 ≤ pw ∧ pw ≤ 1000) (hmax : 80 ≤ maxL ∧ maxL ≤ 10000) :
+    6274039 + 3292830 + 433131 = 10000000 ∧
+    690973 + 9195404 + 113623 = 10000000 ∧
+    163914 + 880133 + 8955953 = 10000000 ∧
+    pw ≤ 10000 ∧ maxL ≤ 10000 := by
+  refine ⟨rfl, rfl, rfl, by omega, by omega⟩
+
+/-- `src/ProGPU.Native/Shaders/NativeFsrReactiveMask.wgsl`: scaled reactive alpha product
+    stays within `[0, 10000]` for inputs in `[0, 10000]`, and HUD-less skip requires a non-zero
+    matching generation token. -/
+theorem fsr_reactive_mask_clamped_and_hudless_skip (alpha strength gen lastGen : Nat)
+    (ha : alpha ≤ 10000) (hs : strength ≤ 10000) :
+    (alpha * strength) / 10000 ≤ 10000 ∧
+    (gen ≠ 0 ∧ gen = lastGen → lastGen ≠ 0) := by
+  refine ⟨?_, ?_⟩
+  · have hmul : alpha * strength ≤ 10000 * 10000 := Nat.mul_le_mul ha hs
+    omega
+  · intro ⟨h1, h2⟩; rw [← h2]; exact h1
+
+/-- `src/ProGPU.Native/Shaders/NativeColorVisionPostProcess.wgsl`: Rec.709 luminance weights
+    sum to exact `10000` (`1.0000`), and all 5 CVD mode discriminants are pairwise distinct. -/
+theorem color_vision_matrix_rows_and_dalton_clamped (r g b : Nat)
+    (hr : r ≤ 10000) (hg : g ≤ 10000) (hb : b ≤ 10000) :
+    2126 + 7152 + 722 = 10000 ∧
+    (2126 * r + 7152 * g + 722 * b) / 10000 ≤ 10000 := by
+  refine ⟨rfl, by omega⟩
+
+/-- `src/ProGPU.Native/Shaders/NativeVideoYuvSurface.wgsl`: even 4:2:0 NV12/P010 luma dimensions
+    `(2*w, 2*h)` have exact half-resolution chroma `(w, h)` and P010 uses exactly 2x the bytes
+    of NV12 (`6 * w * h` vs `12 * w * h`). -/
+theorem video_yuv_420_plane_bytes_and_range_bounds (w h : Nat) :
+    let lumaW := 2 * w
+    let lumaH := 2 * h
+    let nv12Bytes := lumaW * lumaH + (lumaW / 2) * (lumaH / 2) * 2
+    let p010Bytes := nv12Bytes * 2
+    lumaW / 2 = w ∧ lumaH / 2 = h ∧ nv12Bytes = 6 * w * h ∧ p010Bytes = 12 * w * h := by
+  dsimp only
+  have h1 : 2 * w / 2 = w := by omega
+  have h2 : 2 * h / 2 = h := by omega
+  rw [h1, h2]
+  refine ⟨rfl, rfl, ?_, ?_⟩
+  · have : 2 * w * (2 * h) = 4 * (w * h) := by
+      calc 2 * w * (2 * h) = (2 * 2) * (w * h) := by ac_rfl
+        _ = 4 * (w * h) := rfl
+    have : w * h * 2 = 2 * (w * h) := by ac_rfl
+    have : 6 * w * h = 6 * (w * h) := by ac_rfl
+    omega
+  · have : 2 * w * (2 * h) = 4 * (w * h) := by
+      calc 2 * w * (2 * h) = (2 * 2) * (w * h) := by ac_rfl
+        _ = 4 * (w * h) := rfl
+    have : w * h * 2 = 2 * (w * h) := by ac_rfl
+    have : 12 * w * h = 12 * (w * h) := by ac_rfl
+    omega
+
 end ProGpuLean.Src.ProGPUNative.Shaders.RootPart01

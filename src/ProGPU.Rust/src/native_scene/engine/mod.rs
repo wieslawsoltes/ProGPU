@@ -13,16 +13,30 @@
 //!   `DAMAGE_RECT` band rendering, `set_present_copy` encoder fusion, retained group-tree deltas,
 //!   and GPU `NativeLayerEffects` (`NativeLayerEffect*.wgsl`).
 
+pub mod asd;
 mod atlas;
 mod compiler;
 mod draw_bounds;
+pub mod hdr;
 pub mod layer_effects_gpu;
 mod pipelines;
 mod range_upload;
 mod records;
+pub mod rhi;
 mod stream;
+pub mod video;
 
+pub use asd::{
+    ASD_SCHEMA_VERSION, ASD_SODB_MAGIC, AcoShaderAudit, CLOSED_PSO_FAMILY_COUNT, COOKED_PACK_MAGIC,
+    CookedShaderFormat, DX12_PIPELINE_LIB_MAGIC, SodbPsoEntry, audit_wgsl_for_aco,
+    decode_asd_archive, encode_asd_archive, enumerate_closed_pso_matrix,
+};
 pub use compiler::NativeExternalImageView;
+pub use hdr::{
+    ColorVisionMode, ColorVisionOptions, FsrUpscaleMode, HdrColorSpace, HdrCompositeMode,
+    HdrOptions, UpscaleOptions, apply_color_vision_rgb, bt709_to_bt2020, linear_nits_to_st2084_pq,
+    scrgb_from_srgb_nits, srgb_to_linear,
+};
 pub use layer_effects_gpu::{
     LAYER_EFFECT_MAX_KERNEL_SIDE, LAYER_EFFECT_MAX_LIGHTS, LAYER_EFFECT_MAX_PROGRAM_IMAGES,
     LayerColorMatrixParams, LayerCompositeParams, LayerConvolutionParams, LayerEffectTarget,
@@ -33,7 +47,16 @@ pub use pipelines::{
     NativeFrameCounters, NativePipelineRecordInfo, NativePrewarmStatus, ShaderModuleFactory,
     SharedPipelineCache,
 };
+pub use rhi::{
+    ExternalCommandBackend, FrameAllocStats, MemoryBudgetOptions, ProfilerBackend,
+    ProfilerMarkerEvent, RHI_DEFAULT_RING_BYTES_PER_FRAME, RHI_MAX_FRAMES_IN_FLIGHT,
+    RHI_MIN_UPLOAD_ALIGNMENT, ResourceBarrierTracker, RingSlice, TrackedBarrier, UploadRingArena,
+};
 pub use stream::{NativeGroupDeltaMetrics, NativeGroupInfo};
+pub use video::{
+    VideoColorMatrix, VideoPixelFormat, VideoSurfaceDescriptor, VideoTransferFunction,
+    st2084_pq_to_linear_nits, ycbcr_to_rgb,
+};
 
 use atlas::{GlyphAtlas, ImageTextureCache, PathAtlas, build_texture_bind_group};
 use compiler::{CompiledLayerEffect, CompiledOp, CompilerScratch, EncodedDraw, ScissorRect};

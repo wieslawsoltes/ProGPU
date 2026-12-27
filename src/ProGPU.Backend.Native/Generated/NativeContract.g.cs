@@ -1206,4 +1206,90 @@ internal static unsafe partial class NativeMethods
         internal SceneShaderAffineFrame Frame;
         internal SceneShaderEffect Program;
     }
+
+    // Native source: progpu_native_memory_budget_options.
+    [StructLayout(LayoutKind.Sequential)]
+    internal partial struct MemoryBudgetOptions
+    {
+        internal uint StructSize;
+        internal uint Flags;
+        internal ulong MaxGpuBytes;
+        internal ulong MaxStagingBytes;
+        internal ulong SuspendTargetBytes;
+    }
+
+    // Native source: progpu_native_frame_alloc_stats.
+    [StructLayout(LayoutKind.Sequential)]
+    internal partial struct FrameAllocStats
+    {
+        internal uint StructSize;
+        internal uint ZeroAllocEnabled;
+        internal ulong SteadyStateFrames;
+        internal ulong HeapAllocsLastFrame;
+        internal ulong HeapAllocsTotal;
+        internal ulong RingBufferCapacityBytes;
+        internal ulong RingBufferPeakBytes;
+        internal uint RingSlotCount;
+        internal uint ActiveRingSlot;
+    }
+
+    // Native source: progpu_native_hdr_options.
+    [StructLayout(LayoutKind.Sequential)]
+    internal partial struct HdrOptions
+    {
+        internal uint StructSize;
+        internal uint ColorSpace;
+        internal uint CompositeMode;
+        internal float PaperWhiteNits;
+        internal float MaxLuminanceNits;
+        internal float MinLuminanceNits;
+        internal float SdrWhiteScaleOverride;
+        internal uint Flags;
+    }
+
+    // Native source: progpu_native_upscale_options.
+    [StructLayout(LayoutKind.Sequential)]
+    internal partial struct UpscaleOptions
+    {
+        internal uint StructSize;
+        internal uint Mode;
+        internal uint EmitReactiveMask;
+        internal uint SkipCleanFrames;
+        internal uint PreserveUpscaledTarget;
+        internal float ReactiveMaskStrength;
+        internal ulong HudLayerGeneration;
+        internal ulong Reserved;
+    }
+
+    // Native source: progpu_native_color_vision_options.
+    [StructLayout(LayoutKind.Sequential)]
+    internal partial struct ColorVisionOptions
+    {
+        internal uint StructSize;
+        internal uint Mode;
+        internal uint Simulate;
+        internal float Severity;
+        internal uint Flags;
+    }
+
+    // Native source: progpu_native_video_surface_desc.
+    [StructLayout(LayoutKind.Sequential)]
+    internal partial struct VideoSurfaceDesc
+    {
+        internal uint StructSize;
+        internal uint PixelFormat;
+        internal uint ColorMatrix;
+        internal uint TransferFunction;
+        internal uint FullRange;
+        internal uint Width;
+        internal uint Height;
+        internal uint Flags;
+        internal float MaxCllNits;
+        internal float MaxFallNits;
+        internal ulong ResourceId;
+        internal ulong Generation;
+        internal ulong SharedHandleOrFd;
+        internal ulong YPlaneHandle;
+        internal ulong UvPlaneHandle;
+    }
 }
