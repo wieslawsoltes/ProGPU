@@ -1,3 +1,4 @@
+#include "progpu_native_arabic_actions_internal.hpp"
 #include "progpu_native_open_type_complex_internal.hpp"
 
 #include <algorithm>
@@ -18,7 +19,9 @@ constexpr std::uint8_t use_virama_terminated = 0U;
 constexpr std::uint8_t use_sakot_terminated = 1U;
 constexpr std::uint8_t use_standard = 2U;
 constexpr std::uint8_t use_symbol = 5U;
+constexpr std::uint8_t use_hieroglyph = 6U;
 constexpr std::uint8_t use_broken = 7U;
+constexpr std::uint8_t use_non_cluster = 8U;
 
 constexpr std::uint8_t use_base = 1U;
 constexpr std::uint8_t use_cgj = 6U;
@@ -189,6 +192,72 @@ void reorder_syllable(
     }
 }
 
+// In a joining script the letters decide the form. It arrives in the four top
+// flags, which this engine uses for other things, so it moves to its features.
+void move_joining_forms(std::span<shaping_glyph> glyphs) noexcept {
+    for (auto& glyph : glyphs) {
+        std::uint8_t feature = 0U;
+        switch (detail::get_arabic_action(glyph)) {
+            case open_type_arabic_action::isolated:
+                feature = use_isolated_feature;
+                break;
+            case open_type_arabic_action::initial:
+                feature = use_initial_feature;
+                break;
+            case open_type_arabic_action::medial:
+                feature = use_medial_feature;
+                break;
+            case open_type_arabic_action::final:
+                feature = use_final_feature;
+                break;
+            default:
+                break;
+        }
+        detail::clear_arabic_actions(std::span{&glyph, 1U});
+        if (feature != 0U) add_feature(glyph, feature);
+    }
+}
+
+// In the other scripts a syllable is isolated, or the first, a middle or the
+// last one of a row of syllables.
+void assign_syllable_forms(std::span<shaping_glyph> glyphs) noexcept {
+    std::size_t previous_start = 0U;
+    std::uint8_t previous = 0U;
+    const auto assign = [&](std::size_t start, std::size_t end,
+                            std::uint8_t feature) noexcept {
+        constexpr std::uint8_t forms = use_isolated_feature |
+            use_initial_feature | use_medial_feature | use_final_feature;
+        for (std::size_t index = start; index < end; ++index) {
+            const auto other = static_cast<std::uint8_t>(
+                get_field(glyphs[index], feature_mask, feature_shift) &
+                ~forms);
+            set_field(glyphs[index], feature_mask, feature_shift,
+                static_cast<std::uint8_t>(other | feature));
+        }
+    };
+    for (std::size_t start = 0U; start < glyphs.size();) {
+        const auto current = syllable(glyphs[start]);
+        std::size_t end = start + 1U;
+        while (end < glyphs.size() && syllable(glyphs[end]) == current) {
+            ++end;
+        }
+        const auto type = static_cast<std::uint8_t>(current & 0x0FU);
+        if (type == use_hieroglyph || type == use_non_cluster) {
+            previous = 0U;
+        } else {
+            const bool joins = previous != 0U;
+            if (joins) {
+                assign(previous_start, start, previous == use_final_feature
+                    ? use_medial_feature : use_initial_feature);
+            }
+            previous = joins ? use_final_feature : use_isolated_feature;
+            assign(start, end, previous);
+        }
+        previous_start = start;
+        start = end;
+    }
+}
+
 } // namespace
 
 bool try_prepare_use(
@@ -199,6 +268,7 @@ bool try_prepare_use(
     std::span<std::uint8_t> category_scratch,
     std::span<std::uint8_t> syllable_scratch,
     std::span<std::uint32_t> index_scratch,
+    bool joining,
     font_error* error) noexcept {
     static_cast<void>(font);
     static_cast<void>(buffer_flags);
@@ -265,9 +335,14 @@ bool try_prepare_use(
             ? 1U
             : std::min<std::uint32_t>(3U, end - start);
         for (std::uint32_t index = start; index < start + limit; ++index) {
-            add_feature(glyph_storage[index], 1U);
+            add_feature(glyph_storage[index], use_repha_feature);
         }
         start = end;
+    }
+    if (joining) {
+        move_joining_forms(glyph_storage.first(glyph_count));
+    } else {
+        assign_syllable_forms(glyph_storage.first(glyph_count));
     }
 
     set_error(error, font_error::none);
@@ -282,7 +357,8 @@ void record_use_repha(std::span<shaping_glyph> glyphs) noexcept {
             ++end;
         }
         for (std::size_t index = start; index < end &&
-             (get_field(glyphs[index], feature_mask, feature_shift) & 1U) != 0U;
+             (get_field(glyphs[index], feature_mask, feature_shift) &
+                 use_repha_feature) != 0U;
              ++index) {
             if (substituted(glyphs[index])) {
                 set_category(glyphs[index], use_repha);

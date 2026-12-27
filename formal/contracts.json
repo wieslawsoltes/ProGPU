@@ -177,6 +177,36 @@
       "law": "ProGpuLean.Src.ProGPUBackend.ShadersPart05.halfplane_i32_no_overflow"
     },
     {
+      "id": "src.pro_gpu_backend.pro_gpu_backend_cubic_part_crossing_direction",
+      "file": "src/ProGPU.Backend/Shaders/PathRasterizerCommon.wgsl",
+      "pattern": "select\\(-1, 1, startBelow\\)\\);",
+      "law": "ProGpuLean.Src.ProGPUBackend.ShadersPart05.cubic_row_winding_depends_only_on_ends"
+    },
+    {
+      "id": "src.pro_gpu_backend.pro_gpu_backend_cubic_part_shares_end",
+      "file": "src/ProGPU.Backend/Shaders/PathRasterizerCommon.wgsl",
+      "pattern": "startBelow = endBelow;",
+      "law": "ProGpuLean.Src.ProGPUBackend.ShadersPart05.cubic_row_winding_depends_only_on_ends"
+    },
+    {
+      "id": "src.pro_gpu_backend.pro_gpu_backend_cubic_part_side_test",
+      "file": "src/ProGPU.Backend/Shaders/PathRasterizerCommon.wgsl",
+      "pattern": "if \\(startBelow != endBelow\\) \\{",
+      "law": "ProGpuLean.Src.ProGPUBackend.ShadersPart05.cubic_row_winding_depends_only_on_ends"
+    },
+    {
+      "id": "src.pro_gpu_backend.pro_gpu_backend_cubic_three_parts",
+      "file": "src/ProGPU.Backend/Shaders/PathRasterizerCommon.wgsl",
+      "pattern": "for \\(var part = 0u; part < 3u; part = part \\+ 1u\\) \\{",
+      "law": "ProGpuLean.Src.ProGPUBackend.ShadersPart05.cubic_row_winding_depends_only_on_ends"
+    },
+    {
+      "id": "src.pro_gpu_tests.pro_gpu_tests_curve_crossing_raster_tests",
+      "file": "src/ProGPU.Tests/CurveCrossingRasterTests.cs",
+      "pattern": "private static void AssertClosed\\(byte\\[\\] coverage, List<float> starts\\)",
+      "law": "ProGpuLean.Src.ProGPUTests.RootFilesPart17.curve_crossing_raster_tests_closed_contour_leaves_no_winding"
+    },
+    {
       "id": "src.pro_gpu_backend.pro_gpu_backend_rgb_fir5",
       "file": "src/ProGPU.Backend/Shaders/GlyphRgbRasterizer.wgsl",
       "pattern": "208u\\s*\\*\\s*center\\s*\\+\\s*24u\\s*\\*\\s*before\\s*\\+\\s*24u\\s*\\*\\s*after\\s*\\+\\s*128u",
@@ -2186,6 +2216,12 @@
       "file": "src/ProGPU.Backend/CocoaNativePopupWindow.Input.cs",
       "law": "ProGpuLean.Src.ProGPUBackend.RootFilesPart01.cocoa_native_popup_window_input_lifecycle_close_fail_closed",
       "pattern": "private\\ sealed\\ class\\ OwnedInputRegistration\\(nint\\ panel,\\ nint\\ view,\\ CocoaPopupInputQueue\\ input\\)\\ :\\ IDisposable"
+    },
+    {
+      "id": "src.pro_gpu_backend.cocoa_native_popup_window_owned_frame_constraint",
+      "file": "src/ProGPU.Backend/CocoaNativePopupWindow.Input.cs",
+      "law": "ProGpuLean.Src.ProGPUBackend.RootFilesPart01.cocoa_native_popup_window_input_owned_frame_constraint_keeps_placed_frame",
+      "pattern": "Selector\\(\"constrainFrameRect:toScreen:\\\\0\"u8\\),\\s*\\(nint\\)OwnedConstrainFrameCallback[\\s\\S]*?OwnedConstrainFrame\\(nint receiver, nint selector, CocoaMenuRect frame, nint screen\\) => frame;"
     },
     {
       "id": "src.pro_gpu_backend.pro_gpu_backend_cocoa_native_popup_window_owned_surface",
@@ -7651,7 +7687,7 @@
       "id": "src.backend.backend_progpu_native_glyph_execution",
       "file": "src/ProGPU.Native/src/Backend/progpu_native_glyph_execution.cpp",
       "law": "ProGpuLean.Src.ProGPUNative.Backend.RootFilesPart02.progpu_native_glyph_execution_bounded_clamp_order_safe",
-      "pattern": "const\\ float\\ ratio\\ =\\ std::clamp\\("
+      "pattern": "float\\ cubic_root_between_cpu\\("
     },
     {
       "id": "src.backend.backend_progpu_native_glyph_outline_registry",
@@ -9307,7 +9343,7 @@
       "id": "src.native_scene.native_scene_roots",
       "file": "src/ProGPU.Rust/src/native_scene/engine_resources/glyph/cpu/roots.rs",
       "law": "ProGpuLean.Src.ProGPURust.NativeScene.EngineResourcesFilesPart01.engine_resources_glyph_cpu_roots_clamp_bounds_and_mono",
-      "pattern": "let\\ ratio\\ =\\ \\(\\-q\\ /\\ \\(2\\.0\\ \\*\\ \\(\\-p\\ \\*\\ p\\ \\*\\ p\\ /\\ 27\\.0\\)\\.sqrt\\(\\)\\)\\)\\.clamp\\(\\-1\\.0,\\ 1\\.0\\);"
+      "pattern": "pub\\(super\\)\\ fn\\ cubic_root_between\\("
     },
     {
       "id": "src.native_scene.native_scene_scan",
@@ -12230,6 +12266,102 @@
       "file": "src/ProGPU.Native/src/Text/Shaping/progpu_native_open_type_shaper.cpp",
       "law": "ProGpuLean.Src.ProGPUNative.Text.ShapingFilesPart02.shaping_progpu_native_open_type_shaper_discriminants_valid",
       "pattern": "enum\\ class\\ arabic_substitution_stage\\ :\\ std::uint8_t\\ \\{"
+    },
+    {
+      "id": "src.text.text_progpu_native_open_type_use_move_joining_forms",
+      "file": "src/ProGPU.Native/src/Text/Shaping/progpu_native_open_type_use.cpp",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.ShapingFilesPart02.shaping_progpu_native_open_type_use_positional_forms",
+      "pattern": "void move_joining_forms\\("
+    },
+    {
+      "id": "src.text.text_progpu_native_open_type_use_assign_syllable_forms",
+      "file": "src/ProGPU.Native/src/Text/Shaping/progpu_native_open_type_use.cpp",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.ShapingFilesPart02.shaping_progpu_native_open_type_use_positional_forms",
+      "pattern": "void assign_syllable_forms\\("
+    },
+    {
+      "id": "src.text.text_progpu_native_open_type_complex_internal_form_bits",
+      "file": "src/ProGPU.Native/src/Text/Shaping/progpu_native_open_type_complex_internal.hpp",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.ShapingFilesPart02.shaping_progpu_native_open_type_use_positional_forms",
+      "pattern": "inline constexpr std::uint8_t use_final_feature = 16U;"
+    },
+    {
+      "id": "src.text.text_progpu_native_open_type_shaper_use_form_masks",
+      "file": "src/ProGPU.Native/src/Text/Shaping/progpu_native_open_type_shaper.cpp",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.ShapingFilesPart02.shaping_progpu_native_open_type_use_positional_forms",
+      "pattern": "mask = complex_detail::use_final_feature;"
+    },
+    {
+      "id": "src.text.text_progpu_native_open_type_shaper_arabic_stages",
+      "file": "src/ProGPU.Native/src/Text/Shaping/progpu_native_open_type_shaper.cpp",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.ShapingFilesPart02.shaping_progpu_native_open_type_use_positional_forms",
+      "pattern": "const bool arabic_shaper = arabic_joining &&"
+    },
+    {
+      "id": "src.text.text_rust_use_move_joining_forms",
+      "file": "src/ProGPU.Rust/src/text/native_pipeline/complex/use_shaper.rs",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.ShapingFilesPart02.shaping_progpu_native_open_type_use_positional_forms",
+      "pattern": "fn move_joining_forms\\("
+    },
+    {
+      "id": "src.text.text_rust_use_assign_syllable_forms",
+      "file": "src/ProGPU.Rust/src/text/native_pipeline/complex/use_shaper.rs",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.ShapingFilesPart02.shaping_progpu_native_open_type_use_positional_forms",
+      "pattern": "fn assign_syllable_forms\\("
+    },
+    {
+      "id": "src.text.text_rust_use_form_masks",
+      "file": "src/ProGPU.Rust/src/text/native_pipeline/complex/stages.rs",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.ShapingFilesPart02.shaping_progpu_native_open_type_use_positional_forms",
+      "pattern": "\\(NativeComplexKind::Use, b\"fina\"\\) => 16,"
+    },
+    {
+      "id": "src.text.text_rust_route_arabic_stages",
+      "file": "src/ProGPU.Rust/src/text/native_pipeline/complex/route.rs",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.ShapingFilesPart02.shaping_progpu_native_open_type_use_positional_forms",
+      "pattern": "self\\.arabic_joining && self\\.complex != NativeComplexKind::Use"
+    },
+    {
+      "id": "src.text.text_rust_ordinary_stages_arabic_stages",
+      "file": "src/ProGPU.Rust/src/text/native_pipeline/complex/ordinary_stages.rs",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.ShapingFilesPart02.shaping_progpu_native_open_type_use_positional_forms",
+      "pattern": "let arabic = self\\.route\\.arabic_stages\\(\\);"
+    },
+    {
+      "id": "src.text.text_rust_run_use_joining_forms",
+      "file": "src/ProGPU.Rust/src/text/native_pipeline/complex/run.rs",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.ShapingFilesPart02.shaping_progpu_native_open_type_use_positional_forms",
+      "pattern": "use_shaper::prepare\\(&mut b, categories, syllables, indices, joins\\)\\?"
+    },
+    {
+      "id": "src.text.text_rust_native_device_arabic_stages",
+      "file": "src/ProGPU.Rust/src/text/native_pipeline/complex/native_device.rs",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.ShapingFilesPart02.shaping_progpu_native_open_type_use_positional_forms",
+      "pattern": "if shaper\\.route\\.arabic_stages\\(\\) \\{"
+    },
+    {
+      "id": "src.text.text_progpu_native_shaping_route_default_direction",
+      "file": "src/ProGPU.Native/src/Text/Shaping/progpu_native_shaping_route.cpp",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.ShapingFilesPart02.shaping_progpu_native_shaping_route_default_direction",
+      "pattern": "tag\\('g', 'a', 'r', 'a'\\), tag\\('s', 'i', 'd', 't'\\)\\};"
+    },
+    {
+      "id": "src.text.text_managed_shaper_default_direction",
+      "file": "src/ProGPU.Text/OpenTypeTextShaper.cs",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.ShapingFilesPart02.shaping_progpu_native_shaping_route_default_direction",
+      "pattern": "or \"chrs\" or \"yezi\" or \"ougr\" or \"gara\" or \"sidt\""
+    },
+    {
+      "id": "src.text.text_rust_native_route_default_direction",
+      "file": "src/ProGPU.Rust/src/text/native_pipeline/complex/route.rs",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.ShapingFilesPart02.shaping_progpu_native_shaping_route_default_direction",
+      "pattern": "else if RIGHT_TO_LEFT\\.contains\\(&script\\.bytes\\(\\)\\) \\{"
+    },
+    {
+      "id": "src.text.text_rust_managed_pipeline_default_direction",
+      "file": "src/ProGPU.Rust/src/text/managed_pipeline.rs",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.ShapingFilesPart02.shaping_progpu_native_shaping_route_default_direction",
+      "pattern": "if writes_right_to_left\\(&unicode_script\\) \\{"
     },
     {
       "id": "src.text.text_progpu_native_open_type_use",
@@ -17012,6 +17144,42 @@
       "file": "src/ProGPU.Backend/Shaders/ClipCompose.wgsl",
       "law": "ProGpuLean.Src.ProGPUBackend.ShadersPart04.clip_compose_alpha_bounded",
       "pattern": "fn\\ vs_path\\(input:\\ ClipVertexInput\\)\\ \\->\\ ClipVertexOutput\\ \\{"
+    },
+    {
+      "id": "src.pro_gpu_backend.pro_gpu_backend_glyph_cubic_part_crossing_wgsl",
+      "file": "src/ProGPU.Backend/Shaders/GlyphRasterizer.wgsl",
+      "pattern": "select\\(-1, 1, start_below\\),",
+      "law": "ProGpuLean.Src.ProGPUBackend.ShadersPart02.glyph_cubic_row_winding_depends_only_on_ends"
+    },
+    {
+      "id": "src.pro_gpu_backend.pro_gpu_backend_glyph_cubic_part_shares_end_wgsl",
+      "file": "src/ProGPU.Backend/Shaders/GlyphRasterizer.wgsl",
+      "pattern": "start_below = end_below;",
+      "law": "ProGpuLean.Src.ProGPUBackend.ShadersPart02.glyph_cubic_row_winding_depends_only_on_ends"
+    },
+    {
+      "id": "src.pro_gpu_backend.pro_gpu_backend_glyph_cubic_part_crossing_managed",
+      "file": "src/ProGPU.Text/GlyphAtlas.CpuRasterizer.cs",
+      "pattern": "bool endBelow = isLast \\? d\\.Y <= sampleY : CubicValueCpu\\(ky, end\\) <= 0f;",
+      "law": "ProGpuLean.Src.ProGPUBackend.ShadersPart02.glyph_cubic_row_winding_depends_only_on_ends"
+    },
+    {
+      "id": "src.pro_gpu_backend.pro_gpu_backend_glyph_cubic_part_crossing_native",
+      "file": "src/ProGPU.Native/src/Backend/progpu_native_glyph_execution.cpp",
+      "pattern": "visitor\\(cubic_value_cpu\\(kx, t\\), start_below \\? 1 : -1\\);",
+      "law": "ProGpuLean.Src.ProGPUBackend.ShadersPart02.glyph_cubic_row_winding_depends_only_on_ends"
+    },
+    {
+      "id": "src.pro_gpu_backend.pro_gpu_backend_glyph_cubic_part_crossing_rust",
+      "file": "src/ProGPU.Rust/src/native_scene/engine_resources/glyph/cpu/crossings.rs",
+      "pattern": "visitor\\(roots::cubic_value\\(kx, t\\), if start_below \\{ 1 \\} else \\{ -1 \\}\\);",
+      "law": "ProGpuLean.Src.ProGPUBackend.ShadersPart02.glyph_cubic_row_winding_depends_only_on_ends"
+    },
+    {
+      "id": "src.pro_gpu_tests.pro_gpu_tests_glyph_curve_crossing_raster_tests",
+      "file": "src/ProGPU.Tests/GlyphCurveCrossingRasterTests.cs",
+      "pattern": "private static void AssertClosed\\(byte\\[\\] coverage, List<float> starts\\)",
+      "law": "ProGpuLean.Src.ProGPUTests.RootFilesPart16.glyph_curve_crossing_raster_tests_closed_contour_leaves_no_winding"
     },
     {
       "id": "src.pro_gpu_backend.pro_gpu_backend_glyph_rasterizer",

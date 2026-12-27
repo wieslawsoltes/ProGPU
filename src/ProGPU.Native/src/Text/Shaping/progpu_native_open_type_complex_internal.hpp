@@ -18,6 +18,12 @@ inline constexpr std::uint32_t syllable_mask = 0x001FE000U;
 inline constexpr std::uint32_t syllable_shift = 13U;
 inline constexpr std::uint32_t feature_mask = 0x0FE00000U;
 inline constexpr std::uint32_t feature_shift = 21U;
+// The features of the Universal Shaping Engine that only some glyphs get.
+inline constexpr std::uint8_t use_repha_feature = 1U;
+inline constexpr std::uint8_t use_isolated_feature = 2U;
+inline constexpr std::uint8_t use_initial_feature = 4U;
+inline constexpr std::uint8_t use_medial_feature = 8U;
+inline constexpr std::uint8_t use_final_feature = 16U;
 inline constexpr std::uint32_t multiplied_mask = 0x20000000U;
 inline constexpr std::uint32_t ligated_mask = 0x40000000U;
 inline constexpr std::uint32_t substituted_mask = 0x80000000U;
@@ -175,6 +181,7 @@ bool try_prepare_use(
     std::span<std::uint8_t> category_scratch,
     std::span<std::uint8_t> syllable_scratch,
     std::span<std::uint32_t> index_scratch,
+    bool joining,
     font_error* error) noexcept;
 
 void record_use_repha(std::span<shaping_glyph> glyphs) noexcept;
