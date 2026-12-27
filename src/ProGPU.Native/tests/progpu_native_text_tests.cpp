@@ -1120,6 +1120,39 @@ void open_type_common_layout_views_are_borrowed_and_bounded() {
         malformed_layout, table, &error));
     require(!table.try_get_lookup(0U, lookup, &error));
     require(error == font_error::invalid_face && lookup.table.empty());
+
+    // A null LookupList offset is a table without lookups, not a broken face.
+    auto without_lookups = layout;
+    write_u16(without_lookups, 8U, 0U);
+    require(open_type_layout_table_view::try_create(
+        without_lookups, table, &error));
+    require(error == font_error::none && table.lookup_count() == 0U);
+    require(!table.try_get_lookup(0U, lookup, &error));
+    require(error == font_error::invalid_argument);
+    open_type_layout_table_view::lookup_selection_requirements selection{};
+    require(table.try_get_lookup_selection_requirements(
+        open_type_tag::from_chars('l', 'a', 't', 'n'), {}, {},
+        selection, &error));
+    require(error == font_error::none && selection.lookup_capacity == 0U);
+    // Null FeatureList and ScriptList offsets are empty lists as well.
+    write_u16(without_lookups, 6U, 0U);
+    require(open_type_layout_table_view::try_create(
+        without_lookups, table, &error));
+    require(table.try_get_lookup_selection_requirements(
+        open_type_tag::from_chars('l', 'a', 't', 'n'), {}, {},
+        selection, &error));
+    write_u16(without_lookups, 4U, 0U);
+    require(open_type_layout_table_view::try_create(
+        without_lookups, table, &error));
+    require(table.try_get_lookup_selection_requirements(
+        open_type_tag::from_chars('l', 'a', 't', 'n'), {}, {},
+        selection, &error));
+    require(error == font_error::none && selection.lookup_capacity == 0U);
+    // A LookupList beyond the end of the table stays malformed.
+    write_u16(without_lookups, 8U, 30U);
+    require(!open_type_layout_table_view::try_create(
+        without_lookups, table, &error));
+    require(error == font_error::invalid_face);
 }
 
 void open_type_gdef_classes_and_mark_sets_are_borrowed_and_bounded() {
@@ -1829,6 +1862,23 @@ void open_type_gsub_context_format3_applies_bounded_nested_lookups() {
         class_chaining, gsub, &error));
     glyphs = {shaping_glyph{1U}, shaping_glyph{5U}, shaping_glyph{7U}};
     count = 3U;
+    require(try_apply_open_type_gsub_lookup(
+        gsub, 0U, glyphs, count, {}, applied, &error));
+    require(applied && glyphs[1U].glyph_id == 12U);
+
+    // Null backtrack and lookahead class definitions put every glyph in class
+    // zero: this rule, which asks for class one before the glyph, never
+    // matches, and one that asks for class zero does.
+    write_u16(class_chaining, 32U, 0U);
+    write_u16(class_chaining, 36U, 0U);
+    glyphs = {shaping_glyph{1U}, shaping_glyph{5U}, shaping_glyph{7U}};
+    count = 3U;
+    require(try_apply_open_type_gsub_lookup(
+        gsub, 0U, glyphs, count, {}, applied, &error));
+    require(!applied && error == font_error::none &&
+        glyphs[1U].glyph_id == 5U);
+    write_u16(class_chaining, 80U, 0U);
+    write_u16(class_chaining, 86U, 0U);
     require(try_apply_open_type_gsub_lookup(
         gsub, 0U, glyphs, count, {}, applied, &error));
     require(applied && glyphs[1U].glyph_id == 12U);
@@ -13072,6 +13122,265 @@ void production_inter_variable_font_matches_fvar_axes() {
         untouched_points[0].y == 99.0F);
 }
 
+// SHA-256 (FIPS 180-4) of a downloaded file.
+std::array<std::uint8_t, 32U> sha256(std::span<const std::byte> data) {
+    constexpr std::array<std::uint32_t, 64U> k{
+        0x428a2f98U, 0x71374491U, 0xb5c0fbcfU, 0xe9b5dba5U, 0x3956c25bU,
+        0x59f111f1U, 0x923f82a4U, 0xab1c5ed5U, 0xd807aa98U, 0x12835b01U,
+        0x243185beU, 0x550c7dc3U, 0x72be5d74U, 0x80deb1feU, 0x9bdc06a7U,
+        0xc19bf174U, 0xe49b69c1U, 0xefbe4786U, 0x0fc19dc6U, 0x240ca1ccU,
+        0x2de92c6fU, 0x4a7484aaU, 0x5cb0a9dcU, 0x76f988daU, 0x983e5152U,
+        0xa831c66dU, 0xb00327c8U, 0xbf597fc7U, 0xc6e00bf3U, 0xd5a79147U,
+        0x06ca6351U, 0x14292967U, 0x27b70a85U, 0x2e1b2138U, 0x4d2c6dfcU,
+        0x53380d13U, 0x650a7354U, 0x766a0abbU, 0x81c2c92eU, 0x92722c85U,
+        0xa2bfe8a1U, 0xa81a664bU, 0xc24b8b70U, 0xc76c51a3U, 0xd192e819U,
+        0xd6990624U, 0xf40e3585U, 0x106aa070U, 0x19a4c116U, 0x1e376c08U,
+        0x2748774cU, 0x34b0bcb5U, 0x391c0cb3U, 0x4ed8aa4aU, 0x5b9cca4fU,
+        0x682e6ff3U, 0x748f82eeU, 0x78a5636fU, 0x84c87814U, 0x8cc70208U,
+        0x90befffaU, 0xa4506cebU, 0xbef9a3f7U, 0xc67178f2U};
+    std::array<std::uint32_t, 8U> state{
+        0x6a09e667U, 0xbb67ae85U, 0x3c6ef372U, 0xa54ff53aU,
+        0x510e527fU, 0x9b05688cU, 0x1f83d9abU, 0x5be0cd19U};
+    std::vector<std::uint8_t> message(data.size());
+    for (std::size_t index = 0U; index < data.size(); ++index) {
+        message[index] = std::to_integer<std::uint8_t>(data[index]);
+    }
+    message.push_back(0x80U);
+    while (message.size() % 64U != 56U) {
+        message.push_back(0U);
+    }
+    const std::uint64_t bits = static_cast<std::uint64_t>(data.size()) * 8U;
+    for (int shift = 56; shift >= 0; shift -= 8) {
+        message.push_back(static_cast<std::uint8_t>(bits >> shift));
+    }
+    for (std::size_t block = 0U; block < message.size(); block += 64U) {
+        std::array<std::uint32_t, 64U> w{};
+        for (std::size_t index = 0U; index < 16U; ++index) {
+            const std::size_t at = block + index * 4U;
+            w[index] = (static_cast<std::uint32_t>(message[at]) << 24U) |
+                (static_cast<std::uint32_t>(message[at + 1U]) << 16U) |
+                (static_cast<std::uint32_t>(message[at + 2U]) << 8U) |
+                static_cast<std::uint32_t>(message[at + 3U]);
+        }
+        for (std::size_t index = 16U; index < 64U; ++index) {
+            const std::uint32_t s0 = std::rotr(w[index - 15U], 7) ^
+                std::rotr(w[index - 15U], 18) ^ (w[index - 15U] >> 3U);
+            const std::uint32_t s1 = std::rotr(w[index - 2U], 17) ^
+                std::rotr(w[index - 2U], 19) ^ (w[index - 2U] >> 10U);
+            w[index] = w[index - 16U] + s0 + w[index - 7U] + s1;
+        }
+        std::array<std::uint32_t, 8U> v = state;
+        for (std::size_t index = 0U; index < 64U; ++index) {
+            const std::uint32_t s1 = std::rotr(v[4U], 6) ^
+                std::rotr(v[4U], 11) ^ std::rotr(v[4U], 25);
+            const std::uint32_t choice = (v[4U] & v[5U]) ^ (~v[4U] & v[6U]);
+            const std::uint32_t first =
+                v[7U] + s1 + choice + k[index] + w[index];
+            const std::uint32_t s0 = std::rotr(v[0U], 2) ^
+                std::rotr(v[0U], 13) ^ std::rotr(v[0U], 22);
+            const std::uint32_t majority =
+                (v[0U] & v[1U]) ^ (v[0U] & v[2U]) ^ (v[1U] & v[2U]);
+            v = {first + s0 + majority, v[0U], v[1U], v[2U],
+                v[3U] + first, v[4U], v[5U], v[6U]};
+        }
+        for (std::size_t index = 0U; index < 8U; ++index) {
+            state[index] += v[index];
+        }
+    }
+    std::array<std::uint8_t, 32U> digest{};
+    for (std::size_t index = 0U; index < 8U; ++index) {
+        for (std::size_t byte = 0U; byte < 4U; ++byte) {
+            digest[index * 4U + byte] = static_cast<std::uint8_t>(
+                state[index] >> (24U - byte * 8U));
+        }
+    }
+    return digest;
+}
+
+bool has_sha256(std::span<const std::byte> data, std::string_view hex) {
+    constexpr std::string_view digits = "0123456789abcdef";
+    const auto digest = sha256(data);
+    std::string actual{};
+    for (const std::uint8_t byte : digest) {
+        actual.push_back(digits[byte >> 4U]);
+        actual.push_back(digits[byte & 15U]);
+    }
+    return actual == hex;
+}
+
+bool try_read_file(
+    const std::filesystem::path& path,
+    std::vector<std::byte>& data) {
+    std::ifstream stream(path, std::ios::binary);
+    if (!stream.good()) {
+        return false;
+    }
+    const std::vector<char> source{
+        std::istreambuf_iterator<char>(stream),
+        std::istreambuf_iterator<char>()};
+    data.resize(source.size());
+    for (std::size_t index = 0U; index < source.size(); ++index) {
+        data[index] = static_cast<std::byte>(source[index]);
+    }
+    return true;
+}
+
+// A font of the Noto project (SIL Open Font License 1.1) from one commit of its
+// archived repository: a copy this machine already verified, or a download
+// with curl. False when it cannot be downloaded; a file with another SHA-256
+// fails the test. The managed tests keep the same files in the same folder.
+bool try_get_pinned_noto_font(
+    std::string_view file,
+    std::string_view sha256_hex,
+    std::vector<std::byte>& data) {
+    const std::filesystem::path directory =
+        std::filesystem::temp_directory_path() / "progpu-test-fonts";
+    const std::filesystem::path path =
+        directory / (std::string(sha256_hex) + "-" + std::string(file));
+    if (try_read_file(path, data) && has_sha256(data, sha256_hex)) {
+        return true;
+    }
+    std::filesystem::create_directories(directory);
+    const std::filesystem::path download =
+        directory / (std::string(sha256_hex) + "-" + std::string(file) +
+            ".native-download");
+    const std::string command =
+        "curl --silent --show-error --fail --location --max-time 60 "
+        "--output \"" + download.string() + "\" "
+        "\"https://raw.githubusercontent.com/notofonts/noto-fonts/"
+        "e5cd8aa735ff2194dd8fbd503b7cd0a5a4404deb/hinted/" +
+        std::string(file) + "\"";
+    if (std::system(command.c_str()) != 0 || !try_read_file(download, data)) {
+        return false;
+    }
+    require(has_sha256(data, sha256_hex));
+    std::filesystem::rename(download, path);
+    return true;
+}
+
+// Noto fonts with a null LookupList or FeatureList offset (Rejang, Phags-pa)
+// and with null class definitions in chained contexts (Lepcha). The expected
+// glyphs, advances and offsets are those of HarfBuzz 15.0.0.
+void noto_fonts_with_null_offsets_shape_like_the_reference() {
+    require(has_sha256(
+        std::as_bytes(std::span<const char>("abc", 3U)),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+    struct expected_glyph final {
+        std::uint32_t glyph_id;
+        std::int32_t advance_x;
+        std::int32_t offset_x;
+        std::int32_t offset_y;
+    };
+    struct sample final {
+        const char* file;
+        const char* sha256;
+        std::array<std::uint32_t, 5U> text;
+        std::array<expected_glyph, 5U> glyphs;
+    };
+    constexpr std::array samples{
+        sample{"NotoSansRejang-Regular.ttf",
+            "d4692c20ee33dadb2d1187dd2a6022e087dec011ccef869ab6553ff5771fb6fe",
+            {0xA93DU, 0xA94BU, 0xA931U, 0xA951U, 0xA93EU},
+            {{{18U, 651, 0, 0}, {32U, 0, -695, 29}, {6U, 458, 0, 0},
+                {38U, 0, -478, 0}, {19U, 709, 0, 0}}}},
+        sample{"NotoSansPhagsPa-Regular.ttf",
+            "dc6975773e7c2707d36cd1018ec1c93a396a19d68ae484360b551ec5157dac2d",
+            {0xA873U, 0xA84EU, 0xA865U, 0xA846U, 0xA854U},
+            {{{271U, 563, 0, 0}, {299U, 823, 0, 0}, {212U, 658, 0, 0},
+                {115U, 748, 0, 0}, {101U, 635, 0, 0}}}},
+        sample{"NotoSansLepcha-Regular.ttf",
+            "6019ed0497ddf6d07bd9310976e591898f46ea3f4a45782b6e3e901ab3a53bdc",
+            {0x1C1BU, 0x1C36U, 0x1C03U, 0x1C46U, 0x1C1CU},
+            {{{77U, 509, 0, 0}, {136U, 0, -244, 0}, {32U, 933, 0, 0},
+                {118U, 591, 0, 0}, {55U, 975, 0, 0}}}}};
+    // The features the managed shaper turns on by default.
+    constexpr std::array features{
+        open_type_tag::from_chars('l', 't', 'r', 'a'),
+        open_type_tag::from_chars('l', 't', 'r', 'm'),
+        open_type_tag::from_chars('r', 'v', 'r', 'n'),
+        open_type_tag::from_chars('f', 'r', 'a', 'c'),
+        open_type_tag::from_chars('n', 'u', 'm', 'r'),
+        open_type_tag::from_chars('d', 'n', 'o', 'm'),
+        open_type_tag::from_chars('c', 'c', 'm', 'p'),
+        open_type_tag::from_chars('l', 'o', 'c', 'l'),
+        open_type_tag::from_chars('i', 's', 'o', 'l'),
+        open_type_tag::from_chars('f', 'i', 'n', 'a'),
+        open_type_tag::from_chars('f', 'i', 'n', '2'),
+        open_type_tag::from_chars('f', 'i', 'n', '3'),
+        open_type_tag::from_chars('m', 'e', 'd', 'i'),
+        open_type_tag::from_chars('m', 'e', 'd', '2'),
+        open_type_tag::from_chars('i', 'n', 'i', 't'),
+        open_type_tag::from_chars('r', 'l', 'i', 'g'),
+        open_type_tag::from_chars('m', 'a', 'r', 'k'),
+        open_type_tag::from_chars('m', 'k', 'm', 'k'),
+        open_type_tag::from_chars('c', 'a', 'l', 't'),
+        open_type_tag::from_chars('c', 'l', 'i', 'g'),
+        open_type_tag::from_chars('c', 'u', 'r', 's'),
+        open_type_tag::from_chars('d', 'i', 's', 't'),
+        open_type_tag::from_chars('a', 'b', 'v', 'm'),
+        open_type_tag::from_chars('b', 'l', 'w', 'm'),
+        open_type_tag::from_chars('k', 'e', 'r', 'n'),
+        open_type_tag::from_chars('l', 'i', 'g', 'a'),
+        open_type_tag::from_chars('r', 'c', 'l', 't'),
+        open_type_tag::from_chars('r', 'a', 'n', 'd')};
+    for (const sample& item : samples) {
+        std::vector<std::byte> data{};
+        if (!try_get_pinned_noto_font(item.file, item.sha256, data)) {
+            std::fprintf(stderr,
+                "skipped noto_fonts_with_null_offsets_shape_like_the_"
+                "reference: %s could not be downloaded\n",
+                item.file);
+            return;
+        }
+        sfnt_font_view font{};
+        font_error error = font_error::none;
+        require(sfnt_font_view::try_create(data, 0U, font, &error));
+        std::array<unicode_scalar, 5U> input{};
+        for (std::uint32_t index = 0U; index < input.size(); ++index) {
+            input[index] = unicode_scalar{item.text[index], index, 1U};
+            input[index].script = get_unicode_script(item.text[index]);
+        }
+        auto options = open_type_shape_run_options{input[0U].script};
+        options.unicode_script = input[0U].script;
+        options.requested_features = features;
+        open_type_shape_run_requirements needs{};
+        require(try_get_open_type_shape_run_requirements(
+            font, input, options, needs, &error));
+        require(error == font_error::none);
+        std::vector<shaping_glyph> glyphs(needs.glyph_capacity);
+        std::vector<unicode_grapheme_cluster> graphemes(
+            needs.grapheme_capacity);
+        std::vector<std::uint16_t> gsub_lookups(needs.gsub_lookup_capacity);
+        std::vector<std::uint16_t> gpos_lookups(needs.gpos_lookup_capacity);
+        std::vector<shaping_attachment> attachments(needs.glyph_capacity);
+        std::vector<std::uint8_t> states(needs.glyph_capacity);
+        std::vector<open_type_arabic_action> actions(
+            needs.script_action_capacity);
+        std::vector<shaping_glyph_flags> flags(needs.script_action_capacity);
+        std::vector<std::uint8_t> categories(needs.complex_script_capacity);
+        std::vector<std::uint8_t> syllables(needs.complex_script_capacity);
+        std::vector<std::uint32_t> indices(
+            needs.complex_script_index_capacity);
+        std::vector<unicode_scalar> normalized(
+            needs.normalization_scalar_capacity);
+        open_type_shape_run_scratch scratch{
+            graphemes, gsub_lookups, gpos_lookups, attachments, states,
+            actions, categories, syllables, indices};
+        scratch.arabic_flags = flags;
+        scratch.normalization_scalars = normalized;
+        std::uint32_t count = 0U;
+        require(try_shape_open_type_run(
+            font, input, options, glyphs, scratch, count, &error));
+        require(error == font_error::none && count == item.glyphs.size());
+        for (std::uint32_t index = 0U; index < count; ++index) {
+            require(glyphs[index].glyph_id == item.glyphs[index].glyph_id &&
+                glyphs[index].advance_x == item.glyphs[index].advance_x &&
+                glyphs[index].offset_x == item.glyphs[index].offset_x &&
+                glyphs[index].offset_y == item.glyphs[index].offset_y);
+        }
+    }
+}
+
 void production_inter_shaping_is_stable_and_reusable() {
     std::ifstream stream(PROGPU_NATIVE_TEST_INTER_FONT, std::ios::binary);
     require(stream.good());
@@ -14750,6 +15059,7 @@ int main() {
     production_noto_cff1_container_matches_sfnt_glyph_count();
     production_inter_font_decodes_real_simple_outline();
     production_inter_variable_font_matches_fvar_axes();
+    noto_fonts_with_null_offsets_shape_like_the_reference();
     production_inter_shaping_is_stable_and_reusable();
     outline_weight_grows_contours_by_a_box();
     return 0;

@@ -558,4 +558,166 @@ public sealed class OpenTypeTextShaperTests
                 new OpenTypeFeatureSetting(tag, enabled ? 1 : 0)),
             _ => TextShapingOptions.WithFeatures(new OpenTypeFeatureSetting(tag, enabled ? 1 : 0))
         };
+
+    // A null offset in GSUB or GPOS says that the table is not there: a null list is empty, and a null class definition of a
+    // chained context puts every glyph in class zero. The offset is not the start of the parent table.
+    private const int NullOffsetScriptList = 10, NullOffsetFeatureList = 40, NullOffsetLookupList = 60, NullOffsetSubtable = 80;
+
+    [Theory]
+    [InlineData(4)]
+    [InlineData(6)]
+    [InlineData(8)]
+    public void NullLayoutListIsEmpty(int field)
+    {
+        byte[] gsub = CreateNullOffsetTable(lookupType: 1);
+        WriteNullOffsetSingleSubstitution(gsub);
+        Assert.Equal(new uint[] { 9, 2 }, ShapeNullOffsetTable(gsub));
+
+        WriteU16(gsub, field, 0);
+
+        Assert.Equal(new uint[] { 1, 2 }, ShapeNullOffsetTable(gsub));
+    }
+
+    [Fact]
+    public void FontWithoutTheRequestedScriptHasNoFeatures()
+    {
+        byte[] gsub = CreateNullOffsetTable(lookupType: 1, script: "grek");
+        WriteNullOffsetSingleSubstitution(gsub);
+
+        Assert.Equal(new uint[] { 1, 2 }, ShapeNullOffsetTable(gsub));
+    }
+
+    // "Glyph 1 before a glyph of the class is replaced": without a lookahead class definition, that class is zero.
+    [Theory]
+    [InlineData(0, 9)]
+    [InlineData(1, 1)]
+    public void NullChainedContextClassDefinitionPutsEveryGlyphInClassZero(int nextClass, uint first)
+    {
+        byte[] gsub = CreateNullOffsetTable(lookupType: 6);
+        const int input = NullOffsetSubtable + 16, coverage = input + 10, set = coverage + 6;
+        WriteU16s(gsub, NullOffsetSubtable, 2, coverage - NullOffsetSubtable, 0, input - NullOffsetSubtable, 0, 2, 0,
+            set - NullOffsetSubtable);
+        WriteU16s(gsub, input, 2, 1, 1, 1, 1); // glyph 1 has class 1
+        WriteU16s(gsub, coverage, 1, 1, 1);
+        WriteU16s(gsub, set, 1, 4, 0, 1, 1, nextClass, 1, 0, 1); // one rule: nothing before, itself, the next one; lookup 1
+        // Read as a class definition, the subtable itself would put glyph 2 in class 1.
+        int count = coverage - NullOffsetSubtable;
+        for (int range = 0; range < count; range++)
+        {
+            if (NullOffsetSubtable + 4 + range * 6 >= set + 18)
+            {
+                WriteU16s(gsub, NullOffsetSubtable + 4 + range * 6, 0, 0xFFFF, 1);
+            }
+        }
+
+        Assert.Equal(new[] { first, 2u }, ShapeNullOffsetTable(gsub));
+    }
+
+    // Noto fonts with a null LookupList or FeatureList offset (Rejang, Phags-pa) and with null class definitions in chained
+    // contexts (Lepcha), under the SIL Open Font License 1.1. They come from one commit of the archived Noto repository and are
+    // verified by SHA-256. Each glyph is its id, advance, x offset and y offset (up) in font units, as HarfBuzz 15.0.0 gives them.
+    [Theory]
+    [InlineData("NotoSansRejang-Regular.ttf", "d4692c20ee33dadb2d1187dd2a6022e087dec011ccef869ab6553ff5771fb6fe",
+        "\uA93D\uA94B\uA931\uA951\uA93E",
+        new[] { 18, 651, 0, 0, 32, 0, -695, 29, 6, 458, 0, 0, 38, 0, -478, 0, 19, 709, 0, 0 })]
+    [InlineData("NotoSansPhagsPa-Regular.ttf", "dc6975773e7c2707d36cd1018ec1c93a396a19d68ae484360b551ec5157dac2d",
+        "\uA873\uA84E\uA865\uA846\uA854",
+        new[] { 271, 563, 0, 0, 299, 823, 0, 0, 212, 658, 0, 0, 115, 748, 0, 0, 101, 635, 0, 0 })]
+    [InlineData("NotoSansLepcha-Regular.ttf", "6019ed0497ddf6d07bd9310976e591898f46ea3f4a45782b6e3e901ab3a53bdc",
+        "\u1C1B\u1C36\u1C03\u1C46\u1C1C",
+        new[] { 77, 509, 0, 0, 136, 0, -244, 0, 32, 933, 0, 0, 118, 591, 0, 0, 55, 975, 0, 0 })]
+    public async Task NotoFontWithNullOffsetsShapesLikeTheReference(string file, string sha256, string text, int[] expected)
+    {
+        var font = new TtfFont(await GetPinnedNotoFontAsync(file, sha256));
+
+        IReadOnlyList<ShapedGlyph> glyphs = OpenTypeTextShaper.Shape(text, font, font.UnitsPerEm);
+
+        var actual = new List<int>();
+        foreach (ShapedGlyph glyph in glyphs)
+        {
+            actual.Add(glyph.GlyphIndex);
+            actual.Add((int)MathF.Round(glyph.AdvanceX));
+            actual.Add((int)MathF.Round(glyph.OffsetX));
+            actual.Add(-(int)MathF.Round(glyph.OffsetY));
+        }
+        Assert.Equal(expected, actual);
+    }
+
+    private static readonly HttpClient s_pinnedNotoFontClient = new() { Timeout = TimeSpan.FromSeconds(60) };
+
+    // The font, from a copy this machine already verified or from the network. A download that fails or has another hash
+    // fails the test: the xunit version in use cannot report a test as skipped at run time.
+    private static async Task<byte[]> GetPinnedNotoFontAsync(string file, string sha256)
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "progpu-test-fonts");
+        string path = Path.Combine(directory, sha256 + "-" + file);
+        if (File.Exists(path))
+        {
+            byte[] cached = await File.ReadAllBytesAsync(path);
+            if (HasSha256(cached, sha256)) return cached;
+        }
+
+        byte[] data = await s_pinnedNotoFontClient.GetByteArrayAsync(
+            "https://raw.githubusercontent.com/notofonts/noto-fonts/e5cd8aa735ff2194dd8fbd503b7cd0a5a4404deb/hinted/" + file);
+        Assert.True(HasSha256(data, sha256), file + " does not have the pinned SHA-256.");
+        Directory.CreateDirectory(directory);
+        string temporary = path + "." + Guid.NewGuid().ToString("N");
+        await File.WriteAllBytesAsync(temporary, data);
+        File.Move(temporary, path, overwrite: true);
+        return data;
+    }
+
+    private static bool HasSha256(byte[] data, string sha256) =>
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(data)).Equals(sha256, StringComparison.OrdinalIgnoreCase);
+
+    // One script with one feature, which turns lookup 0 on. Lookup 1 replaces glyph 1 with glyph 9.
+    private static byte[] CreateNullOffsetTable(int lookupType, string script = "DFLT")
+    {
+        var data = new byte[440];
+        WriteU16s(data, 0, 1, 0, NullOffsetScriptList, NullOffsetFeatureList, NullOffsetLookupList);
+        WriteU16s(data, NullOffsetScriptList, 1);
+        System.Text.Encoding.ASCII.GetBytes(script, data.AsSpan(NullOffsetScriptList + 2));
+        WriteU16s(data, NullOffsetScriptList + 6, 8, 4, 0, 0, 0xFFFF, 1, 0);
+        WriteU16s(data, NullOffsetFeatureList, 1);
+        System.Text.Encoding.ASCII.GetBytes("liga", data.AsSpan(NullOffsetFeatureList + 2));
+        WriteU16s(data, NullOffsetFeatureList + 6, 8, 0, 1, 0);
+        WriteU16s(data, NullOffsetLookupList, 2, 6, 320);
+        WriteU16s(data, NullOffsetLookupList + 6, lookupType, 0, 1, NullOffsetSubtable - NullOffsetLookupList - 6);
+        WriteU16s(data, NullOffsetLookupList + 320, 1, 0, 1, 8, 2, 8, 1, 9);
+        WriteU16s(data, NullOffsetLookupList + 336, 1, 1, 1);
+        return data;
+    }
+
+    private static void WriteNullOffsetSingleSubstitution(byte[] data) =>
+        WriteU16s(data, NullOffsetSubtable, 2, 8, 1, 9, 1, 1, 1);
+
+    private static uint[] ShapeNullOffsetTable(byte[] gsub)
+    {
+        // Ten glyphs; 'a' is glyph 1 and 'b' is glyph 2.
+        var metrics = new byte[4 * 2 + 8 * 2];
+        WriteU16s(metrics, 0, 500, 0, 500, 0);
+        var cmap = new byte[12 + 32];
+        WriteU16s(cmap, 0, 0, 1, 3, 1, 0, 12);
+        WriteU16s(cmap, 12, 4, 32, 0, 4, 4, 1, 0, 'b', 0xFFFF, 0, 'a', 0xFFFF, 0x10000 + 1 - 'a', 1, 0, 0);
+        var font = new TtfFont(SfntFontFaceTests.BuildSfntWithTables(
+            ("head", SfntFontFaceTests.BuildHeadTable()),
+            ("hhea", SfntFontFaceTests.BuildHheaTable()),
+            ("maxp", SfntFontFaceTests.BuildMaxpTable(10)),
+            ("hmtx", metrics),
+            ("cmap", cmap),
+            ("loca", SfntFontFaceTests.BuildLocaTable(10)),
+            ("glyf", SfntFontFaceTests.BuildGlyfTable()),
+            ("GSUB", gsub)));
+        Assert.Equal(1, font.GetGlyphIndex('a'));
+        Assert.Equal(2, font.GetGlyphIndex('b'));
+        return OpenTypeTextShaper.Shape("ab", font, 16f).Select(static glyph => (uint)glyph.GlyphIndex).ToArray();
+    }
+
+    private static void WriteU16(byte[] data, int offset, int value) =>
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian(data.AsSpan(offset), checked((ushort)value));
+
+    private static void WriteU16s(byte[] data, int offset, params int[] values)
+    {
+        for (var index = 0; index < values.Length; index++) WriteU16(data, offset + index * 2, values[index]);
+    }
 }

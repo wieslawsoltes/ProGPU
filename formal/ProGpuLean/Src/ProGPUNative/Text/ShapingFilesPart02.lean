@@ -12,6 +12,45 @@ theorem shaping_progpu_native_open_type_layout_stride_align_idempotent (n a : Na
     ProGpuLean.Core.Models.FileInvariants.alignUp (ProGpuLean.Core.Models.FileInvariants.alignUp n a) a = ProGpuLean.Core.Models.FileInvariants.alignUp n a :=
   ⟨ProGpuLean.Core.Models.FileInvariants.align_up_ge ha, ProGpuLean.Core.Models.FileInvariants.align_up_dvd ha, ProGpuLean.Core.Models.FileInvariants.align_up_idempotent ha⟩
 
+/-- An offset field of a GSUB or GPOS table, relative to `parent`: `none` for a null field, which says that
+    the table it would name is not there (`open_type_class_definition_view::try_create_optional`). -/
+def resolveNativeLayoutOffset (parent relative : Nat) : Option Nat :=
+  if relative = 0 then none else some (parent + relative)
+
+/-- The lookup count of a layout table whose LookupList may be absent
+    (`open_type_layout_table_view::try_create`). -/
+def nativeLookupCount (lookupList : Option Nat) : Nat := lookupList.getD 0
+
+/-- The lookups a script and its features select: none when the ScriptList or the FeatureList is absent
+    (`select_layout_lookups`). -/
+def nativeSelectedLookups (scriptList featureList : Option Nat) (selected : List Nat) : List Nat :=
+  match scriptList, featureList with
+  | some _, some _ => selected
+  | _, _ => []
+
+/-- `src/ProGPU.Native/src/Text/Shaping/progpu_native_open_type_layout.cpp`: a null offset never resolves to
+    its parent table, a layout table without a LookupList has no lookups, and one without a ScriptList or a
+    FeatureList selects none. -/
+theorem shaping_progpu_native_open_type_layout_null_offset_is_absent
+    (parent relative count : Nat) (scriptList featureList : Option Nat) (selected : List Nat) :
+    resolveNativeLayoutOffset parent 0 = none ∧
+    (0 < relative → resolveNativeLayoutOffset parent relative = some (parent + relative)) ∧
+    resolveNativeLayoutOffset parent relative ≠ some parent ∧
+    nativeLookupCount none = 0 ∧ nativeLookupCount (some count) = count ∧
+    nativeSelectedLookups none featureList selected = [] ∧
+    nativeSelectedLookups scriptList none selected = [] := by
+  refine ⟨by simp [resolveNativeLayoutOffset], ?_, ?_, rfl, rfl, rfl, ?_⟩
+  · intro hpositive
+    have hne : relative ≠ 0 := by omega
+    simp [resolveNativeLayoutOffset, hne]
+  · unfold resolveNativeLayoutOffset
+    split
+    · simp
+    · intro hsame
+      have hsum : parent + relative = parent := Option.some.inj hsame
+      omega
+  · cases scriptList <;> rfl
+
 /-- `src/ProGPU.Native/src/Text/Shaping/progpu_native_open_type_myanmar.cpp` (L39-L59): progpu_native_open_type_myanmar.cpp: 9 exported module/API symbol(s) have pairwise-distinct registry IDs and safe slice-range indexing. -/
 theorem shaping_progpu_native_open_type_myanmar_module_exports_contract (off len total subOff subLen : Nat)
     (h1 : ProGpuLean.Core.Models.FileInvariants.sliceSafe off len total) (h2 : subOff + subLen ≤ len) :

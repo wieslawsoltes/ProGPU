@@ -190,6 +190,18 @@ std::int32_t open_type_coverage_view::find(
     return -1;
 }
 
+bool open_type_class_definition_view::try_create_optional(
+    std::span<const std::byte> table,
+    std::size_t parent,
+    std::uint16_t relative,
+    open_type_class_definition_view& result) noexcept {
+    result = {};
+    std::size_t offset = 0U;
+    return relative == 0U ||
+        (try_add(parent, relative, offset) &&
+            try_create(table, offset, result));
+}
+
 bool open_type_class_definition_view::try_create(
     std::span<const std::byte> table,
     std::size_t offset,
@@ -316,10 +328,14 @@ bool open_type_layout_table_view::try_create(
     const std::size_t feature_variations = minor == 1U
         ? read_u32(table, 10U)
         : 0U;
-    if (script_list == 0U || feature_list == 0U || lookup_list == 0U ||
-        !validate_record_array(table, script_list, 6U) ||
-        !validate_record_array(table, feature_list, 6U) ||
-        !validate_record_array(table, lookup_list, 2U) ||
+    // A null list is an empty one. Noto Sans Rejang has no LookupList in GSUB,
+    // Noto Sans Phags-pa no FeatureList and no LookupList in GPOS.
+    if ((script_list != 0U &&
+            !validate_record_array(table, script_list, 6U)) ||
+        (feature_list != 0U &&
+            !validate_record_array(table, feature_list, 6U)) ||
+        (lookup_list != 0U &&
+            !validate_record_array(table, lookup_list, 2U)) ||
         (feature_variations != 0U &&
             !can_read(table, feature_variations, 8U))) {
         set_error(error, font_error::invalid_face);
@@ -330,7 +346,8 @@ bool open_type_layout_table_view::try_create(
     result.feature_list_offset_ = feature_list;
     result.lookup_list_offset_ = lookup_list;
     result.feature_variations_offset_ = feature_variations;
-    result.lookup_count_ = read_u16(table, lookup_list);
+    result.lookup_count_ =
+        lookup_list == 0U ? 0U : read_u16(table, lookup_list);
     set_error(error, font_error::none);
     return true;
 }

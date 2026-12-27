@@ -218,8 +218,9 @@ impl Executor<'_, '_> {
         if format == 2 {
             if chain {
                 for (i, matcher) in matchers.iter_mut().enumerate() {
-                    *matcher =
-                        Matcher::Class(offset + i64::from(self.read(offset + 4 + i as i64 * 2)?));
+                    let rel = i64::from(self.read(offset + 4 + i as i64 * 2)?);
+                    // A null class definition is absent: every glyph is in class zero.
+                    *matcher = Matcher::Class(if rel == 0 { -1 } else { offset + rel });
                 }
             } else {
                 matchers[1] = Matcher::Class(offset + i64::from(self.read(offset + 4)?));
