@@ -171,6 +171,37 @@ fn original_bulk_and_at_filters_are_distinct() {
     );
 }
 #[test]
+fn chained_context_format2_null_class_definition_puts_every_glyph_in_class_zero() {
+    for (lookahead_class, expected_first) in [(0u16, 110u32), (1u16, 10u32)] {
+        // Format 2 chained context: null backtrack & lookahead ClassDef offsets (0),
+        // input ClassDef puts glyph 10 in class 1. Rule requires lookahead_class and runs lookup 1 (+100).
+        let mut sub = words(&[
+            2,  // substFormat
+            16, // coverageOffset
+            0,  // backtrackClassDefOffset (NULL -> all glyphs class 0)
+            22, // inputClassDefOffset
+            0,  // lookaheadClassDefOffset (NULL -> all glyphs class 0)
+            2,  // chainSubClassSetCount
+            0,  // class 0 set offset
+            32, // class 1 set offset
+        ]);
+        sub.extend(coverage1(&[10])); // offset 16, 6 bytes
+        sub.extend(words(&[2, 1, 10, 10, 1])); // offset 22, 10 bytes (format 2 range: glyph 10 -> class 1)
+        // offset 32: ChainSubClassSet: 1 rule at +4; rule: 0 backtrack, 1 input, 1 lookahead (lookahead_class), 1 lookup (pos 0 -> lookup 1)
+        sub.extend(words(&[1, 4, 0, 1, 1, lookahead_class, 1, 0, 1]));
+        let bytes = table(&[(6, 0, vec![sub]), (1, 0, vec![single(100)])]);
+        let layout = LayoutTable::parse(&bytes).unwrap();
+        let mut storage = [glyph(10, 0), glyph(20, 1)];
+        let mut s = state(2);
+        layout
+            .apply_gsub(0, None, &mut storage, GsubOptions::default(), &mut s)
+            .unwrap();
+        assert_eq!(storage[0].glyph_id, expected_first);
+        assert_eq!(storage[1].glyph_id, 20);
+    }
+}
+
+#[test]
 fn nested_deletion_preserves_the_matched_context() {
     let one = words(&[3, 1, 2, 16, 0, 1, 0, 1, 1, 1, 10]);
     let bytes = table(&[

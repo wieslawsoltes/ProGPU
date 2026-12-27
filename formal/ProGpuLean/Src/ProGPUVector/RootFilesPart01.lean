@@ -80,6 +80,58 @@ theorem gpu_hit_testing_bitflags_pairwise_disjoint :
     ([1, 2, 4, 8] : List Nat).length = 4 :=
   by decide
 
+/-- What a hit-test index holds: its primitives, its path segments, the two limits its tree was built
+    with, and that tree. -/
+structure HitTestIndexContent (P S T : Type) where
+  primitives : P
+  pathSegments : S
+  limits : Nat × Nat
+  tree : T
+
+/-- The index `GpuHitTestIndex.Build` builds from nothing: copies of both spans and a new tree. -/
+def freshHitTestIndex {P S T : Type} (buildTree : Nat × Nat → P → T)
+    (limits : Nat × Nat) (primitives : P) (pathSegments : S) : HitTestIndexContent P S T :=
+  ⟨primitives, pathSegments, limits, buildTree limits primitives⟩
+
+/-- The index `GpuHitTestIndex.Build` builds with a previous index at hand: each array whose content is
+    the same is taken from it, and so is the tree when the primitives and both limits are the same. -/
+def sharingHitTestIndex {P S T : Type} [DecidableEq P] [DecidableEq S] (buildTree : Nat × Nat → P → T)
+    (previous : Option (HitTestIndexContent P S T))
+    (limits : Nat × Nat) (primitives : P) (pathSegments : S) : HitTestIndexContent P S T :=
+  match previous with
+  | none => freshHitTestIndex buildTree limits primitives pathSegments
+  | some last =>
+    let sharedPrimitives := if last.primitives = primitives then last.primitives else primitives
+    let sharedPathSegments := if last.pathSegments = pathSegments then last.pathSegments else pathSegments
+    if last.primitives = primitives ∧ last.limits = limits
+    then ⟨sharedPrimitives, sharedPathSegments, limits, last.tree⟩
+    else ⟨sharedPrimitives, sharedPathSegments, limits, buildTree limits primitives⟩
+
+/-- `src/ProGPU.Vector/GpuHitTesting.cs` (L577-L654): building with a previous index gives the content a build
+    from nothing gives, whatever the previous index holds, as long as that index's tree is the tree of its own
+    primitives and limits, which every index `Build` returns satisfies. Taking arrays changes which memory an
+    index holds, never what it answers. -/
+theorem gpu_hit_testing_build_from_previous_index_equals_fresh_build
+    {P S T : Type} [DecidableEq P] [DecidableEq S] (buildTree : Nat × Nat → P → T)
+    (previous : Option (HitTestIndexContent P S T))
+    (hbuilt : ∀ last, previous = some last → last.tree = buildTree last.limits last.primitives)
+    (limits : Nat × Nat) (primitives : P) (pathSegments : S) :
+    sharingHitTestIndex buildTree previous limits primitives pathSegments =
+      freshHitTestIndex buildTree limits primitives pathSegments ∧
+    (sharingHitTestIndex buildTree previous limits primitives pathSegments).tree =
+      buildTree (sharingHitTestIndex buildTree previous limits primitives pathSegments).limits
+        (sharingHitTestIndex buildTree previous limits primitives pathSegments).primitives := by
+  have hfresh : sharingHitTestIndex buildTree previous limits primitives pathSegments =
+      freshHitTestIndex buildTree limits primitives pathSegments := by
+    cases previous with
+    | none => rfl
+    | some last =>
+      have htree := hbuilt last rfl
+      by_cases hp : last.primitives = primitives <;> by_cases hs : last.pathSegments = pathSegments <;>
+        by_cases hl : last.limits = limits <;>
+        simp [sharingHitTestIndex, freshHitTestIndex, hp, hs, hl, htree] <;> simp_all
+  exact ⟨hfresh, by rw [hfresh]; rfl⟩
+
 /-- `src/ProGPU.Vector/GpuOrderedHitQueries.cs` (L7-L27): GpuOrderedHitQueries.cs: resource lifecycle closes fail-closed, strictly advances generation, and keeps repeated close closed. -/
 theorem gpu_ordered_hit_queries_lifecycle_close_fail_closed (s : ProGpuLean.Core.Models.FileInvariants.LifecycleState) :
     (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s).isOpen = false ∧

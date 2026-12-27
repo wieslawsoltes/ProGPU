@@ -725,7 +725,7 @@ int main()
         dc->DrawTextLayout(
             {40.0F, 10.0F}, vert_layout, green_brush.get(),
             compat::draw_text_options::none);
-        reinterpret_cast<com::unknown*>(vert_layout)->Release();
+        compat::release_portable_text_layout(vert_layout);
         if (dc->EndDraw(nullptr, nullptr) != com::ok) {
             return 95;
         }

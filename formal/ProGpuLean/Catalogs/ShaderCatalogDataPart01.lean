@@ -15,7 +15,7 @@ def shaderChunk0 : List ShaderCatalogEntry := [
   ⟨"src/ProGPU.Backend/Shaders/ChartScatter.wgsl", false, .textureMediaCharts, 0, 0, 2, "ProGpuLean.Src.ProGPUBackend.ShadersPart03.chart_scatter_fixed_smoothstep_always_valid"⟩,
   ⟨"src/ProGPU.Backend/Shaders/ClipCompose.wgsl", false, .vectorPath, 1, 0, 5, "ProGpuLean.Src.ProGPUBackend.ShadersPart04.clip_compose_word_roundtrip"⟩,
   ⟨"src/ProGPU.Backend/Shaders/GlyphCoverageTransfer.wgsl", false, .textGlyph, 0, 0, 0, "ProGpuLean.Src.ProGPUBackend.ShadersPart04.rgb_transfer_no_underflow"⟩,
-  ⟨"src/ProGPU.Backend/Shaders/GlyphRasterizer.wgsl", false, .textGlyph, 0, 256, 3, "ProGpuLean.Src.ProGPUBackend.ShadersPart02.glyph8x8_quantize_monotone"⟩,
+  ⟨"src/ProGPU.Backend/Shaders/GlyphRasterizer.wgsl", false, .textGlyph, 0, 256, 5, "ProGpuLean.Src.ProGPUBackend.ShadersPart02.glyph8x8_quantize_monotone"⟩,
   ⟨"src/ProGPU.Backend/Shaders/GlyphRgbComposite.wgsl", false, .textGlyph, 0, 0, 10, "ProGpuLean.Src.ProGPUBackend.ShadersPart02.rgb_subpixel_blend_bounded"⟩,
   ⟨"src/ProGPU.Backend/Shaders/GlyphRgbRasterizer.wgsl", false, .textGlyph, 0, 256, 2, "ProGpuLean.Src.ProGPUBackend.ShadersPart01.glyph_rgb_fir5_preserves_constant"⟩,
   ⟨"src/ProGPU.Backend/Shaders/GroupBlend.wgsl", false, .blendColor, 0, 0, 2, "ProGpuLean.Src.ProGPUBackend.ShadersPart01.unpremultiply_clamped_in_unit"⟩
