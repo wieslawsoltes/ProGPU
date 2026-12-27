@@ -5032,6 +5032,18 @@
       "pattern": "Visible\\ =\\ 1\\ <<\\ 0,"
     },
     {
+      "id": "src.pro_gpu_vector.hit_test_index_build_from_previous",
+      "file": "src/ProGPU.Vector/GpuHitTesting.cs",
+      "law": "ProGpuLean.Src.ProGPUVector.RootFilesPart01.gpu_hit_testing_build_from_previous_index_equals_fresh_build",
+      "pattern": "internal static GpuHitTestIndex Build\\([\\s\\S]*?ShareOrCopy\\(previous\\?\\.PrimitiveArray, primitives\\);[\\s\\S]*?ShareOrCopy\\(previous\\?\\.PathSegmentArray, pathSegments\\);[\\s\\S]*?previous\\._maxPrimitivesPerNode == maxPrimitivesPerNode\\)[\\s\\S]*?previous\\.NodeArray,\\s*previous\\.PrimitiveIndexArray,"
+    },
+    {
+      "id": "src.pro_gpu_scene.hit_test_index_build_from_previous",
+      "file": "src/ProGPU.Scene/GpuRenderCommandHitTestCache.cs",
+      "law": "ProGpuLean.Src.ProGPUVector.RootFilesPart01.gpu_hit_testing_build_from_previous_index_equals_fresh_build",
+      "pattern": "internal GpuHitTestIndex BuildIndex\\(GpuHitTestIndex\\? previous, int maxDepth = 8, int maxPrimitivesPerNode = 32\\)[\\s\\S]*?CollectionsMarshal\\.AsSpan\\(_pathSegments\\),\\s*previous,"
+    },
+    {
       "id": "src.pro_gpu_vector.pro_gpu_vector_gpu_ordered_hit_queries",
       "file": "src/ProGPU.Vector/GpuOrderedHitQueries.cs",
       "law": "ProGpuLean.Src.ProGPUVector.RootFilesPart01.gpu_ordered_hit_queries_lifecycle_close_fail_closed",
@@ -10591,7 +10603,7 @@
       "id": "src.pro_gpu_scene.hit_test_index_publish_reuse",
       "file": "src/ProGPU.Scene/Compositor.cs",
       "law": "ProGpuLean.Src.ProGPUScene.RootFilesPart03.compositor_hit_test_index_publish_holds_collected_content",
-      "pattern": "_hitTestCacheBuilder\\.Describes\\(_reusableHitTestIndex\\)[\\s\\S]*?SetLastHitTestIndex\\(_hitTestCacheBuilder\\.BuildIndex\\(\\)\\);"
+      "pattern": "_hitTestCacheBuilder\\.Describes\\(_reusableHitTestIndex\\)[\\s\\S]*?_hitTestCacheBuilder\\.BuildIndex\\(_reusableHitTestIndex\\);[\\s\\S]*?SetLastHitTestIndex\\(index\\);"
     },
     {
       "id": "src.pro_gpu_scene.hit_test_index_describes",

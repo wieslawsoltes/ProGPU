@@ -95,7 +95,7 @@ def publishedHitTestContent {α : Type} [DecidableEq α] (setAside : Option α) 
   | some last => if last = collected then last else collected
   | none => collected
 
-/-- `src/ProGPU.Scene/Compositor.cs` (L872-L910): `PublishHitTestIndex` publishes the index of the last
+/-- `src/ProGPU.Scene/Compositor.cs` (L872-L913): `PublishHitTestIndex` publishes the index of the last
     frame again or builds a new one, and either way the published index holds exactly what this frame
     collected (`src/ProGPU.Scene/GpuRenderCommandHitTestCache.cs` L349-L358, `Describes`, compares
     all primitives and all path segments). -/
