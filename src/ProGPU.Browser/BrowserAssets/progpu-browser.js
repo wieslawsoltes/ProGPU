@@ -2879,10 +2879,17 @@ async function initializeGpu(request, canvas, executionMode, diagnostics,
           reportGpuStatus('WebGPU validation error', detail, true);
         }
       },
+      onDeviceDestroyed: info => {
+        // This host never destroys its presentation device, so "destroyed" for the current one means the browser
+        // gave it up. A reload would only repeat it: say so instead of leaving a page that draws nothing.
+        // A page that is going away destroys its devices too, and that is no error.
+        if (deviceGeneration !== state.deviceGeneration || pageIsLeaving) return;
+        reportGpuStatus('WebGPU device destroyed', `${sentence(info.message || 'The browser destroyed the device')} ${deviceCannotDraw}`, true);
+      },
       onDeviceLost: info => {
-        reportGpuStatus('WebGPU device lost', `${info.reason}: ${info.message}. Reloading the retained application to reconstruct GPU resources.`, true);
-        if (isDispatcherWorker) globalThis.postMessage({ type: 'device-lost' });
-        else globalThis.setTimeout(() => globalThis.location?.reload(), 250);
+        const detail = sentence(`${info.reason}: ${info.message}`);
+        if (isDispatcherWorker) globalThis.postMessage({ type: 'device-lost', detail });
+        else reloadAfterDeviceLoss(detail);
       }
     });
   } catch (error) {
@@ -2943,6 +2950,44 @@ async function initializeGpu(request, canvas, executionMode, diagnostics,
   };
 }
 
+const deviceCannotDraw = 'Nothing can be drawn. Check that this browser can present WebGPU, then reload the page.';
+const deviceLossReloadKey = 'progpu-device-loss-reload';
+const deviceLossReloadWindowMs = 30000;
+
+// A browser's message may or may not end with a full stop.
+function sentence(text) {
+  return `${String(text).trim().replace(/\.+$/, '')}.`;
+}
+
+// Main thread. A lost device is rebuilt by reloading the page, once: a browser that loses the device again right
+// after such a reload would reload for ever, so the second loss is reported and the page stays.
+function reloadAfterDeviceLoss(detail) {
+  const now = Date.now();
+  let last = NaN;
+  try { last = Number(globalThis.sessionStorage?.getItem(deviceLossReloadKey)); } catch { }
+  if (last > 0 && now - last < deviceLossReloadWindowMs) {
+    reportGpuStatus('WebGPU device lost again', `${detail} It was lost shortly after a reload as well. ${deviceCannotDraw}`, true);
+    return;
+  }
+  let stored = false;
+  try {
+    globalThis.sessionStorage?.setItem(deviceLossReloadKey, String(now));
+    stored = globalThis.sessionStorage?.getItem(deviceLossReloadKey) === String(now);
+  } catch { }
+  if (!stored) {
+    // Without the note the next loss could not be told from the first: do not start what cannot be stopped.
+    // Its own title: a page may rely on "WebGPU device lost" alone being followed by a reload.
+    reportGpuStatus('WebGPU device not restored', `${detail} This page cannot note a reload, so it does not start one. ${deviceCannotDraw}`, true);
+    return;
+  }
+  reportGpuStatus('WebGPU device lost', `${detail} Reloading the retained application to reconstruct GPU resources.`, true);
+  globalThis.setTimeout(() => globalThis.location?.reload(), 250);
+}
+
+let pageIsLeaving = false;
+globalThis.addEventListener?.('pagehide', () => { pageIsLeaving = true; });
+globalThis.addEventListener?.('pageshow', () => { pageIsLeaving = false; });
+
 function reportGpuStatus(title, detail, isError) {
   if (isError) globalThis.console.error(`[ProGPU] ${title}: ${detail}`);
   if (isDispatcherWorker) globalThis.postMessage({ type: 'status', title, detail, isError });
@@ -2955,7 +3000,7 @@ function handleWorkerMessage(event) {
     if (message.isError) globalThis.console.error(`[ProGPU] ${message.title}: ${message.detail}`);
     setStatus(message.title, message.detail, message.isError);
   } else if (message.type === 'device-lost') {
-    globalThis.setTimeout(() => globalThis.location.reload(), 250);
+    reloadAfterDeviceLoss(message.detail);
   } else if (message.type === 'uncapped-frame-ready') {
     const resolve = uncappedGpuFenceResolvers.get(message.id);
     uncappedGpuFenceResolvers.delete(message.id);
