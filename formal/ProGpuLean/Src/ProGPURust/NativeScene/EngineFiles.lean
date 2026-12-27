@@ -36,4 +36,12 @@ theorem engine_mod_borrowed_band_single_parse_bounds
     0 < y1 - y0 ∧ y0 + (y1 - y0) ≤ height ∧ 0 < streamLen := by
   omega
 
+/-- `src/ProGPU.Rust/src/native_scene/engine/rhi.rs`: pure-Rust `UploadRingArena` 256-byte
+    alignment encloses `size`, stays multiple of 256, and slot rotation stays `< 3`. -/
+theorem engine_rhi_upload_ring_and_memory_budget_bounds (size frame : Nat) :
+    let aligned := ((size + 255) / 256) * 256
+    size ≤ aligned ∧ 256 ∣ aligned ∧ frame % 3 < 3 := by
+  dsimp only
+  refine ⟨by omega, ⟨(size + 255) / 256, by omega⟩, Nat.mod_lt _ (by decide)⟩
+
 end ProGpuLean.Src.ProGPURust.NativeScene.EngineFiles

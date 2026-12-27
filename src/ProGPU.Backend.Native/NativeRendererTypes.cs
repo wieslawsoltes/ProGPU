@@ -23,6 +23,27 @@ public enum NativeRendererTextureFormat : uint
     Bgra8UnormSrgb = 4
 }
 
+/// <summary>GPU profiler marker backend selector (Epic E1.6).</summary>
+public enum NativeProfilerBackend : uint
+{
+    None = 0,
+    Pix = 1,
+    RenderDoc = 2,
+    Tracy = 3,
+    Custom = 4
+}
+
+/// <summary>Gaming RHI capability masks matching progpu_native.h bits 55..60.</summary>
+public static class NativeGamingCapabilities
+{
+    public const ulong D3d12Native = 1UL << 55;
+    public const ulong ExternalCommandList = 1UL << 56;
+    public const ulong XboxGdkxShim = 1UL << 57;
+    public const ulong MemoryBudgetGovernance = 1UL << 58;
+    public const ulong ZeroAllocFrameMode = 1UL << 59;
+    public const ulong CustomRhiSpi = 1UL << 60;
+}
+
 /// <summary>Physical movement values of the native fragment-caret C contract.</summary>
 public enum NativeTextCaretMovement : uint
 {

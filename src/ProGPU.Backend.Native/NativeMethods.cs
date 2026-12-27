@@ -10,6 +10,11 @@ internal static unsafe partial class NativeMethods
     internal const uint AbiVersion = 5;
     internal const uint WgpuNativeMay2024BackendAbi = 1;
     internal const uint DawnWebScene2026JulyBackendAbi = 2;
+    internal const uint BrowserWebGpu2025OctoberBackendAbi = 3;
+    internal const uint D3d12Native2026DecemberBackendAbi = 4;
+    internal const uint VulkanInterop2026DecemberBackendAbi = 5;
+    internal const uint MetalInterop2026DecemberBackendAbi = 6;
+    internal const uint CustomPartnerSpi2026DecemberBackendAbi = 7;
     internal const uint GeometryFrameCapturePayloadHash = 1U;
     internal const uint GeometryFrameRetainCompiledPayload = 1U << 1;
     internal const uint PathFrameStagedSignedWinding = 1U << 2;
@@ -940,4 +945,43 @@ internal static unsafe partial class NativeMethods
     [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_wait_prewarm")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     internal static partial NativeRendererStatus WaitPrewarm(nint engine);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_set_memory_budget")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus SetMemoryBudget(
+        nint engine,
+        MemoryBudgetOptions* options);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_get_memory_budget")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus GetMemoryBudget(
+        nint engine,
+        MemoryBudgetOptions* options);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_trim_for_suspend")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus TrimForSuspend(
+        nint engine,
+        ulong* freedBytes);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_set_zero_alloc_mode")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus SetZeroAllocMode(
+        nint engine,
+        byte enabled,
+        ulong ringCapacityBytes);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_get_frame_alloc_stats")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus GetFrameAllocStats(
+        nint engine,
+        FrameAllocStats* stats);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_dx12_get_adapter_abi_version")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial uint GetDx12AdapterAbiVersion();
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_rhi_interop_get_abi_version")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial uint GetRhiInteropAbiVersion();
 }

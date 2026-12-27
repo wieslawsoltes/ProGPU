@@ -20,6 +20,7 @@ pub mod layer_effects_gpu;
 mod pipelines;
 mod range_upload;
 mod records;
+pub mod rhi;
 mod stream;
 
 pub use compiler::NativeExternalImageView;
@@ -32,6 +33,11 @@ pub use layer_effects_gpu::{
 pub use pipelines::{
     NativeFrameCounters, NativePipelineRecordInfo, NativePrewarmStatus, ShaderModuleFactory,
     SharedPipelineCache,
+};
+pub use rhi::{
+    ExternalCommandBackend, FrameAllocStats, MemoryBudgetOptions, ProfilerBackend,
+    ProfilerMarkerEvent, RHI_DEFAULT_RING_BYTES_PER_FRAME, RHI_MAX_FRAMES_IN_FLIGHT,
+    RHI_MIN_UPLOAD_ALIGNMENT, ResourceBarrierTracker, RingSlice, TrackedBarrier, UploadRingArena,
 };
 pub use stream::{NativeGroupDeltaMetrics, NativeGroupInfo};
 
