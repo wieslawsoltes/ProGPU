@@ -76,6 +76,8 @@ unsafe extern "C" {
     pub fn progpu_native_browser_bridge_is_ready() -> ::core::ffi::c_int;
     pub fn progpu_native_browser_bridge_preferred_format() -> u32;
     pub fn progpu_native_browser_bridge_sync_limits();
+    pub fn progpu_native_browser_bridge_set_supports_compute(supported: ::core::ffi::c_int);
+    pub fn progpu_native_browser_bridge_supports_compute() -> ::core::ffi::c_int;
     pub fn progpu_native_browser_bridge_copy_external_video_frame(
         target_id: u32,
         dst_texture: usize,

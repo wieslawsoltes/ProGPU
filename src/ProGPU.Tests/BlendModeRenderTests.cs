@@ -185,6 +185,29 @@ public sealed class BlendModeRenderTests
 
     private readonly record struct RgbaPixel(byte R, byte G, byte B, byte A);
 
+    [Fact]
+    public void ReleasingTheFrameTexturesAtRestDoesNotChangeTheNextFrame()
+    {
+        using var window = new HeadlessWindow(32, 32)
+        {
+            Content = new VectorBlendVisual(
+                GpuBlendMode.Multiply,
+                new Vector4(1f, 0.5f, 0.25f, 1f),
+                new Vector4(0.5f, 1f, 0.5f, 0.5f)),
+        };
+        window.Render();
+        byte[] expected = window.ReadPixels();
+        CompositorMetrics before = window.Compositor.Metrics;
+        Assert.Equal(32UL * 32UL * 4UL * 4UL, before.MsaaTextureBytes);
+
+        Assert.True(window.Compositor.ReleaseIdleFrameTextures());
+        Assert.False(window.Compositor.ReleaseIdleFrameTextures());
+
+        window.Render();
+        Assert.Equal(expected, window.ReadPixels());
+        Assert.Equal(before.MsaaTextureBytes, window.Compositor.Metrics.MsaaTextureBytes);
+    }
+
     private sealed class VertexMeshVisual : FrameworkElement
     {
         private readonly VertexColorBlendMode _mode;

@@ -22,6 +22,42 @@ def gsubExtensionTargetValid (extType : Nat) : Bool :=
 theorem gsub_extension_forbids_self_recursion :
     gsubExtensionTargetValid 7 = false := by decide
 
+/-- An offset field of a GSUB or GPOS table, relative to `parent` (`OpenTypeTextShaper.cs`): `none` for a
+    null field, which says that the table it would name is not there. -/
+def resolveLayoutOffset (parent relative : Nat) : Option Nat :=
+  if relative = 0 then none else some (parent + relative)
+
+/-- The class of a glyph under an optional class definition, given as (first glyph, last glyph, class)
+    ranges: zero without a definition and for a glyph that is in no range. -/
+def glyphClassOf (definition : Option (List (Nat × Nat × Nat))) (glyph : Nat) : Nat :=
+  match definition with
+  | none => 0
+  | some ranges =>
+      ((ranges.find? (fun range => decide (range.1 ≤ glyph) && decide (glyph ≤ range.2.1))).map
+        (fun range => range.2.2)).getD 0
+
+/-- The number of records of a script, feature or lookup list that may be absent. -/
+def layoutListCount (list : Option Nat) : Nat := list.getD 0
+
+/-- `src/ProGPU.Text/OpenTypeTextShaper.cs`: a null offset never resolves to its parent table, a list that is
+    not there has no records, and without a class definition every glyph is in class zero. -/
+theorem open_type_null_offset_is_absent (parent relative glyph count : Nat) :
+    resolveLayoutOffset parent 0 = none ∧
+    (0 < relative → resolveLayoutOffset parent relative = some (parent + relative)) ∧
+    resolveLayoutOffset parent relative ≠ some parent ∧
+    glyphClassOf none glyph = 0 ∧
+    layoutListCount none = 0 ∧ layoutListCount (some count) = count := by
+  refine ⟨by simp [resolveLayoutOffset], ?_, ?_, rfl, rfl, rfl⟩
+  · intro hpositive
+    have hne : relative ≠ 0 := by omega
+    simp [resolveLayoutOffset, hne]
+  · unfold resolveLayoutOffset
+    split
+    · simp
+    · intro hsame
+      have hsum : parent + relative = parent := Option.some.inj hsame
+      omega
+
 /-- CFF2 `blend` stack reduction (`Cff1OutlineSource.cs:Blend`):
     given `operandCount >= count * (regions + 1)`, dropping `count * regions` region deltas
     never underflows and leaves at least `count` default values on the stack. -/

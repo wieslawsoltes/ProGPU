@@ -1533,4 +1533,18 @@ com::result create_portable_text_layout(
     }
 }
 
+com::reference_count_value release_portable_text_layout(
+    text_layout* layout) noexcept
+{
+    if (layout == nullptr) {
+        return 0U;
+    }
+    const portable_text_layout_vtable* vtable = nullptr;
+    std::memcpy(&vtable, layout, sizeof(vtable));
+    if (vtable == nullptr || vtable->release == nullptr) {
+        return 0U;
+    }
+    return vtable->release(layout);
+}
+
 } // namespace progpu::native::direct2d::compat

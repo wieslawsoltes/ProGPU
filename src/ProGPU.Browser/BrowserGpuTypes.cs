@@ -45,6 +45,8 @@ public sealed record BrowserGpuCapabilities
     public bool SupportsSharedArrayBuffer { get; init; }
     public bool SupportsOffscreenCanvas { get; init; }
     public bool SupportsBgra8UnormStorage { get; init; }
+    public bool SupportsCompute { get; init; } = true;
+    public string BackendKind { get; init; } = "webgpu";
     public ulong MaxBufferSize { get; init; } =
         WgpuContext.DefaultMaxBufferSize;
     public WgpuComputeLimits ComputeLimits { get; init; }
