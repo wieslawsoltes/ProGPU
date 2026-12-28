@@ -801,6 +801,12 @@
       "law": "ProGpuLean.Src.ProGPUVector.Root.vector_fill_rule_encoding_involution"
     },
     {
+      "id": "src.pro_gpu_vector.path_atlas_scatter_dispatch_own_rasters",
+      "file": "src/ProGPU.Vector/PathAtlas.cs",
+      "law": "ProGpuLean.Src.ProGPUVector.Root.path_atlas_scatter_dispatch_ranges_disjoint_and_aligned",
+      "pattern": "AlignUp\\(checked\\(\\(start \\+ count\\) \\* rasterSize\\), RasterizationStorageOffsetAlignment\\) / rasterSize;[\\s\\S]*?Offset = checked\\(\\(ulong\\)\\(scatterStart \\* scatterRasterSize\\)\\),\\s*Size = checked\\(\\(ulong\\)\\(dispatch\\.Count \\* scatterRasterSize\\)\\)[\\s\\S]*?checked\\(\\(uint\\)dispatch\\.Count\\),\\s*0u,\\s*0u\\);"
+    },
+    {
       "id": "src.pro_gpu_avalonia_rendering.pro_gpu_avalonia_rendering_dirty_region_cap",
       "file": "src/ProGPU.Avalonia.Rendering/AvaloniaDirtyRegion.cs",
       "pattern": "MaximumIndependentRectangles = (\\d+);",
