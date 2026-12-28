@@ -43,7 +43,7 @@ private def cbChunk0 : List CodebaseUnit := [
   ⟨"src/ProGPU.Avalonia.SilkNet", .sceneCompositor, 19, "ProGpuLean.Src.ProGPUAvaloniaSilkNet.Root.silknet_fb_growth_ge_req_and_no_overflow"⟩,
   ⟨"src/ProGPU.Avalonia.SilkNet.V11", .sceneCompositor, 1, "ProGpuLean.Src.ProGPUAvaloniaSilkNetV11.Root.avalonia_silknet_v11_contract_valid"⟩,
   ⟨"src/ProGPU.Avalonia.Skia.BinaryCompatibility", .imagingArchive, 1, "ProGpuLean.Src.ProGPUAvaloniaSkiaBinaryCompatibility.Root.avalonia_skia_compat_forwards_complete_and_unique"⟩,
-  ⟨"src/ProGPU.Backend", .backendsRuntime, 152, "ProGpuLean.Src.ProGPUBackend.Root.webgpu_aligned_readback_encloses"⟩,
+  ⟨"src/ProGPU.Backend", .backendsRuntime, 157, "ProGpuLean.Src.ProGPUBackend.Root.webgpu_aligned_readback_encloses"⟩,
   ⟨"src/ProGPU.Backend.Dawn", .backendsRuntime, 17, "ProGpuLean.Src.ProGPUBackendDawn.Root.dawn_present_mode_in_inventory"⟩
 ]
 
@@ -54,8 +54,8 @@ private def cbChunk1 : List CodebaseUnit := [
   ⟨"src/ProGPU.BinaryCompatibility", .backendsRuntime, 3, "ProGpuLean.Src.ProGPUBinaryCompatibility.Core.binary_compat_opt_in_requires_payload"⟩,
   ⟨"src/ProGPU.Browser", .backendsRuntime, 20, "ProGpuLean.Src.ProGPUBrowser.RootPart01.browser_media_composition_premul_valid"⟩,
   ⟨"src/ProGPU.Compute", .geometryRayTracing, 30, "ProGpuLean.Src.ProGPUCompute.Root.wavefront_tile_grid_covers"⟩,
-  ⟨"src/ProGPU.Direct2D", .geometryRayTracing, 5, "ProGpuLean.Src.ProGPUDirect2D.Root.direct2d_recorder_target_positive_area"⟩,
-  ⟨"src/ProGPU.DirectX", .backendsRuntime, 32, "ProGpuLean.Src.ProGPUDirectX.Root.directx_binding_map_injective"⟩,
+  ⟨"src/ProGPU.Direct2D", .geometryRayTracing, 7, "ProGpuLean.Src.ProGPUDirect2D.Root.direct2d_recorder_target_positive_area"⟩,
+  ⟨"src/ProGPU.DirectX", .backendsRuntime, 34, "ProGpuLean.Src.ProGPUDirectX.Root.directx_binding_map_injective"⟩,
   ⟨"src/ProGPU.Dxf", .geometryRayTracing, 10, "ProGpuLean.Src.ProGPUDxf.Root.dxf_sab_checked_advance_in_bounds"⟩,
   ⟨"src/ProGPU.FerroUI.Interop", .backendsRuntime, 4, "ProGpuLean.Src.ProGPUFerroUIInterop.Root.ferroui_host_abi_struct_sizes_exact"⟩,
   ⟨"src/ProGPU.Fonts.Inter", .textStack, 1, "ProGpuLean.Src.ProGPUFontsInter.Root.fonts_inter_slant_match_strictly_dominates_weight"⟩,
@@ -74,10 +74,10 @@ private def cbChunk2 : List CodebaseUnit := [
   ⟨"src/ProGPU.Native/Shaders", .shaders, 22, "ProGpuLean.Src.ProGPUNative.Shaders.RootPart01.gpu_solid_box_clip_flags_offset_60"⟩,
   ⟨"src/ProGPU.Native/browser", .backendsRuntime, 14, "ProGpuLean.Src.ProGPUNative.Browser.Root.native_browser_readback_row_256_aligned"⟩,
   ⟨"src/ProGPU.Native/browser/npm", .backendsRuntime, 8, "ProGpuLean.Src.ProGPUNative.Browser.Npm.Root.browser_writer_grow_rejects_over_64mib"⟩,
-  ⟨"src/ProGPU.Native/include", .coreAbi, 26, "ProGpuLean.Src.ProGPUNative.Include.Root.native_include_conv_kernel_indices_in_bounds"⟩,
+  ⟨"src/ProGPU.Native/include", .coreAbi, 31, "ProGpuLean.Src.ProGPUNative.Include.Root.native_include_conv_kernel_indices_in_bounds"⟩,
   ⟨"src/ProGPU.Native/src/Backend", .sceneCompositor, 79, "ProGpuLean.Src.ProGPUNative.Backend.Root.buffer_capacity_encloses_required"⟩,
   ⟨"src/ProGPU.Native/src/Compression", .imagingArchive, 6, "ProGpuLean.Src.ProGPUNative.Compression.Root.zlib_standard_headers_valid"⟩,
-  ⟨"src/ProGPU.Native/src/Direct2D", .geometryRayTracing, 30, "ProGpuLean.Src.ProGPUNative.Direct2D.Root.d2d_scope_rejects_mismatch"⟩
+  ⟨"src/ProGPU.Native/src/Direct2D", .geometryRayTracing, 34, "ProGpuLean.Src.ProGPUNative.Direct2D.Root.d2d_scope_rejects_mismatch"⟩
 ]
 
 private def cbChunk3 : List CodebaseUnit := [
@@ -87,7 +87,7 @@ private def cbChunk3 : List CodebaseUnit := [
   ⟨"src/ProGPU.Native/src/Mil", .sceneCompositor, 5, "ProGpuLean.Src.ProGPUNative.Mil.Root.native_mil_cache_raster_axis_bounded"⟩,
   ⟨"src/ProGPU.Native/src/Scene", .sceneCompositor, 82, "ProGpuLean.Src.ProGPUNative.Scene.Root.path_bool_flag_pack_injective"⟩,
   ⟨"src/ProGPU.Native/src/Text", .textStack, 200, "ProGpuLean.Src.ProGPUNative.Text.Bidi.reverse_range_length"⟩,
-  ⟨"src/ProGPU.Native/tests", .samplesTestsBench, 205, "ProGpuLean.Src.ProGPUNative.Tests.Root.native_tests_dawn_flags_rejects_high_bit_and_multi_fallback"⟩,
+  ⟨"src/ProGPU.Native/tests", .samplesTestsBench, 208, "ProGpuLean.Src.ProGPUNative.Tests.Root.native_tests_dawn_flags_rejects_high_bit_and_multi_fallback"⟩,
   ⟨"src/ProGPU.Rendering.Abstractions", .backendsRuntime, 4, "ProGpuLean.Src.ProGPURenderingAbstractions.Root.progpu_render_backend_kind_discriminants_valid"⟩,
   ⟨"src/ProGPU.Rendering.FerroUI", .backendsRuntime, 5, "ProGpuLean.Src.ProGPURenderingFerroUI.Root.ferro_render_backend_mapping_bijective"⟩,
   ⟨"src/ProGPU.Rust/browser", .backendsRuntime, 7, "ProGpuLean.Src.ProGPURust.Browser.Root.rust_browser_queue_diag_conservation"⟩,
@@ -110,7 +110,7 @@ private def cbChunk4 : List CodebaseUnit := [
   ⟨"src/ProGPU.Rust/src/mask", .geometryRayTracing, 3, "ProGpuLean.Src.ProGPURust.Mask.Root.align16_multiple_and_ge"⟩,
   ⟨"src/ProGPU.Rust/src/mesh3d", .geometryRayTracing, 13, "ProGpuLean.Src.ProGPURust.Mesh3D.Root.mesh3d_perspective_depth_strict_mono"⟩,
   ⟨"src/ProGPU.Rust/src/native_geometry", .geometryRayTracing, 34, "ProGpuLean.Src.ProGPURust.NativeGeometry.RootPart01.rust_native_geometry_two_rect_grid_bounds"⟩,
-  ⟨"src/ProGPU.Rust/src/native_scene", .sceneCompositor, 313, "ProGpuLean.Src.ProGPURust.NativeScene.Builder.scene_builder_push_layer_preserves_bounds"⟩,
+  ⟨"src/ProGPU.Rust/src/native_scene", .sceneCompositor, 318, "ProGpuLean.Src.ProGPURust.NativeScene.Builder.scene_builder_push_layer_preserves_bounds"⟩,
   ⟨"src/ProGPU.Rust/src/paint", .geometryRayTracing, 5, "ProGpuLean.Src.ProGPURust.Paint.RootPart01.rust_paint_shoelace_edge_antisymmetric"⟩,
   ⟨"src/ProGPU.Rust/src/path", .geometryRayTracing, 6, "ProGpuLean.Src.ProGPURust.Path.Root.path_bool_step_in_bounds"⟩,
   ⟨"src/ProGPU.Rust/src/picture_archive", .imagingArchive, 44, "ProGpuLean.Src.ProGPURust.PictureArchive.Root.rust_picture_archive_nullable_count_roundtrip"⟩
@@ -125,7 +125,7 @@ private def cbChunk5 : List CodebaseUnit := [
   ⟨"src/ProGPU.Rust/src/shader_toy", .backendsRuntime, 1, "ProGpuLean.Src.ProGPURust.ShaderToy.Root.rust_shader_toy_redaction_preserves_byte_length"⟩,
   ⟨"src/ProGPU.Rust/src/text", .textStack, 217, "ProGpuLean.Src.ProGPURust.Text.Paint.flags_codec_roundtrip_valid_domain"⟩,
   ⟨"src/ProGPU.Rust/src/vector", .geometryRayTracing, 39, "ProGpuLean.Src.ProGPURust.Vector.Root.rust_vector_round_rect_scaled_radii_non_overlap"⟩,
-  ⟨"src/ProGPU.Rust/tests", .samplesTestsBench, 149, "ProGpuLean.Src.ProGPURust.Tests.Root.rust_tests_ray_tracing_luma_bounds"⟩,
+  ⟨"src/ProGPU.Rust/tests", .samplesTestsBench, 150, "ProGpuLean.Src.ProGPURust.Tests.Root.rust_tests_ray_tracing_luma_bounds"⟩,
   ⟨"src/ProGPU.Rust/windows-path", .backendsRuntime, 1, "ProGpuLean.Src.ProGPURust.WindowsPath.Root.dupenv_slice_nonempty_and_bounded"⟩,
   ⟨"src/ProGPU.Samples", .samplesTestsBench, 72, "ProGpuLean.Src.ProGPUSamples.Root.cosmic_waves_smoothstep_bug_and_fix"⟩,
   ⟨"src/ProGPU.Samples.ActivityMonitor", .samplesTestsBench, 10, "ProGpuLean.Src.ProGPUSamplesActivityMonitor.Root.activity_monitor_si_decimals_bounded"⟩
@@ -140,7 +140,7 @@ private def cbChunk6 : List CodebaseUnit := [
   ⟨"src/ProGPU.Samples.iOS", .samplesTestsBench, 1, "ProGpuLean.Src.ProGPUSamplesIOS.Root.samples_ios_release_device_is_pure_aot"⟩,
   ⟨"src/ProGPU.Scene", .sceneCompositor, 107, "ProGpuLean.Src.ProGPUScene.Root.path_atlas_exact_f32_bound"⟩,
   ⟨"src/ProGPU.Scene.Native", .sceneCompositor, 15, "ProGpuLean.Src.ProGPUSceneNative.Root.scene_arena_slice_in_bounds"⟩,
-  ⟨"src/ProGPU.Tests", .samplesTestsBench, 483, "ProGpuLean.Src.ProGPUTests.Root.binary_glyph_visit_trace_lane_bounds"⟩,
+  ⟨"src/ProGPU.Tests", .samplesTestsBench, 485, "ProGpuLean.Src.ProGPUTests.Root.binary_glyph_visit_trace_lane_bounds"⟩,
   ⟨"src/ProGPU.Tests.Headless", .samplesTestsBench, 22, "ProGpuLean.Src.ProGPUTestsHeadless.Root.tests_headless_adler32_pack_lossless"⟩,
   ⟨"src/ProGPU.Text", .textStack, 61, "ProGpuLean.Src.ProGPUText.Root.gsub_extension_forbids_self_recursion"⟩,
   ⟨"src/ProGPU.Text.Shaping", .textStack, 3, "ProGpuLean.Src.ProGPUTextShaping.Root.text_shaping_buffer_growth_bounded"⟩,
@@ -151,8 +151,8 @@ private def cbChunk7 : List CodebaseUnit := [
   ⟨"src/ProGPU.Uno", .winuiFramework, 2, "ProGpuLean.Src.ProGPUUno.Root.uno_staging_pitch_aligned_and_covers"⟩,
   ⟨"src/ProGPU.Vector", .geometryRayTracing, 34, "ProGpuLean.Src.ProGPUVector.Root.vector_fill_rule_encoding_involution"⟩,
   ⟨"src/ProGPU.Virtualization", .winuiFramework, 2, "ProGpuLean.Src.ProGPUVirtualization.Root.virtualization_viewport_range_valid"⟩,
-  ⟨"src/ProGPU.Win2D", .backendsRuntime, 14, "ProGpuLean.Src.ProGPUWin2D.Root.win2d_dips_rejects_two_pow_31"⟩,
-  ⟨"src/ProGPU.WinRT", .winuiFramework, 23, "ProGpuLean.Src.ProGPUWinRT.RootPart01.winrt_software_bitmap_valid_and_monotone_dispose"⟩,
+  ⟨"src/ProGPU.Win2D", .backendsRuntime, 32, "ProGpuLean.Src.ProGPUWin2D.Root.win2d_dips_rejects_two_pow_31"⟩,
+  ⟨"src/ProGPU.WinRT", .winuiFramework, 27, "ProGpuLean.Src.ProGPUWinRT.RootPart01.winrt_software_bitmap_valid_and_monotone_dispose"⟩,
   ⟨"src/ProGPU.WinUI", .winuiFramework, 444, "ProGpuLean.Src.ProGPUWinUI.Core.winui_dp_non_inheritable_ignores_parent"⟩,
   ⟨"src/ProGPU.WinUI.Charts", .winuiFramework, 17, "ProGpuLean.Src.ProGPUWinUICharts.Root.charts_safe_zoom_range_invariant"⟩,
   ⟨"src/ProGPU.WinUI.Themes.Fluent", .winuiFramework, 2, "ProGpuLean.Src.ProGPUWinUIThemesFluent.Root.winui_fluent_theme_init_always_reaches_ready"⟩,

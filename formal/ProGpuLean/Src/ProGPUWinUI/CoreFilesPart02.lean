@@ -118,4 +118,16 @@ theorem core_xaml_resource_resolver_clamp_bounds_and_mono (x y : Int) (hxy : x �
     ProGpuLean.Core.Models.FileInvariants.clampInt 0 255 x ≤ ProGpuLean.Core.Models.FileInvariants.clampInt 0 255 y :=
   ⟨ProGpuLean.Core.Models.FileInvariants.clamp_int_bounds (by omega), ProGpuLean.Core.Models.FileInvariants.clamp_int_idempotent (by omega), ProGpuLean.Core.Models.FileInvariants.clamp_int_mono (by omega) hxy⟩
 
+/-- The window state a host hands to the windowing library; 3 is full screen and 2 is maximized. -/
+def hostWindowStateRequest (requested : Nat) (hasPrimaryMonitor : Bool) : Nat :=
+  if requested = 3 ∧ hasPrimaryMonitor = false then 2 else requested
+
+/-- `src/ProGPU.WinUI/Core/Window.cs` (L236-L241): Window.cs (`NativeWindowState`): a full screen request never reaches the windowing library without a primary monitor, and every other request is passed on unchanged. -/
+theorem core_window_full_screen_request_needs_a_primary_monitor (requested : Nat) (hasPrimaryMonitor : Bool) :
+    hostWindowStateRequest 3 false ≠ 3 ∧
+    hostWindowStateRequest requested true = requested ∧
+    (requested ≠ 3 → hostWindowStateRequest requested hasPrimaryMonitor = requested) := by
+  refine ⟨by simp [hostWindowStateRequest], by simp [hostWindowStateRequest], ?_⟩
+  intro h; simp [hostWindowStateRequest, h]
+
 end ProGpuLean.Src.ProGPUWinUI.CoreFilesPart02

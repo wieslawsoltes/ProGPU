@@ -22,7 +22,8 @@ public abstract unsafe class ProGpuDirectXView : IDisposable
         uint baseArrayLayer,
         uint arrayLayerCount,
         bool createTextureView,
-        TextureViewDimension? nativeTextureViewDimension = null)
+        TextureViewDimension? nativeTextureViewDimension = null,
+        TextureAspect? nativeTextureAspect = null)
     {
         Device = device;
         Texture = texture;
@@ -48,7 +49,8 @@ public abstract unsafe class ProGpuDirectXView : IDisposable
                 mipLevelCount,
                 nativeBaseArrayLayer,
                 arrayLayerCount,
-                nativeTextureViewDimension);
+                nativeTextureViewDimension,
+                nativeTextureAspect);
             _ownsTextureView = true;
         }
         else if (backendTexture is { IsDisposed: false, ViewPtr: not null } defaultTexture)
@@ -95,7 +97,8 @@ public abstract unsafe class ProGpuDirectXView : IDisposable
         uint mipLevelCount,
         uint baseArrayLayer,
         uint arrayLayerCount,
-        TextureViewDimension? nativeTextureViewDimension)
+        TextureViewDimension? nativeTextureViewDimension,
+        TextureAspect? nativeTextureAspect)
     {
         var labelPtr = SilkMarshal.StringToPtr(label);
         try
@@ -106,7 +109,10 @@ public abstract unsafe class ProGpuDirectXView : IDisposable
                 Format = ProGpuDirectXFormatConverter.ToTextureFormat(format),
                 Dimension = nativeTextureViewDimension ?? (dimension switch
                 {
+                    DxResourceViewDimension.Texture1D => TextureViewDimension.Dimension1D,
                     DxResourceViewDimension.Texture2DArray => TextureViewDimension.Dimension2DArray,
+                    DxResourceViewDimension.TextureCube => TextureViewDimension.DimensionCube,
+                    DxResourceViewDimension.TextureCubeArray => TextureViewDimension.DimensionCubeArray,
                     DxResourceViewDimension.Texture3D => TextureViewDimension.Dimension3D,
                     _ => TextureViewDimension.Dimension2D
                 }),
@@ -114,7 +120,7 @@ public abstract unsafe class ProGpuDirectXView : IDisposable
                 MipLevelCount = mipLevelCount,
                 BaseArrayLayer = baseArrayLayer,
                 ArrayLayerCount = arrayLayerCount,
-                Aspect = TextureAspect.All
+                Aspect = nativeTextureAspect ?? TextureAspect.All
             };
 
             var view = device.Context!.Api.TextureCreateView(texture, &viewDesc);
@@ -307,10 +313,45 @@ public sealed class ProGpuDirectXShaderResourceView : ProGpuDirectXView
             descriptor.MipLevels,
             descriptor.FirstArraySlice,
             descriptor.ArraySize,
-            createTextureView: true)
+            createTextureView: true,
+            nativeTextureAspect: ProGpuDirectXFormatConverter.IsDepthFormat(
+                descriptor.Format == DxResourceFormat.Unknown ? texture.Descriptor.Format : descriptor.Format)
+                ? TextureAspect.DepthOnly
+                : TextureAspect.All)
     {
         Descriptor = descriptor;
     }
+
+    internal ProGpuDirectXShaderResourceView(
+        ProGpuDirectXDevice device,
+        ProGpuDirectXTexture1D texture1D,
+        DxShaderResourceViewDescriptor descriptor)
+        : base(
+            device,
+            texture1D.BackingTexture,
+            null,
+            null,
+            DxResourceViewDimension.Texture1D,
+            descriptor.Format == DxResourceFormat.Unknown ? texture1D.Descriptor.Format : descriptor.Format,
+            descriptor.Label,
+            descriptor.MostDetailedMip,
+            descriptor.MipLevels,
+            descriptor.FirstArraySlice,
+            descriptor.ArraySize,
+            createTextureView: true,
+            nativeTextureViewDimension: texture1D.Descriptor.ArraySize > 1
+                ? TextureViewDimension.Dimension2DArray
+                : TextureViewDimension.Dimension2D,
+            nativeTextureAspect: ProGpuDirectXFormatConverter.IsDepthFormat(
+                descriptor.Format == DxResourceFormat.Unknown ? texture1D.Descriptor.Format : descriptor.Format)
+                ? TextureAspect.DepthOnly
+                : TextureAspect.All)
+    {
+        Texture1D = texture1D;
+        Descriptor = descriptor with { Dimension = DxResourceViewDimension.Texture1D };
+    }
+
+    public ProGpuDirectXTexture1D? Texture1D { get; }
 
     internal ProGpuDirectXShaderResourceView(
         ProGpuDirectXDevice device,

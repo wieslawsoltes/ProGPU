@@ -1,3 +1,4 @@
+#include "progpu_native_direct2d_1_1.hpp"
 #include "progpu_native_direct2d_compat.hpp"
 #include "progpu_native_direct2d_drawing_state.hpp"
 #include "progpu_native_direct2d_ellipse.hpp"
@@ -14,6 +15,7 @@
 #include <limits>
 #include <mutex>
 #include <new>
+#include <vector>
 
 namespace progpu::native::direct2d::compat {
 namespace {
@@ -2190,11 +2192,27 @@ public:
         rectangle_vertices first{};
         const com::result rectangle_result = get_rectangle_vertices(
             owner_.get(), source_.get(), &transform_, 0U, &first);
-        return com::failed(rectangle_result)
-            ? rectangle_result
-            : compare_rectangle_vertices_with_geometry(
-                  owner_.get(),
-                  first,
+        if (com::succeeded(rectangle_result)) {
+            const com::result fast_result =
+                compare_rectangle_vertices_with_geometry(
+                    owner_.get(),
+                    first,
+                    candidate,
+                    candidate_transform,
+                    flattening_tolerance,
+                    relation);
+            if (fast_result != not_implemented) {
+                return fast_result;
+            }
+        } else if (rectangle_result != not_implemented) {
+            return rectangle_result;
+        }
+        com::pointer<path_geometry> materialized;
+        const com::result mat_status = materialize_transformed_path(
+            flattening_tolerance, materialized);
+        return com::failed(mat_status)
+            ? mat_status
+            : materialized->CompareWithGeometry(
                   candidate,
                   candidate_transform,
                   flattening_tolerance,
@@ -2256,11 +2274,28 @@ public:
         rectangle_vertices first{};
         const com::result vertex_result = get_rectangle_vertices(
             owner_.get(), source_.get(), &transform_, 0U, &first);
-        return com::failed(vertex_result)
-            ? vertex_result
-            : combine_rectangle_vertices_with_geometry(
-                  owner_.get(),
-                  first,
+        if (com::succeeded(vertex_result)) {
+            const com::result affine_result =
+                combine_rectangle_vertices_with_geometry(
+                    owner_.get(),
+                    first,
+                    candidate,
+                    mode,
+                    candidate_transform,
+                    flattening_tolerance,
+                    sink);
+            if (affine_result != not_implemented) {
+                return affine_result;
+            }
+        } else if (vertex_result != not_implemented) {
+            return vertex_result;
+        }
+        com::pointer<path_geometry> materialized;
+        const com::result mat_status = materialize_transformed_path(
+            flattening_tolerance, materialized);
+        return com::failed(mat_status)
+            ? mat_status
+            : materialized->CombineWithGeometry(
                   candidate,
                   mode,
                   candidate_transform,
@@ -2332,6 +2367,28 @@ public:
         float flattening_tolerance,
         simplified_geometry_sink* sink) const noexcept override
     {
+        if (!is_rectangle_source(source_.get(), 0U)) {
+            if (sink == nullptr) {
+                return com::pointer_error;
+            }
+            if (!std::isfinite(stroke_width) || stroke_width < 0.0F ||
+                !std::isfinite(flattening_tolerance) ||
+                flattening_tolerance <= 0.0F ||
+                !core::valid_transform(world_transform)) {
+                return com::invalid_argument;
+            }
+            com::pointer<path_geometry> materialized;
+            const com::result mat_status = materialize_transformed_path(
+                flattening_tolerance, materialized);
+            return com::failed(mat_status)
+                ? mat_status
+                : materialized->Widen(
+                      stroke_width,
+                      style,
+                      world_transform,
+                      flattening_tolerance,
+                      sink);
+        }
         if (style != nullptr) {
             if (sink == nullptr) {
                 return com::pointer_error;
@@ -2387,6 +2444,69 @@ public:
     }
 
 private:
+    [[nodiscard]] static bool is_rectangle_source(
+        geometry* candidate,
+        std::uint32_t depth) noexcept
+    {
+        if (candidate == nullptr || depth > 16U) {
+            return false;
+        }
+        rectangle_geometry* raw_rect = nullptr;
+        if (com::succeeded(candidate->QueryInterface(
+                rectangle_geometry_interface_id,
+                reinterpret_cast<void**>(&raw_rect))) &&
+            raw_rect != nullptr) {
+            raw_rect->Release();
+            return true;
+        }
+        transformed_geometry* raw_transformed = nullptr;
+        if (com::succeeded(candidate->QueryInterface(
+                transformed_geometry_interface_id,
+                reinterpret_cast<void**>(&raw_transformed))) &&
+            raw_transformed != nullptr) {
+            com::pointer<transformed_geometry> tg;
+            tg.attach(raw_transformed);
+            com::pointer<geometry> inner;
+            tg->GetSourceGeometry(inner.put());
+            return is_rectangle_source(inner.get(), depth + 1U);
+        }
+        return false;
+    }
+
+    [[nodiscard]] com::result materialize_transformed_path(
+        float flattening_tolerance,
+        com::pointer<path_geometry>& out_path) const noexcept
+    {
+        if (!std::isfinite(flattening_tolerance) ||
+            flattening_tolerance <= 0.0F) {
+            return com::invalid_argument;
+        }
+        com::pointer<path_geometry> path;
+        com::result status = owner_->CreatePathGeometry(path.put());
+        if (com::failed(status) || !path) {
+            return com::failed(status) ? status : failure;
+        }
+        com::pointer<geometry_sink> sink;
+        status = path->Open(sink.put());
+        if (com::failed(status) || !sink) {
+            return com::failed(status) ? status : failure;
+        }
+        status = source_->Simplify(
+            geometry_simplification_option::cubics_and_lines,
+            &transform_,
+            flattening_tolerance,
+            sink.get());
+        const com::result close_status = sink->Close();
+        if (com::failed(status)) {
+            return status;
+        }
+        if (com::failed(close_status)) {
+            return close_status;
+        }
+        out_path = std::move(path);
+        return com::ok;
+    }
+
     [[nodiscard]] com::result get_axis_preserving_rectangle(
         rectangle_f* transformed_rectangle) const noexcept
     {
@@ -2443,7 +2563,8 @@ private:
 };
 
 class portable_factory final :
-    public factory,
+    public factory1,
+    public multithread,
     public factory_native,
     public scene_factory_native,
     public formatted_scene_factory_native {
@@ -2459,6 +2580,10 @@ public:
         if (com::guid_equal(interface_id, com::unknown_interface_id()) ||
             com::guid_equal(interface_id, factory_interface_id)) {
             *value = static_cast<factory*>(this);
+        } else if (com::guid_equal(interface_id, factory1_interface_id)) {
+            *value = static_cast<factory1*>(this);
+        } else if (com::guid_equal(interface_id, multithread_interface_id)) {
+            *value = static_cast<multithread*>(this);
         } else if (com::guid_equal(
                 interface_id, factory_native_interface_id)) {
             *value = static_cast<factory_native*>(this);
@@ -2606,11 +2731,54 @@ public:
     }
 
     com::result PROGPU_NATIVE_COM_CALL CreateWicBitmapRenderTarget(
-        com::unknown*,
-        const render_target_properties*,
+        com::unknown* target,
+        const render_target_properties* properties,
         render_target** value) noexcept override
     {
-        return unsupported_output(value);
+        if (value == nullptr) {
+            return com::pointer_error;
+        }
+        *value = nullptr;
+        if (target == nullptr) {
+            return not_implemented;
+        }
+        wic_bitmap_source* raw_wic = nullptr;
+        const com::result query = target->QueryInterface(
+            wic_bitmap_source_interface_id,
+            reinterpret_cast<void**>(&raw_wic));
+        com::pointer<wic_bitmap_source> wic;
+        wic.attach(raw_wic);
+        if (com::failed(query) || !wic) {
+            return com::failed(query) ? query : com::invalid_argument;
+        }
+        std::uint32_t width = 0U;
+        std::uint32_t height = 0U;
+        const com::result size_status = wic->GetSize(&width, &height);
+        if (com::failed(size_status)) {
+            return size_status;
+        }
+        double res_x = 96.0;
+        double res_y = 96.0;
+        (void)wic->GetResolution(&res_x, &res_y);
+        float dpi_x = res_x > 0.0 ? static_cast<float>(res_x) : 96.0F;
+        float dpi_y = res_y > 0.0 ? static_cast<float>(res_y) : 96.0F;
+        if (properties != nullptr) {
+            if (properties->dpi_x > 0.0F) {
+                dpi_x = properties->dpi_x;
+            }
+            if (properties->dpi_y > 0.0F) {
+                dpi_y = properties->dpi_y;
+            }
+        }
+        const scene_render_target_properties rt_props{
+            width, height, dpi_x, dpi_y, 1U, 1U};
+        if (properties != nullptr &&
+            properties->pixel_format_value.format != 0U &&
+            properties->pixel_format_value.alpha != alpha_mode::unknown) {
+            return detail::create_formatted_scene_render_target(
+                this, &rt_props, &properties->pixel_format_value, value);
+        }
+        return detail::create_scene_render_target(this, &rt_props, value);
     }
 
     com::result PROGPU_NATIVE_COM_CALL CreateHwndRenderTarget(
@@ -2635,6 +2803,171 @@ public:
     {
         return unsupported_output(value);
     }
+
+    /* --- ID2D1Factory1 methods --- */
+
+    com::result PROGPU_NATIVE_COM_CALL CreateDevice(
+        com::unknown*,
+        device** value) noexcept override
+    {
+        return detail::create_device(this, value);
+    }
+
+    com::result PROGPU_NATIVE_COM_CALL CreateStrokeStyle1(
+        const stroke_style_properties1* properties,
+        const float* dashes,
+        std::uint32_t dash_count,
+        stroke_style1** value) noexcept override
+    {
+        if (value == nullptr) {
+            return com::pointer_error;
+        }
+        *value = nullptr;
+        if (properties == nullptr) {
+            return com::invalid_argument;
+        }
+        const stroke_style_properties base_props{
+            properties->start_cap,
+            properties->end_cap,
+            properties->dash_cap,
+            properties->line_join_value,
+            properties->miter_limit,
+            properties->dash_style_value,
+            properties->dash_offset};
+        return create_stroke_style1(
+            this,
+            &base_props,
+            properties->transform_type,
+            dashes,
+            dash_count,
+            value);
+    }
+
+    com::result PROGPU_NATIVE_COM_CALL CreatePathGeometry1(
+        path_geometry1** value) noexcept override
+    {
+        return detail::create_path_geometry1(this, value);
+    }
+
+    com::result PROGPU_NATIVE_COM_CALL CreateDrawingStateBlock1(
+        const drawing_state_description1* description,
+        rendering_parameters* text_rendering_parameters,
+        drawing_state_block1** value) noexcept override
+    {
+        return detail::create_drawing_state_block1(
+            this, description, text_rendering_parameters, value);
+    }
+
+    com::result PROGPU_NATIVE_COM_CALL CreateGdiMetafile(
+        com::unknown*,
+        com::unknown** metafile) noexcept override
+    {
+        return unsupported_output(metafile);
+    }
+
+    com::result PROGPU_NATIVE_COM_CALL RegisterEffectFromStream(
+        com::guid_ref class_id,
+        com::unknown* property_xml,
+        const property_binding*,
+        std::uint32_t,
+        effect_factory_callback effect_factory) noexcept override
+    {
+        if (property_xml == nullptr || effect_factory == nullptr) {
+            return com::invalid_argument;
+        }
+        return register_custom_effect(class_id);
+    }
+
+    com::result PROGPU_NATIVE_COM_CALL RegisterEffectFromString(
+        com::guid_ref class_id,
+        const wchar_t* property_xml,
+        const property_binding*,
+        std::uint32_t,
+        effect_factory_callback effect_factory) noexcept override
+    {
+        if (property_xml == nullptr || effect_factory == nullptr) {
+            return com::invalid_argument;
+        }
+        return register_custom_effect(class_id);
+    }
+
+    com::result PROGPU_NATIVE_COM_CALL UnregisterEffect(
+        com::guid_ref class_id) noexcept override
+    {
+        const std::lock_guard lock(effects_mutex_);
+        const auto it = std::find_if(
+            registered_effects_.begin(),
+            registered_effects_.end(),
+            [&](const com::guid& id) {
+                return com::guid_equal(id, class_id);
+            });
+        if (it == registered_effects_.end()) {
+            return com::invalid_argument;
+        }
+        registered_effects_.erase(it);
+        return com::ok;
+    }
+
+    com::result PROGPU_NATIVE_COM_CALL GetRegisteredEffects(
+        com::guid* effects,
+        std::uint32_t effects_count,
+        std::uint32_t* effects_returned,
+        std::uint32_t* effects_registered) const noexcept override
+    {
+        const auto builtins = detail::builtin_effect_clsids();
+        const std::lock_guard lock(effects_mutex_);
+        const std::uint32_t total = static_cast<std::uint32_t>(
+            builtins.size() + registered_effects_.size());
+        if (effects_registered != nullptr) {
+            *effects_registered = total;
+        }
+        std::uint32_t written = 0U;
+        if (effects != nullptr && effects_count > 0U) {
+            for (const auto& cid : builtins) {
+                if (written >= effects_count) {
+                    break;
+                }
+                effects[written++] = cid;
+            }
+            for (const auto& cid : registered_effects_) {
+                if (written >= effects_count) {
+                    break;
+                }
+                effects[written++] = cid;
+            }
+        }
+        if (effects_returned != nullptr) {
+            *effects_returned = written;
+        }
+        return com::ok;
+    }
+
+    com::result PROGPU_NATIVE_COM_CALL GetEffectProperties(
+        com::guid_ref effect_id,
+        properties** value) const noexcept override
+    {
+        return detail::create_builtin_effect_properties(effect_id, value);
+    }
+
+    /* --- ID2D1Multithread methods --- */
+
+    std::int32_t PROGPU_NATIVE_COM_CALL GetMultithreadProtected()
+        const noexcept override
+    {
+        return 1;
+    }
+
+    void PROGPU_NATIVE_COM_CALL Enter() noexcept override
+    {
+        multithread_mutex_.lock();
+    }
+
+    void PROGPU_NATIVE_COM_CALL Leave() noexcept override
+    {
+        multithread_mutex_.unlock();
+    }
+
+    /* --- ProGPU native factory extensions --- */
 
     com::result PROGPU_NATIVE_COM_CALL CreateSolidColorBrush(
         const color_f* color,
@@ -2685,6 +3018,23 @@ public:
     }
 
 private:
+    [[nodiscard]] com::result register_custom_effect(
+        com::guid_ref class_id) noexcept
+    {
+        const std::lock_guard lock(effects_mutex_);
+        for (const auto& existing : registered_effects_) {
+            if (com::guid_equal(existing, class_id)) {
+                return com::ok;
+            }
+        }
+        try {
+            registered_effects_.push_back(class_id);
+            return com::ok;
+        } catch (const std::bad_alloc&) {
+            return com::out_of_memory;
+        }
+    }
+
     template<typename Interface>
     [[nodiscard]] static com::result unsupported_output(
         Interface** value) noexcept
@@ -2700,6 +3050,9 @@ private:
     ~portable_factory() = default;
 
     com::atomic_reference_count<portable_factory> reference_count_;
+    std::recursive_mutex multithread_mutex_;
+    mutable std::mutex effects_mutex_;
+    std::vector<com::guid> registered_effects_;
 };
 
 } // namespace
@@ -2982,6 +3335,15 @@ com::result widen_transformed_rectangle(
 } // namespace detail
 
 com::result create_factory(factory** value) noexcept
+{
+    if (value == nullptr) {
+        return com::pointer_error;
+    }
+    *value = new (std::nothrow) portable_factory();
+    return *value == nullptr ? com::out_of_memory : com::ok;
+}
+
+com::result create_factory1(factory1** value) noexcept
 {
     if (value == nullptr) {
         return com::pointer_error;

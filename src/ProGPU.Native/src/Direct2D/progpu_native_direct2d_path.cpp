@@ -586,7 +586,7 @@ private:
     geom::path_recorder recorder_;
 };
 
-class portable_path_geometry final : public path_geometry {
+class portable_path_geometry final : public path_geometry1 {
 public:
     explicit portable_path_geometry(factory* owner)
         : owner_(owner), data_(std::make_shared<geom::path_data>())
@@ -606,6 +606,11 @@ public:
             com::guid_equal(interface_id, geometry_interface_id) ||
             com::guid_equal(interface_id, path_geometry_interface_id)) {
             *value = static_cast<path_geometry*>(this);
+            AddRef();
+            return com::ok;
+        }
+        if (com::guid_equal(interface_id, path_geometry1_interface_id)) {
+            *value = static_cast<path_geometry1*>(this);
             AddRef();
             return com::ok;
         }
@@ -1142,6 +1147,183 @@ public:
         return com::ok;
     }
 
+    com::result PROGPU_NATIVE_COM_CALL ComputePointAndSegmentAtLength(
+        float length,
+        std::uint32_t start_segment,
+        const matrix_3x2_f* world_transform,
+        float flattening_tolerance,
+        point_description* point_description_value) const noexcept override
+    {
+        if (point_description_value == nullptr) {
+            return com::pointer_error;
+        }
+        *point_description_value = {};
+        if (!closed()) {
+            return wrong_state;
+        }
+        if (!std::isfinite(length) ||
+            !valid_tolerance(flattening_tolerance) ||
+            !core::valid_transform(world_transform)) {
+            return com::invalid_argument;
+        }
+        if (data_->figures.empty()) {
+            return com::ok;
+        }
+        geom::matrix_3x2_f neutral_transform{};
+        const geom::matrix_3x2_f* neutral_transform_ptr =
+            core::to_geometry(world_transform, neutral_transform);
+        try {
+            const float target_length = length < 0.0F ? 0.0F : length;
+            float accumulated = 0.0F;
+            std::uint32_t global_segment = 0U;
+            bool has_last = false;
+            geom::path_data last_segment_path;
+            std::uint32_t last_figure = 0U;
+            std::uint32_t last_segment_in_figure = 0U;
+            float last_segment_length = 0.0F;
+
+            const auto eval_segment = [&](
+                const geom::stored_figure& fig,
+                geom::point_2f seg_start,
+                const geom::stored_segment& seg,
+                std::uint32_t figure_idx,
+                std::uint32_t seg_idx_in_figure,
+                bool& found,
+                com::result& error_out) {
+                if (global_segment < start_segment) {
+                    ++global_segment;
+                    return;
+                }
+                ++global_segment;
+                geom::path_data one;
+                one.mode = data_->mode;
+                one.figures.push_back(geom::stored_figure{
+                    seg_start,
+                    fig.begin,
+                    figure_end::open,
+                    0U,
+                    1U});
+                one.segments.push_back(seg);
+                one.public_segment_count = 1U;
+                one.state.store(
+                    geom::path_state::closed, std::memory_order_relaxed);
+                float seg_length = 0.0F;
+                const com::result len_status = geom::path_compute_length(
+                    one,
+                    neutral_transform_ptr,
+                    flattening_tolerance,
+                    &seg_length);
+                if (com::failed(len_status)) {
+                    error_out = len_status;
+                    found = true;
+                    return;
+                }
+                const float next_accumulated = accumulated + seg_length;
+                if (length <= 0.0F || next_accumulated >= target_length) {
+                    const float local_length =
+                        length <= 0.0F ? 0.0F : (target_length - accumulated);
+                    geom::point_2f pt{};
+                    geom::point_2f tan{};
+                    const com::result pt_status =
+                        geom::path_compute_point_at_length(
+                            one,
+                            local_length,
+                            neutral_transform_ptr,
+                            flattening_tolerance,
+                            &pt,
+                            &tan);
+                    if (com::failed(pt_status)) {
+                        error_out = pt_status;
+                    } else {
+                        point_description_value->point =
+                            core::from_geometry(pt);
+                        point_description_value->unit_tangent_vector =
+                            core::from_geometry(tan);
+                        point_description_value->end_figure = figure_idx;
+                        point_description_value->end_segment =
+                            seg_idx_in_figure;
+                        point_description_value->length_to_end_segment =
+                            next_accumulated;
+                    }
+                    found = true;
+                    return;
+                }
+                accumulated = next_accumulated;
+                last_segment_path.mode = one.mode;
+                last_segment_path.figures = std::move(one.figures);
+                last_segment_path.segments = std::move(one.segments);
+                last_segment_path.public_segment_count = 1U;
+                last_segment_path.state.store(
+                    geom::path_state::closed, std::memory_order_relaxed);
+                last_figure = figure_idx;
+                last_segment_in_figure = seg_idx_in_figure;
+                last_segment_length = seg_length;
+                has_last = true;
+            };
+
+            bool found = false;
+            com::result error_out = com::ok;
+            for (std::uint32_t fi = 0U;
+                 fi < data_->figures.size() && !found;
+                 ++fi) {
+                const auto& fig = data_->figures[fi];
+                geom::point_2f current = fig.start;
+                for (std::uint32_t si = 0U;
+                     si < fig.segment_count && !found;
+                     ++si) {
+                    const auto& seg = data_->segments[fig.first_segment + si];
+                    eval_segment(fig, current, seg, fi, si, found, error_out);
+                    current = seg.kind == geom::segment_kind::arc
+                        ? seg.arc.point
+                        : seg.end;
+                }
+                if (!found && fig.end == figure_end::closed &&
+                    (current.x != fig.start.x || current.y != fig.start.y)) {
+                    geom::stored_segment close_seg{};
+                    close_seg.kind = geom::segment_kind::line;
+                    close_seg.end = fig.start;
+                    eval_segment(
+                        fig,
+                        current,
+                        close_seg,
+                        fi,
+                        fig.segment_count,
+                        found,
+                        error_out);
+                }
+            }
+            if (found) {
+                return error_out;
+            }
+            if (has_last) {
+                geom::point_2f pt{};
+                geom::point_2f tan{};
+                const com::result pt_status =
+                    geom::path_compute_point_at_length(
+                        last_segment_path,
+                        last_segment_length,
+                        neutral_transform_ptr,
+                        flattening_tolerance,
+                        &pt,
+                        &tan);
+                if (com::failed(pt_status)) {
+                    return pt_status;
+                }
+                point_description_value->point = core::from_geometry(pt);
+                point_description_value->unit_tangent_vector =
+                    core::from_geometry(tan);
+                point_description_value->end_figure = last_figure;
+                point_description_value->end_segment = last_segment_in_figure;
+                point_description_value->length_to_end_segment = accumulated;
+            }
+            return com::ok;
+        } catch (const std::bad_alloc&) {
+            return com::out_of_memory;
+        } catch (...) {
+            return failure;
+        }
+    }
+
 private:
     [[nodiscard]] bool closed() const noexcept
     {
@@ -1352,6 +1534,31 @@ com::result extract_outline_contours(geometry* source, float tolerance,
 com::result create_path_geometry(
     factory* owner,
     path_geometry** value) noexcept
+{
+    if (value == nullptr) {
+        return com::pointer_error;
+    }
+    *value = nullptr;
+    if (owner == nullptr) {
+        return com::invalid_argument;
+    }
+    try {
+        auto* created = new (std::nothrow) portable_path_geometry(owner);
+        if (created == nullptr) {
+            return com::out_of_memory;
+        }
+        *value = created;
+        return com::ok;
+    } catch (const std::bad_alloc&) {
+        return com::out_of_memory;
+    } catch (...) {
+        return failure;
+    }
+}
+
+com::result create_path_geometry1(
+    factory* owner,
+    path_geometry1** value) noexcept
 {
     if (value == nullptr) {
         return com::pointer_error;

@@ -187,4 +187,16 @@ theorem progpu_silknet_windowing_platform_lifecycle_fail_closed
     (ProGpuLean.Core.Models.FileInvariants.closeLifecycle (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s)).isOpen = false :=
   ProGpuLean.Core.Models.FileInvariants.close_lifecycle_laws s
 
+/-- WebGPU indirect argument packet sizes (bytes):
+    DrawIndirect = 16, DrawIndexedIndirect = 20, DispatchIndirect = 12. -/
+def webgpuIndirectArgsValid (offset stride bufferSize : Nat) : Bool :=
+  (offset % 4 == 0) && (stride % 4 == 0) && (stride > 0) && (offset + stride ≤ bufferSize)
+
+theorem webgpu_indirect_args_bounds_valid (offset stride bufferSize : Nat)
+    (h : webgpuIndirectArgsValid offset stride bufferSize = true) :
+    offset % 4 = 0 ∧ (offset + stride) % 4 = 0 ∧ offset + stride ≤ bufferSize := by
+  unfold webgpuIndirectArgsValid at h
+  simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+  omega
+
 end ProGpuLean.Src.ProGPUBackend.Root

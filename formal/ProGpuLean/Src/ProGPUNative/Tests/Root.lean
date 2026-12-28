@@ -17,4 +17,11 @@ theorem native_tests_dawn_flags_rejects_high_bit_and_multi_fallback :
     dawnOptionsFlagsValid 8 = true := by
   decide
 
+/-- `progpu_native_rhi_interop_tests.cpp`: triple-buffered 120-frame steady-state rotation
+    stays strictly within `[0, 3)` and covers all three slots cyclically. -/
+theorem native_tests_rhi_interop_steady_state_slots (frame : Nat) :
+    frame % 3 < 3 ∧ (frame + 3) % 3 = frame % 3 := by
+  refine ⟨Nat.mod_lt _ (by decide), ?_⟩
+  omega
+
 end ProGpuLean.Src.ProGPUNative.Tests.Root

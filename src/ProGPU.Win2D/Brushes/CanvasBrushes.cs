@@ -461,7 +461,9 @@ public sealed class CanvasLinearGradientBrush :
                 _state.Transform),
             SpreadMethod = CanvasBrushUtilities.MapEdgeBehavior(_edgeBehavior),
             ColorInterpolationMode =
-                GradientColorInterpolationMode.SRgbLinearInterpolation
+                _preInterpolationSpace == CanvasColorSpace.ScRgb
+                    ? GradientColorInterpolationMode.ScRgbLinearInterpolation
+                    : GradientColorInterpolationMode.SRgbLinearInterpolation
         };
         _cachedVersion = _state.Version;
         return _cachedBrush;
@@ -740,7 +742,9 @@ public sealed class CanvasRadialGradientBrush :
                 _state.Transform),
             SpreadMethod = CanvasBrushUtilities.MapEdgeBehavior(_edgeBehavior),
             ColorInterpolationMode =
-                GradientColorInterpolationMode.SRgbLinearInterpolation
+                _preInterpolationSpace == CanvasColorSpace.ScRgb
+                    ? GradientColorInterpolationMode.ScRgbLinearInterpolation
+                    : GradientColorInterpolationMode.SRgbLinearInterpolation
         };
         _cachedVersion = _state.Version;
         return _cachedBrush;
@@ -841,20 +845,42 @@ internal static class CanvasBrushUtilities
         }
 
         var result = new CanvasGradientStopHdr[gradientStops.Length];
+        bool needsSort = false;
         float previous = float.NegativeInfinity;
         for (int index = 0; index < gradientStops.Length; index++)
         {
             CanvasGradientStopHdr stop = gradientStops[index];
             ValidateFiniteColor(stop.Color);
-            if (!float.IsFinite(stop.Position) || stop.Position < previous)
+            if (!float.IsFinite(stop.Position))
             {
                 throw new ArgumentException(
-                    "Canvas gradient stops must have finite nondecreasing positions.",
+                    "Canvas gradient stops must have finite positions.",
                     nameof(gradientStops));
+            }
+            if (stop.Position < previous)
+            {
+                needsSort = true;
             }
             result[index] = stop;
             previous = stop.Position;
         }
+
+        if (needsSort)
+        {
+            // Stable insertion sort preserves coincident stop order (Win2D / Direct2D semantics).
+            for (int i = 1; i < result.Length; i++)
+            {
+                CanvasGradientStopHdr key = result[i];
+                int j = i - 1;
+                while (j >= 0 && result[j].Position > key.Position)
+                {
+                    result[j + 1] = result[j];
+                    j--;
+                }
+                result[j + 1] = key;
+            }
+        }
+
         return result;
     }
 
@@ -897,13 +923,21 @@ internal static class CanvasBrushUtilities
         {
             throw new ArgumentOutOfRangeException(nameof(edgeBehavior));
         }
-        if (alphaMode != CanvasAlphaMode.Premultiplied ||
-            preInterpolationSpace != CanvasColorSpace.Srgb ||
-            postInterpolationSpace != CanvasColorSpace.Srgb ||
-            bufferPrecision != CanvasBufferPrecision.Precision8UIntNormalized)
+        if (!Enum.IsDefined(alphaMode))
         {
-            throw new NotSupportedException(
-                "The portable Canvas gradient lane currently supports premultiplied sRGB interpolation with 8-bit normalized precision only.");
+            throw new ArgumentOutOfRangeException(nameof(alphaMode));
+        }
+        if (!Enum.IsDefined(preInterpolationSpace))
+        {
+            throw new ArgumentOutOfRangeException(nameof(preInterpolationSpace));
+        }
+        if (!Enum.IsDefined(postInterpolationSpace))
+        {
+            throw new ArgumentOutOfRangeException(nameof(postInterpolationSpace));
+        }
+        if (!Enum.IsDefined(bufferPrecision))
+        {
+            throw new ArgumentOutOfRangeException(nameof(bufferPrecision));
         }
     }
 

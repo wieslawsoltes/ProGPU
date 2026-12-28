@@ -16830,6 +16830,36 @@ CompilePathStroke:
         }
     }
 
+    /// <summary>
+    /// Releases the textures of the size of the target that only live within a frame: the multisampled color target (four
+    /// times the size of the target) and the scratch textures of the advanced blend modes. The next frame creates what it
+    /// needs. For a host whose window has not changed for a while; not to be called while a frame is rendered.
+    /// </summary>
+    /// <returns>True when there was something to release.</returns>
+    public bool ReleaseIdleFrameTextures()
+    {
+        lock (_context.RenderLock)
+        {
+            if (_isDisposed || _context.IsDisposed ||
+                (_msaaTexture == null && _advancedBlendScratchTexture == null && _advancedBlendSourceTexture == null))
+            {
+                return false;
+            }
+
+            ReleaseMsaaResources();
+            _advancedBlendScratchTexture?.Dispose();
+            _advancedBlendScratchTexture = null;
+            _advancedBlendSourceTexture?.Dispose();
+            _advancedBlendSourceTexture = null;
+            _advancedBlendSourceUnderutilizedFrames = 0;
+
+            // No frame follows that would hand the queued handles to the device and let it free them.
+            _context.CleanupPendingResources();
+            _context.PollDevice(wait: false);
+            return true;
+        }
+    }
+
     private static bool RequiresDestinationSampling(GpuBlendMode blendMode)
     {
         return blendMode is
