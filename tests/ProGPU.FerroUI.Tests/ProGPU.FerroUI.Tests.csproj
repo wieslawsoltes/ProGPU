@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\ProGPU.Windowing.Abstractions\ProGPU.Windowing.Abstractions.csproj" />
+    <ProjectReference Include="..\..\src\ProGPU.Rendering.Abstractions\ProGPU.Rendering.Abstractions.csproj" />
+    <ProjectReference Include="..\..\src\ProGPU.FerroUI.Interop\ProGPU.FerroUI.Interop.csproj" />
+    <ProjectReference Include="..\..\src\ProGPU.Windowing.FerroUI\ProGPU.Windowing.FerroUI.csproj" />
+    <ProjectReference Include="..\..\src\ProGPU.Rendering.FerroUI\ProGPU.Rendering.FerroUI.csproj" />
+    <ProjectReference Include="..\..\src\ProGPU.Backend\ProGPU.Backend.csproj" />
+    <ProjectReference Include="..\..\src\ProGPU.WinUI\ProGPU.WinUI.csproj" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,190 @@
+using System.Buffers;
+using System.Text;
+using FerroUI.Host.Interop;
+using ProGPU.Windowing.Abstractions;
+
+namespace ProGPU.Windowing.FerroUI;
+
+/// <summary>
+/// Silk.NET-free <see cref="IProGpuEventLoop"/> implementation backed by <see cref="FerroEventLoop"/>
+/// and a pooled zero-allocation <c>'FHE1'</c> event ring buffer.
+/// </summary>
+public sealed unsafe class FerroEventLoopAdapter : IProGpuEventLoop
+{
+    private const int DefaultRingCapacity = 16 * 1024;
+    private const int MaxRingCapacity = 4 * 1024 * 1024;
+
+    private readonly FerroEventLoop _eventLoop;
+    private readonly FerroClipboardAdapter _clipboard;
+    private readonly ProGpuWindowBackendKind _backendKind;
+    private byte[] _ringBuffer;
+    private bool _disposed;
+
+    internal FerroEventLoopAdapter(FerroEventLoop eventLoop, ProGpuWindowBackendKind backendKind, int initialRingCapacity = DefaultRingCapacity)
+    {
+        ArgumentNullException.ThrowIfNull(eventLoop);
+        _eventLoop = eventLoop;
+        _clipboard = new FerroClipboardAdapter(eventLoop);
+        _backendKind = backendKind;
+        _ringBuffer = ArrayPool<byte>.Shared.Rent(Math.Max(initialRingCapacity, 1024));
+    }
+
+    /// <summary>Underlying native <see cref="FerroEventLoop"/> handle.</summary>
+    public FerroEventLoop NativeEventLoop => _eventLoop;
+
+    public ProGpuWindowBackendKind BackendKind => _backendKind;
+
+    public IProGpuClipboard Clipboard => _clipboard;
+
+    public bool IsDisposed => _disposed || _eventLoop.IsDisposed;
+
+    public IProGpuWindow CreateWindow(in ProGpuWindowOptions options)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ProGpuWindowOptions norm = options.Normalized();
+
+        FerroHostWindowDesc desc = FerroHostWindowDesc.CreateDefault(norm.Width, norm.Height);
+        desc.Flags = FerroSurfaceHandleMapper.ToHostWindowFlags(in norm);
+        desc.Decorations = FerroSurfaceHandleMapper.ToHostDecorations(norm.Decorations);
+        desc.MinWidth = norm.MinWidth;
+        desc.MinHeight = norm.MinHeight;
+        desc.MaxWidth = norm.MaxWidth;
+        desc.MaxHeight = norm.MaxHeight;
+        desc.X = norm.X;
+        desc.Y = norm.Y;
+        desc.InitialState = FerroSurfaceHandleMapper.ToHostWindowState(norm.InitialState);
+
+        ReadOnlySpan<char> titleSpan = norm.Title.AsSpan();
+        int titleBytes = titleSpan.IsEmpty ? 0 : Encoding.UTF8.GetByteCount(titleSpan);
+        byte[]? rentedTitle = null;
+        Span<byte> titleBuf = titleBytes <= 256
+            ? stackalloc byte[256]
+            : (rentedTitle = ArrayPool<byte>.Shared.Rent(titleBytes));
+        try
+        {
+            if (titleBytes > 0)
+            {
+                Encoding.UTF8.GetBytes(titleSpan, titleBuf);
+            }
+
+            fixed (byte* titlePtr = titleBuf)
+            {
+                desc.TitleUtf8 = titleBytes > 0 ? titlePtr : null;
+                desc.TitleLen = (uint)titleBytes;
+                FerroWindow nativeWindow = _eventLoop.CreateWindow(in desc);
+                return new FerroWindowAdapter(nativeWindow, _backendKind);
+            }
+        }
+        finally
+        {
+            if (rentedTitle is not null)
+            {
+                ArrayPool<byte>.Shared.Return(rentedTitle);
+            }
+        }
+    }
+
+    public int PumpEvents(uint timeoutMs, Span<ProGpuInputEvent> destination)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        FerroEventReader reader = PumpIntoRing(timeoutMs);
+        int written = 0;
+        while (written < destination.Length && reader.TryReadNext(out FerroHostEventRecord record))
+        {
+            destination[written++] = FerroEventMapper.MapEvent(in record);
+        }
+        return written;
+    }
+
+    public int PumpEvents(uint timeoutMs, Action<ProGpuInputEvent> onEvent)
+    {
+        ArgumentNullException.ThrowIfNull(onEvent);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        FerroEventReader reader = PumpIntoRing(timeoutMs);
+        int count = 0;
+        while (reader.TryReadNext(out FerroHostEventRecord record))
+        {
+            onEvent(FerroEventMapper.MapEvent(in record));
+            count++;
+        }
+        return count;
+    }
+
+    /// <summary>
+    /// Low-level zero-allocation pump returning the raw <see cref="FerroEventReader"/> directly
+    /// over the pooled <c>'FHE1'</c> buffer.
+    /// </summary>
+    public FerroEventReader PumpRawEvents(uint timeoutMs, out int bytesWritten)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return PumpIntoRing(timeoutMs, out bytesWritten);
+    }
+
+    public void Wake()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        _eventLoop.Wake();
+    }
+
+    public void PostUserEvent(ulong tag, ulong payload)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        _eventLoop.PostUserEvent(tag, payload);
+    }
+
+    public IReadOnlyList<ProGpuScreenInfo> EnumerateScreens()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        FerroHostScreenInfo[] native = _eventLoop.EnumerateScreens();
+        if (native.Length == 0)
+        {
+            return Array.Empty<ProGpuScreenInfo>();
+        }
+
+        var result = new ProGpuScreenInfo[native.Length];
+        for (int i = 0; i < native.Length; i++)
+        {
+            result[i] = FerroSurfaceHandleMapper.ToScreenInfo(in native[i]);
+        }
+        return result;
+    }
+
+    private FerroEventReader PumpIntoRing(uint timeoutMs) => PumpIntoRing(timeoutMs, out _);
+
+    private FerroEventReader PumpIntoRing(uint timeoutMs, out int bytesWritten)
+    {
+        uint wait = timeoutMs;
+        while (true)
+        {
+            try
+            {
+                return _eventLoop.PumpEvents(_ringBuffer.AsSpan(), wait, out bytesWritten);
+            }
+            catch (FerroHostException ex) when (ex.Status == FerroHostStatus.BufferTooSmall && _ringBuffer.Length < MaxRingCapacity)
+            {
+                int nextCapacity = Math.Min(MaxRingCapacity, checked(_ringBuffer.Length * 2));
+                byte[] old = _ringBuffer;
+                _ringBuffer = ArrayPool<byte>.Shared.Rent(nextCapacity);
+                ArrayPool<byte>.Shared.Return(old);
+                wait = 0u;
+            }
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        byte[] buf = _ringBuffer;
+        _ringBuffer = Array.Empty<byte>();
+        if (buf.Length > 0)
+        {
+            ArrayPool<byte>.Shared.Return(buf);
+        }
+        _eventLoop.Dispose();
+    }
+}

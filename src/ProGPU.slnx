@@ -1,6 +1,11 @@
 <Solution>
   <Project Path="SkiaSharp/SkiaSharp.csproj" />
   <Project Path="ProGPU.Transpiler/ProGPU.Transpiler.csproj" />
+  <Project Path="ProGPU.Windowing.Abstractions/ProGPU.Windowing.Abstractions.csproj" />
+  <Project Path="ProGPU.Rendering.Abstractions/ProGPU.Rendering.Abstractions.csproj" />
+  <Project Path="ProGPU.FerroUI.Interop/ProGPU.FerroUI.Interop.csproj" />
+  <Project Path="ProGPU.Windowing.FerroUI/ProGPU.Windowing.FerroUI.csproj" />
+  <Project Path="ProGPU.Rendering.FerroUI/ProGPU.Rendering.FerroUI.csproj" />
   <Project Path="ProGPU.Backend/ProGPU.Backend.csproj" />
   <Project Path="ProGPU.Backend.Tests/ProGPU.Backend.Tests.csproj" />
   <Project Path="ProGPU.Backend.Native/ProGPU.Backend.Native.csproj" />
@@ -69,6 +74,7 @@
   <Project Path="../tests/ProGPU.Avalonia.ContractTests/ProGPU.Avalonia.ContractTests.csproj" />
   <Project Path="../tests/ProGPU.Avalonia.HeadlessPixelTests/ProGPU.Avalonia.HeadlessPixelTests.csproj" />
   <Project Path="../tests/ProGPU.Avalonia.SilkNet.ContractTests/ProGPU.Avalonia.SilkNet.ContractTests.csproj" />
+  <Project Path="../tests/ProGPU.FerroUI.Tests/ProGPU.FerroUI.Tests.csproj" />
   <Project Path="../tools/TtfDiag/TtfDiag.csproj" />
   <Project Path="../tools/DxfDiag/DxfDiag.csproj" />
   <Project Path="../tools/HarfBuzzParity/HarfBuzzParity.csproj" />

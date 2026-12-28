@@ -1,0 +1,266 @@
+using System.Buffers.Binary;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Text;
+using FerroUI.Host.Interop;
+using ProGPU.Rendering.Abstractions;
+using ProGPU.Rendering.FerroUI;
+using ProGPU.Windowing.Abstractions;
+using ProGPU.Windowing.FerroUI;
+using Xunit;
+
+namespace ProGPU.FerroUI.Tests;
+
+public sealed unsafe class SceneRingAndEventRingTests
+{
+    [Fact]
+    public void AbiStructs_MatchExactCAbiByteSizes()
+    {
+        Assert.Equal(16, sizeof(FerroHostEventRingHeader));
+        Assert.Equal(96, sizeof(FerroHostEventRecord));
+        Assert.Equal(16, sizeof(FerroHostSceneRingHeader));
+        Assert.Equal(40, sizeof(FerroHostWindowMetrics));
+        Assert.Equal(32, sizeof(FerroHostRawHandles));
+        Assert.Equal(48, sizeof(FerroHostScreenInfo));
+        Assert.Equal(16, sizeof(FerroHostRendererConfig));
+        Assert.Equal(16, sizeof(FerroHostCompositorConfig));
+        Assert.Equal(32, sizeof(FerroHostFrameStats));
+        Assert.Equal(24, sizeof(FerroHostHitResult));
+        Assert.Equal(16, sizeof(FerroHostRectF));
+        Assert.Equal(24, sizeof(FerroHostTextMetrics));
+        Assert.Equal(8, sizeof(FerroHostGradientStop));
+        Assert.Equal(8, sizeof(ProGpuGradientStop));
+        Assert.Equal(120, sizeof(FerroHostUiQuad));
+        Assert.Equal(120, sizeof(ProGpuUiQuad));
+    }
+
+    [Fact]
+    public void FerroSceneEncoder_EncodesValidFhs1RingWithRetainedTreeAnd2DOps()
+    {
+        using var encoder = new FerroSceneEncoder(initialCapacity: 512);
+
+        encoder.SetClearColor(ProGpuRgbaColor.FromRgba(16, 32, 48, 255));
+        encoder.CreateVisual(1u, ProGpuVisualKind.Container);
+        encoder.CreateVisual(2u, ProGpuVisualKind.DrawList);
+        encoder.SetRoot(1u);
+        encoder.AddChild(1u, 2u, zIndex: 5);
+        encoder.SetBounds(2u, 10f, 20f, 200f, 100f);
+        encoder.SetTransform(2u, 1f, 0f, 0f, 1f, 4f, 8f);
+        encoder.SetOpacity(2u, 0.85f);
+        encoder.SetVisible(2u, true);
+        encoder.SetClipRect(2u, 0f, 0f, 200f, 100f, 6f, 6f);
+        encoder.SetTag(2u, 0xCAFEBABE_12345678UL);
+        encoder.SetHitTestVisible(2u, true);
+        encoder.SetBlurEffect(2u, 2.5f);
+        encoder.SetDropShadow(2u, 2f, 4f, 8f, ProGpuRgbaColor.FromRgba(0, 0, 0, 128));
+
+        encoder.BeginDrawList(2u);
+        encoder.DrawClear(ProGpuRgbaColor.Transparent);
+        encoder.DrawRect(0f, 0f, 100f, 50f, 4f, 4f, ProGpuRgbaColor.FromRgba(255, 0, 0, 255), ProGpuRgbaColor.White, 2f);
+        encoder.DrawEllipse(50f, 25f, 20f, 15f, ProGpuRgbaColor.FromRgba(0, 255, 0, 255));
+        encoder.DrawLine(0f, 0f, 100f, 50f, ProGpuRgbaColor.FromRgba(0, 0, 255, 255), 1.5f, ProGpuLineCap.Round);
+        encoder.DrawText(8f, 20f, "Hello Zażółć 🚀", 16f, ProGpuRgbaColor.White, 180f, "Inter", 600u, 0u);
+        ReadOnlySpan<ProGpuGradientStop> stops = [
+            new ProGpuGradientStop(0f, ProGpuRgbaColor.FromRgba(255, 0, 0, 255)),
+            new ProGpuGradientStop(1f, ProGpuRgbaColor.FromRgba(0, 0, 255, 255)),
+        ];
+        encoder.DrawLinearGradientRect(4f, 4f, 80f, 40f, 2f, 2f, 0f, 0f, 80f, 0f, stops);
+        ReadOnlySpan<ProGpuUiQuad> quads = [
+            ProGpuUiQuad.CreateSolidRect(0f, 0f, 32f, 32f, 1f, 0.5f, 0.25f, 1f),
+        ];
+        encoder.DrawUiQuads(quads);
+        encoder.PushClipRect(0f, 0f, 50f, 50f);
+        encoder.PushTransform(1f, 0f, 0f, 1f, 1f, 2f);
+        encoder.PushOpacity(0.5f);
+        encoder.PushBlendMode(ProGpuBlendMode.Multiply);
+        encoder.Pop(4u);
+        encoder.EndDrawList();
+        encoder.CommitAndRender(1.25);
+
+        ReadOnlySpan<byte> ring = encoder.GetEncodedBytes();
+        Assert.Equal(encoder.WrittenBytes, ring.Length);
+        Assert.Equal(FerroHostConstants.SceneRingMagic, BinaryPrimitives.ReadUInt32LittleEndian(ring[0..4]));
+        Assert.Equal(FerroHostConstants.SceneRingVersion, BinaryPrimitives.ReadUInt32LittleEndian(ring[4..8]));
+        Assert.Equal(encoder.CommandCount, BinaryPrimitives.ReadUInt32LittleEndian(ring[8..12]));
+        Assert.Equal((uint)ring.Length, BinaryPrimitives.ReadUInt32LittleEndian(ring[12..16]));
+
+        // Walk every command word0 in the ring to verify 4-byte framing integrity from start to end
+        int offset = 16;
+        uint walked = 0;
+        while (offset < ring.Length)
+        {
+            uint word0 = BinaryPrimitives.ReadUInt32LittleEndian(ring.Slice(offset, 4));
+            uint sizeWords = word0 >> 16;
+            int cmdBytes = sizeWords > 0
+                ? (int)(sizeWords * 4u)
+                : (int)BinaryPrimitives.ReadUInt32LittleEndian(ring.Slice(offset + 4, 4));
+            Assert.True(cmdBytes >= 4 && (cmdBytes % 4) == 0);
+            offset += cmdBytes;
+            walked++;
+        }
+
+        Assert.Equal(ring.Length, offset);
+        Assert.Equal(encoder.CommandCount, walked);
+
+        // Reset keeps pooled buffer ready for next frame
+        encoder.Reset();
+        Assert.Equal(0u, encoder.CommandCount);
+        Assert.Equal(16, encoder.WrittenBytes);
+    }
+
+    [Fact]
+    public void FerroSceneEncoder_DrawUiQuads_UsesExtended32BitHeaderAbove256KiB()
+    {
+        using var encoder = new FerroSceneEncoder();
+        // 2500 * 120 = 300,000 bytes > 262,140 compact command limit
+        var quads = new ProGpuUiQuad[2500];
+        for (int i = 0; i < quads.Length; i++)
+        {
+            quads[i] = ProGpuUiQuad.CreateSolidRect(i, 0f, 10f, 10f, 1f, 0f, 0f, 1f);
+        }
+
+        encoder.DrawUiQuads(quads);
+        ReadOnlySpan<byte> ring = encoder.GetEncodedBytes();
+
+        Assert.Equal(1u, encoder.CommandCount);
+        uint word0 = BinaryPrimitives.ReadUInt32LittleEndian(ring.Slice(16, 4));
+        Assert.Equal((byte)FerroHostSceneOp.DrawUiQuads, (byte)(word0 & 0xFFu));
+        Assert.Equal(0u, word0 >> 16); // Extended length marker
+        uint extTotal = BinaryPrimitives.ReadUInt32LittleEndian(ring.Slice(20, 4));
+        Assert.Equal((uint)(8 + 4 + 2500 * 120), extTotal);
+        Assert.Equal((int)(16 + extTotal), ring.Length);
+    }
+
+    [Fact]
+    public void FerroEventReader_AndMapper_DecodeAllEventKindsZeroAlloc()
+    {
+        var records = new FerroHostEventRecord[]
+        {
+            new() { Kind = FerroHostEventKind.Resized, Flags = 2u, Window = 10UL, TimestampMs = 100UL, F32_0 = 800f, F32_1 = 600f, I32_0 = 1600, I32_1 = 1200 },
+            new() { Kind = FerroHostEventKind.Moved, Window = 10UL, TimestampMs = 101UL, I32_0 = 120, I32_1 = 240 },
+            new() { Kind = FerroHostEventKind.ScaleFactorChanged, Window = 10UL, TimestampMs = 102UL, U64_0 = BitConverter.DoubleToUInt64Bits(2.0), F32_0 = 800f, F32_1 = 600f },
+            new() { Kind = FerroHostEventKind.Focused, Flags = 1u, Window = 10UL, TimestampMs = 103UL },
+            new() { Kind = FerroHostEventKind.CloseRequested, Flags = 3u, Window = 10UL, TimestampMs = 104UL },
+            new() { Kind = FerroHostEventKind.RedrawRequested, Window = 10UL, TimestampMs = 105UL, F32_0 = 1f, F32_1 = 2f, F32_2 = 30f, F32_3 = 40f },
+            new() { Kind = FerroHostEventKind.WindowStateChanged, Flags = (uint)FerroHostWindowState.Maximized, Window = 10UL, TimestampMs = 106UL, I32_0 = 1 },
+            new() { Kind = FerroHostEventKind.Key, Flags = 1u | ((uint)ProGpuModifiers.Control << 4), Window = 10UL, TimestampMs = 107UL, I32_0 = (int)ProGpuKey.A, I32_1 = 30, U64_1 = 99UL },
+            CreateTextRecord(FerroHostEventKind.TextInput, 10UL, 108UL, "Hi Ł!"),
+            new() { Kind = FerroHostEventKind.PointerMoved, Flags = (uint)ProGpuModifiers.Shift, Window = 10UL, TimestampMs = 109UL, F32_0 = 42.5f, F32_1 = 84.25f, U64_0 = 7UL, I32_0 = 1 },
+            new() { Kind = FerroHostEventKind.PointerButton, Flags = 1u | ((uint)ProGpuModifiers.Alt << 4), Window = 10UL, TimestampMs = 110UL, F32_0 = 10f, F32_1 = 20f, I32_0 = 1, U64_0 = 7UL },
+            new() { Kind = FerroHostEventKind.PointerWheel, Flags = 0u, Window = 10UL, TimestampMs = 111UL, F32_0 = 10f, F32_1 = 20f, F32_2 = -1.5f, F32_3 = 3.0f, U64_0 = 7UL },
+            new() { Kind = FerroHostEventKind.PointerEntered, Window = 10UL, TimestampMs = 112UL, F32_0 = 5f, F32_1 = 6f, U64_0 = 7UL },
+            new() { Kind = FerroHostEventKind.PointerLeft, Window = 10UL, TimestampMs = 113UL, F32_0 = 5f, F32_1 = 6f, U64_0 = 7UL },
+            CreateTextRecord(FerroHostEventKind.Ime, 10UL, 114UL, "pre", flags: (uint)FerroHostImeKind.Preedit, i32_0: 1, i32_1: 3),
+            new() { Kind = FerroHostEventKind.UserEvent, Window = 0UL, TimestampMs = 115UL, U64_0 = 0x1122UL, U64_1 = 0x3344UL },
+            new() { Kind = FerroHostEventKind.Destroyed, Window = 10UL, TimestampMs = 116UL },
+            new() { Kind = FerroHostEventKind.Resumed, Window = 10UL, TimestampMs = 117UL },
+            new() { Kind = FerroHostEventKind.Exiting, Window = 0UL, TimestampMs = 118UL },
+        };
+
+        byte[] buffer = BuildEventRing(records);
+        var reader = new FerroEventReader(buffer);
+        Assert.True(reader.IsValid);
+        Assert.Equal(records.Length, reader.EventCount);
+        Assert.Equal(buffer.Length, reader.TotalBytes);
+
+        var mapped = new List<ProGpuInputEvent>();
+        foreach (FerroHostEventRecord rec in reader)
+        {
+            mapped.Add(FerroEventMapper.MapEvent(in rec));
+        }
+
+        Assert.Equal(records.Length, mapped.Count);
+        Assert.Equal(ProGpuEventKind.Resized, mapped[0].Kind);
+        Assert.Equal(1600, mapped[0].PhysicalWidth);
+        Assert.Equal(ProGpuEventKind.Moved, mapped[1].Kind);
+        Assert.Equal(240f, mapped[1].Y);
+        Assert.Equal(2.0, mapped[2].ScaleFactor);
+        Assert.True(mapped[3].Focused);
+        Assert.Equal(ProGpuEventKind.CloseRequested, mapped[4].Kind);
+        Assert.Equal(30f, mapped[5].Width);
+        Assert.Equal(ProGpuWindowState.Maximized, mapped[6].WindowState);
+        Assert.True(mapped[6].Occluded);
+        Assert.Equal(ProGpuEventKind.KeyDown, mapped[7].Kind);
+        Assert.Equal(ProGpuKey.A, mapped[7].Key);
+        Assert.Equal(ProGpuModifiers.Control, mapped[7].Modifiers);
+        Assert.Equal("Hi Ł!", mapped[8].Text);
+        Assert.Equal(ProGpuPointerDeviceKind.Touch, mapped[9].PointerDeviceKind);
+        Assert.Equal(ProGpuEventKind.PointerPressed, mapped[10].Kind);
+        Assert.Equal(ProGpuMouseButton.Right, mapped[10].MouseButton);
+        Assert.Equal(3.0f, mapped[11].DeltaY);
+        Assert.Equal(ProGpuEventKind.PointerEntered, mapped[12].Kind);
+        Assert.Equal(ProGpuEventKind.PointerLeft, mapped[13].Kind);
+        Assert.Equal(ProGpuEventKind.ImePreedit, mapped[14].Kind);
+        Assert.Equal("pre", mapped[14].Text);
+        Assert.Equal(1, mapped[14].ImeCursorStart);
+        Assert.Equal(3, mapped[14].ImeCursorEnd);
+        Assert.Equal(0x1122UL, mapped[15].UserTag);
+        Assert.Equal(0x3344UL, mapped[15].UserPayload);
+        Assert.Equal(ProGpuEventKind.Destroyed, mapped[16].Kind);
+        Assert.Equal(ProGpuEventKind.Resumed, mapped[17].Kind);
+        Assert.Equal(ProGpuEventKind.Exiting, mapped[18].Kind);
+
+        // Reset + TryReadNext roundtrip
+        reader.Reset();
+        Assert.Equal(records.Length, reader.RemainingCount);
+        Assert.True(reader.TryReadNext(out FerroHostEventRecord first));
+        Assert.Equal(FerroHostEventKind.Resized, first.Kind);
+    }
+
+    [Fact]
+    public void FerroEventReader_RejectsMalformedRingBuffers()
+    {
+        Assert.False(new FerroEventReader(ReadOnlySpan<byte>.Empty).IsValid);
+        Assert.False(new FerroEventReader(new byte[15]).IsValid);
+
+        byte[] badMagic = new byte[16];
+        BinaryPrimitives.WriteUInt32LittleEndian(badMagic.AsSpan(0, 4), 0xDEADBEEFu);
+        BinaryPrimitives.WriteUInt32LittleEndian(badMagic.AsSpan(4, 4), 1u);
+        BinaryPrimitives.WriteUInt32LittleEndian(badMagic.AsSpan(12, 4), 16u);
+        Assert.False(new FerroEventReader(badMagic).IsValid);
+
+        byte[] truncated = new byte[16 + 48];
+        BinaryPrimitives.WriteUInt32LittleEndian(truncated.AsSpan(0, 4), FerroHostConstants.EventRingMagic);
+        BinaryPrimitives.WriteUInt32LittleEndian(truncated.AsSpan(4, 4), 1u);
+        BinaryPrimitives.WriteUInt32LittleEndian(truncated.AsSpan(8, 4), 1u);
+        BinaryPrimitives.WriteUInt32LittleEndian(truncated.AsSpan(12, 4), (uint)truncated.Length);
+        Assert.False(new FerroEventReader(truncated).IsValid);
+    }
+
+    private static FerroHostEventRecord CreateTextRecord(
+        FerroHostEventKind kind,
+        ulong window,
+        ulong ts,
+        string text,
+        uint flags = 0u,
+        int i32_0 = 0,
+        int i32_1 = 0)
+    {
+        var rec = new FerroHostEventRecord
+        {
+            Kind = kind,
+            Flags = flags,
+            Window = window,
+            TimestampMs = ts,
+            I32_0 = i32_0,
+            I32_1 = i32_1,
+        };
+        byte[] bytes = Encoding.UTF8.GetBytes(text);
+        rec.TextLen = (uint)bytes.Length;
+        Span<byte> dst = rec.TextUtf8;
+        bytes.CopyTo(dst);
+        return rec;
+    }
+
+    private static byte[] BuildEventRing(ReadOnlySpan<FerroHostEventRecord> records)
+    {
+        int totalBytes = 16 + records.Length * 96;
+        byte[] buf = new byte[totalBytes];
+        BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(0, 4), FerroHostConstants.EventRingMagic);
+        BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(4, 4), FerroHostConstants.EventRingVersion);
+        BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(8, 4), (uint)records.Length);
+        BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(12, 4), (uint)totalBytes);
+        MemoryMarshal.AsBytes(records).CopyTo(buf.AsSpan(16));
+        return buf;
+    }
+}

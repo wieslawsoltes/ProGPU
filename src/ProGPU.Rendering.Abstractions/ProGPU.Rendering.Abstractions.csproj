@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <Description>Silk.NET-free pluggable rendering, retained visual-tree compositor, scene encoder, and rendering backend registry abstractions for ProGPU.</Description>
+    <PackageTags>progpu;rendering;compositor;abstractions;ferroui;scene</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\ProGPU.Windowing.Abstractions\ProGPU.Windowing.Abstractions.csproj" />
+  </ItemGroup>
+</Project>

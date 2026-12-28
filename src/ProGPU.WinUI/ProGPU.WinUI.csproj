@@ -12,6 +12,8 @@
     <PackageReference Include="StbImageSharp" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\ProGPU.Windowing.Abstractions\ProGPU.Windowing.Abstractions.csproj" />
+    <ProjectReference Include="..\ProGPU.Rendering.Abstractions\ProGPU.Rendering.Abstractions.csproj" />
     <ProjectReference Include="..\ProGPU.Backend\ProGPU.Backend.csproj" />
     <ProjectReference Include="..\ProGPU.Vector\ProGPU.Vector.csproj" />
     <ProjectReference Include="..\ProGPU.Text\ProGPU.Text.csproj" />

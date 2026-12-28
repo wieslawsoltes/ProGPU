@@ -24792,6 +24792,168 @@
       "file": "src/ProGPU.Win2D/Svg/CanvasSvgDocument.cs",
       "pattern": "public sealed class CanvasSvgDocument : IDisposable",
       "law": "ProGpuLean.Src.ProGPUWin2D.SvgFiles.svg_canvas_svg_document_lifecycle_close_fail_closed"
+    },
+    {
+      "id": "src.pro_gpu_backend.wgpu_context_surface_handle_init",
+      "file": "src/ProGPU.Backend/WgpuContext.SurfaceHandle.cs",
+      "pattern": "public void Initialize\\(in ProGpuSurfaceHandle surfaceHandle\\)",
+      "law": "ProGpuLean.Src.ProGPUBackend.Root.wgpu_surface_handle_supported_kinds_valid"
+    },
+    {
+      "id": "src.pro_gpu_backend.progpu_silknet_windowing_platform",
+      "file": "src/ProGPU.Backend/ProGpuSilkNetWindowingPlatform.cs",
+      "pattern": "public sealed class ProGpuSilkNetWindowingPlatform : IProGpuWindowingPlatform",
+      "law": "ProGpuLean.Src.ProGPUBackend.Root.progpu_silknet_windowing_platform_lifecycle_fail_closed"
+    },
+    {
+      "id": "src.pro_gpu_win_ui.pluggable_window_host",
+      "file": "src/ProGPU.WinUI/Platform/PluggableWindowHost.cs",
+      "pattern": "public sealed class PluggableWindowHost : IWindowHost, IWindowActivationHost, IDisposable",
+      "law": "ProGpuLean.Src.ProGPUWinUI.PlatformFiles.platform_pluggable_window_host_lifecycle_fail_closed"
+    },
+    {
+      "id": "src.pro_gpu_ferroui_interop.host_native_abi_version",
+      "file": "src/ProGPU.FerroUI.Interop/FerroHostNative.cs",
+      "pattern": "public const uint AbiVersion = 1u;",
+      "law": "ProGpuLean.Src.ProGPUFerroUIInterop.Root.ferroui_host_abi_struct_sizes_exact"
+    },
+    {
+      "id": "src.pro_gpu_ferroui_interop.scene_writer_ring",
+      "file": "src/ProGPU.FerroUI.Interop/FerroSceneWriter.cs",
+      "pattern": "public sealed class FerroSceneWriter : IDisposable",
+      "law": "ProGpuLean.Src.ProGPUFerroUIInterop.Root.ferroui_scene_writer_align4_framing_safe"
+    },
+    {
+      "id": "src.pro_gpu_ferroui_interop.event_reader_ring",
+      "file": "src/ProGPU.FerroUI.Interop/FerroEventReader.cs",
+      "pattern": "public ref struct FerroEventReader",
+      "law": "ProGpuLean.Src.ProGPUFerroUIInterop.Root.ferroui_event_reader_record_slice_in_bounds"
+    },
+    {
+      "id": "src.pro_gpu_ferroui_interop.host_session_handles",
+      "file": "src/ProGPU.FerroUI.Interop/FerroHostSession.cs",
+      "pattern": "public abstract unsafe class FerroHostHandleBase : IDisposable",
+      "law": "ProGpuLean.Src.ProGPUFerroUIInterop.Root.ferroui_host_session_handle_lifecycle_fail_closed"
+    },
+    {
+      "id": "src.pro_gpu_rendering_abstractions.render_backend_kind",
+      "file": "src/ProGPU.Rendering.Abstractions/ProGpuRenderTypes.cs",
+      "pattern": "public enum ProGpuRenderBackendKind : uint",
+      "law": "ProGpuLean.Src.ProGPURenderingAbstractions.Root.progpu_render_backend_kind_discriminants_valid"
+    },
+    {
+      "id": "src.pro_gpu_rendering_abstractions.scene_encoder_contract",
+      "file": "src/ProGPU.Rendering.Abstractions/IProGpuSceneEncoder.cs",
+      "pattern": "public interface IProGpuSceneEncoder : IDisposable",
+      "law": "ProGpuLean.Src.ProGPURenderingAbstractions.Root.progpu_scene_encoder_contract_types_distinct"
+    },
+    {
+      "id": "src.pro_gpu_rendering_abstractions.render_backend_contract",
+      "file": "src/ProGPU.Rendering.Abstractions/IProGpuRenderBackend.cs",
+      "pattern": "public interface IProGpuRenderBackend",
+      "law": "ProGpuLean.Src.ProGPURenderingAbstractions.Root.progpu_render_backend_interfaces_distinct"
+    },
+    {
+      "id": "src.pro_gpu_rendering_abstractions.rendering_registry",
+      "file": "src/ProGPU.Rendering.Abstractions/ProGpuRenderingRegistry.cs",
+      "pattern": "public static class ProGpuRenderingRegistry",
+      "law": "ProGpuLean.Src.ProGPURenderingAbstractions.Root.progpu_rendering_registry_override_laws"
+    },
+    {
+      "id": "src.pro_gpu_rendering_ferroui.render_mapper",
+      "file": "src/ProGPU.Rendering.FerroUI/FerroRenderMapper.cs",
+      "pattern": "public static class FerroRenderMapper",
+      "law": "ProGpuLean.Src.ProGPURenderingFerroUI.Root.ferro_render_backend_mapping_bijective"
+    },
+    {
+      "id": "src.pro_gpu_rendering_ferroui.scene_encoder",
+      "file": "src/ProGPU.Rendering.FerroUI/FerroSceneEncoder.cs",
+      "pattern": "public sealed class FerroSceneEncoder : IProGpuSceneEncoder",
+      "law": "ProGpuLean.Src.ProGPURenderingFerroUI.Root.ferro_scene_encoder_zero_copy_quad_size_parity"
+    },
+    {
+      "id": "src.pro_gpu_rendering_ferroui.render_resources",
+      "file": "src/ProGPU.Rendering.FerroUI/FerroRenderResources.cs",
+      "pattern": "public sealed class FerroRenderTargetAdapter : IProGpuRenderTarget",
+      "law": "ProGpuLean.Src.ProGPURenderingFerroUI.Root.ferro_render_resources_lifecycle_fail_closed"
+    },
+    {
+      "id": "src.pro_gpu_rendering_ferroui.compositor_backend",
+      "file": "src/ProGPU.Rendering.FerroUI/FerroCompositorBackend.cs",
+      "pattern": "public sealed class FerroCompositorBackend : IProGpuCompositorBackend",
+      "law": "ProGpuLean.Src.ProGPURenderingFerroUI.Root.ferro_compositor_backend_lifecycle_fail_closed"
+    },
+    {
+      "id": "src.pro_gpu_rendering_ferroui.render_backend",
+      "file": "src/ProGPU.Rendering.FerroUI/FerroRenderBackend.cs",
+      "pattern": "public sealed class FerroRenderBackend : IProGpuRenderBackend",
+      "law": "ProGpuLean.Src.ProGPURenderingFerroUI.Root.ferro_render_backend_priority_and_registration_valid"
+    },
+    {
+      "id": "src.pro_gpu_windowing_abstractions.surface_handle",
+      "file": "src/ProGPU.Windowing.Abstractions/ProGpuSurfaceHandle.cs",
+      "pattern": "public readonly record struct ProGpuSurfaceHandle\\(",
+      "law": "ProGpuLean.Src.ProGPUWindowingAbstractions.Root.progpu_surface_kind_discriminants_and_dimensions_valid"
+    },
+    {
+      "id": "src.pro_gpu_windowing_abstractions.window_types",
+      "file": "src/ProGPU.Windowing.Abstractions/ProGpuWindowTypes.cs",
+      "pattern": "public enum ProGpuWindowBackendKind : uint",
+      "law": "ProGpuLean.Src.ProGPUWindowingAbstractions.Root.progpu_window_backend_kind_discriminants_valid"
+    },
+    {
+      "id": "src.pro_gpu_windowing_abstractions.input_types",
+      "file": "src/ProGPU.Windowing.Abstractions/ProGpuInputTypes.cs",
+      "pattern": "public enum ProGpuEventKind : uint",
+      "law": "ProGpuLean.Src.ProGPUWindowingAbstractions.Root.progpu_input_event_kind_discriminants_valid"
+    },
+    {
+      "id": "src.pro_gpu_windowing_abstractions.windowing_platform_contract",
+      "file": "src/ProGPU.Windowing.Abstractions/IProGpuWindowingPlatform.cs",
+      "pattern": "public interface IProGpuWindowingPlatform",
+      "law": "ProGpuLean.Src.ProGPUWindowingAbstractions.Root.progpu_windowing_platform_interfaces_distinct"
+    },
+    {
+      "id": "src.pro_gpu_windowing_abstractions.windowing_registry",
+      "file": "src/ProGPU.Windowing.Abstractions/ProGpuWindowingRegistry.cs",
+      "pattern": "public static class ProGpuWindowingRegistry",
+      "law": "ProGpuLean.Src.ProGPUWindowingAbstractions.Root.progpu_windowing_registry_override_laws"
+    },
+    {
+      "id": "src.pro_gpu_windowing_ferroui.surface_handle_mapper",
+      "file": "src/ProGPU.Windowing.FerroUI/FerroSurfaceHandleMapper.cs",
+      "pattern": "public static class FerroSurfaceHandleMapper",
+      "law": "ProGpuLean.Src.ProGPUWindowingFerroUI.Root.ferro_surface_handle_mapper_raw_kinds_distinct"
+    },
+    {
+      "id": "src.pro_gpu_windowing_ferroui.event_mapper",
+      "file": "src/ProGPU.Windowing.FerroUI/FerroEventMapper.cs",
+      "pattern": "public static class FerroEventMapper",
+      "law": "ProGpuLean.Src.ProGPUWindowingFerroUI.Root.ferro_event_mapper_event_kinds_and_modifiers_valid"
+    },
+    {
+      "id": "src.pro_gpu_windowing_ferroui.clipboard_adapter",
+      "file": "src/ProGPU.Windowing.FerroUI/FerroClipboardAdapter.cs",
+      "pattern": "public sealed class FerroClipboardAdapter : IProGpuClipboard",
+      "law": "ProGpuLean.Src.ProGPUWindowingFerroUI.Root.ferro_clipboard_adapter_prop_slot_laws"
+    },
+    {
+      "id": "src.pro_gpu_windowing_ferroui.window_adapter",
+      "file": "src/ProGPU.Windowing.FerroUI/FerroWindowAdapter.cs",
+      "pattern": "public sealed class FerroWindowAdapter : IProGpuWindow",
+      "law": "ProGpuLean.Src.ProGPUWindowingFerroUI.Root.ferro_window_adapter_lifecycle_fail_closed"
+    },
+    {
+      "id": "src.pro_gpu_windowing_ferroui.event_loop_adapter",
+      "file": "src/ProGPU.Windowing.FerroUI/FerroEventLoopAdapter.cs",
+      "pattern": "public sealed unsafe class FerroEventLoopAdapter : IProGpuEventLoop",
+      "law": "ProGpuLean.Src.ProGPUWindowingFerroUI.Root.ferro_event_loop_ring_capacity_growth_bounded"
+    },
+    {
+      "id": "src.pro_gpu_windowing_ferroui.windowing_platform",
+      "file": "src/ProGPU.Windowing.FerroUI/FerroWindowingPlatform.cs",
+      "pattern": "public sealed class FerroWindowingPlatform : IProGpuWindowingPlatform",
+      "law": "ProGpuLean.Src.ProGPUWindowingFerroUI.Root.ferro_windowing_platform_priority_above_silknet"
     }
   ]
 }

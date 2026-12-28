@@ -207,6 +207,7 @@ managed_capture="${sample_dir}/progpu-native-managed-dawn.ppm"
 managed_package_version="0.0.0-provider-test.g$(
   git -C "${repo_root}" rev-parse --short=12 HEAD)"
 managed_package_projects=(
+  ProGPU.Windowing.Abstractions
   ProGPU.Backend
   ProGPU.Backend.Dawn
   ProGPU.WinRT

@@ -69,7 +69,7 @@
     {
       "path": "src/ProGPU.Backend",
       "domain": "backendsRuntime",
-      "fileCount": 155,
+      "fileCount": 157,
       "primaryLaw": "ProGpuLean.Src.ProGPUBackend.Root.webgpu_aligned_readback_encloses"
     },
     {
@@ -131,6 +131,12 @@
       "domain": "geometryRayTracing",
       "fileCount": 10,
       "primaryLaw": "ProGpuLean.Src.ProGPUDxf.Root.dxf_sab_checked_advance_in_bounds"
+    },
+    {
+      "path": "src/ProGPU.FerroUI.Interop",
+      "domain": "backendsRuntime",
+      "fileCount": 4,
+      "primaryLaw": "ProGpuLean.Src.ProGPUFerroUIInterop.Root.ferroui_host_abi_struct_sizes_exact"
     },
     {
       "path": "src/ProGPU.Fonts.Inter",
@@ -275,6 +281,18 @@
       "domain": "samplesTestsBench",
       "fileCount": 208,
       "primaryLaw": "ProGpuLean.Src.ProGPUNative.Tests.Root.native_tests_dawn_flags_rejects_high_bit_and_multi_fallback"
+    },
+    {
+      "path": "src/ProGPU.Rendering.Abstractions",
+      "domain": "backendsRuntime",
+      "fileCount": 4,
+      "primaryLaw": "ProGpuLean.Src.ProGPURenderingAbstractions.Root.progpu_render_backend_kind_discriminants_valid"
+    },
+    {
+      "path": "src/ProGPU.Rendering.FerroUI",
+      "domain": "backendsRuntime",
+      "fileCount": 5,
+      "primaryLaw": "ProGpuLean.Src.ProGPURenderingFerroUI.Root.ferro_render_backend_mapping_bijective"
     },
     {
       "path": "src/ProGPU.Rust/browser",
@@ -585,7 +603,7 @@
     {
       "path": "src/ProGPU.WinUI",
       "domain": "winuiFramework",
-      "fileCount": 443,
+      "fileCount": 444,
       "primaryLaw": "ProGpuLean.Src.ProGPUWinUI.Core.winui_dp_non_inheritable_ignores_parent"
     },
     {
@@ -599,6 +617,18 @@
       "domain": "winuiFramework",
       "fileCount": 2,
       "primaryLaw": "ProGpuLean.Src.ProGPUWinUIThemesFluent.Root.winui_fluent_theme_init_always_reaches_ready"
+    },
+    {
+      "path": "src/ProGPU.Windowing.Abstractions",
+      "domain": "backendsRuntime",
+      "fileCount": 5,
+      "primaryLaw": "ProGpuLean.Src.ProGPUWindowingAbstractions.Root.progpu_surface_kind_discriminants_and_dimensions_valid"
+    },
+    {
+      "path": "src/ProGPU.Windowing.FerroUI",
+      "domain": "backendsRuntime",
+      "fileCount": 6,
+      "primaryLaw": "ProGpuLean.Src.ProGPUWindowingFerroUI.Root.ferro_surface_handle_mapper_raw_kinds_distinct"
     },
     {
       "path": "src/ProGPU.Windows.Media",
@@ -619,6 +649,6 @@
       "primaryLaw": "ProGpuLean.Src.SkiaSharp.Root.skiasharp_hex_nibble_expand_exact_8bit"
     }
   ],
-  "unitCount": 102,
-  "totalSourceFiles": 3854
+  "unitCount": 108,
+  "totalSourceFiles": 3964
 }

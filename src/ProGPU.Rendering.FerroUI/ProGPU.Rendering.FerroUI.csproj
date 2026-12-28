@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Description>Silk.NET-free standalone FerroUI multi-backend 2D renderer and retained visual-tree compositor provider over the FHS1 zero-allocation command ring.</Description>
+    <PackageTags>progpu;rendering;compositor;ferroui;fhs1;skia;vello;direct2d;quartz</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\ProGPU.Rendering.Abstractions\ProGPU.Rendering.Abstractions.csproj" />
+    <ProjectReference Include="..\ProGPU.Windowing.Abstractions\ProGPU.Windowing.Abstractions.csproj" />
+    <ProjectReference Include="..\ProGPU.Windowing.FerroUI\ProGPU.Windowing.FerroUI.csproj" />
+    <ProjectReference Include="..\ProGPU.FerroUI.Interop\ProGPU.FerroUI.Interop.csproj" />
+  </ItemGroup>
+</Project>

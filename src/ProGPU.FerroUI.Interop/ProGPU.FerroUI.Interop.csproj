@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RootNamespace>FerroUI.Host.Interop</RootNamespace>
+    <Description>Canonical zero-dependency .NET 10 interop bindings for the FerroUI Host C ABI (ferroui_host_capi, ABI v1, FHE1 event ring, FHS1 scene command ring).</Description>
+    <PackageTags>progpu;ferroui;interop;cabi;windowing;compositor</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ProGPU.Windowing.FerroUI, PublicKey=$(ProGPUPublicKey)" />
+    <InternalsVisibleTo Include="ProGPU.Rendering.FerroUI, PublicKey=$(ProGPUPublicKey)" />
+    <InternalsVisibleTo Include="ProGPU.FerroUI.Tests, PublicKey=$(ProGPUPublicKey)" />
+  </ItemGroup>
+</Project>
