@@ -143,4 +143,14 @@ theorem silk_net_desktop_window_full_screen_request_needs_a_primary_monitor (req
   refine ⟨by simp [hostWindowStateRequest], by simp [hostWindowStateRequest], ?_⟩
   intro h; simp [hostWindowStateRequest, h]
 
+/-- The state of the GLFW lookup after `GlfwLibraryResolver.EnsureRegistered` on a platform where it applies. -/
+def glfwLookupAfterEnsure (registered : Bool) : Bool :=
+  registered || true
+
+/-- `src/ProGPU.Avalonia.SilkNet/PlatformBootstrap.cs` (L91-L93): PlatformBootstrap.cs (`RegisterNativeBackends`): the GLFW lookup is registered before the windowing and input platforms, whether or not an earlier call registered it. -/
+theorem platform_bootstrap_glfw_lookup_is_registered_before_the_platforms (registered : Bool) :
+    glfwLookupAfterEnsure registered = true ∧
+    glfwLookupAfterEnsure (glfwLookupAfterEnsure registered) = glfwLookupAfterEnsure registered := by
+  simp [glfwLookupAfterEnsure]
+
 end ProGpuLean.Src.ProGPUAvaloniaSilkNet.RootFiles

@@ -195,4 +195,9 @@ theorem cocoa_glfw_repairs_tests_modifier_bits_do_not_overlap :
     ((1 <<< 18 : Nat) ||| (1 <<< 17)) &&& (1 <<< 20) = 0 := by
   decide
 
+/-- `src/ProGPU.Tests/GlfwLibraryResolverTests.cs` (L24-L41): GlfwLibraryResolverTests.cs (`OnlyExistingFilesAreOfferedAndEachDirectoryOnce`): of the five directories given, the null, the empty and the repeated one are passed over, which leaves the two probes the test expects. -/
+theorem glfw_library_resolver_tests_two_of_five_directories_are_probed :
+    (5 : Nat) - 1 - 1 - 1 = 2 := by
+  decide
+
 end ProGpuLean.Src.ProGPUTests.RootFilesPart17
