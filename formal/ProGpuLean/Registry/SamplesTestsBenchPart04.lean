@@ -30,7 +30,8 @@ def laws : List LawEntry := [
   LawEntry.mk "ProGpuLean.Src.ProGPUNativeBenchmarks.Root.benchmarks_vrooom_kill_stages_and_pgpr_magic_valid" "samplesTestsBench" "src/ProGPU.Native.Benchmarks/Program.cs" "L4920-L5050" "Benchmark runner validates all 8 distinct VROOOM_KILL stages and PGPR magic 0x52504750 for VK_KHR_pipeline_binary readiness.",
   LawEntry.mk "ProGpuLean.Src.ProGPUTests.RootFilesPart16.native_desktop_text_input_tests_password_and_caret_contract" "samplesTestsBench" "src/ProGPU.Tests/NativeDesktopTextInputTests.cs" "L8-L148" "NativeDesktopTextInputTests.cs: password suppression and empty-text caret reset hold across desktop IME test controls.",
   LawEntry.mk "ProGpuLean.Src.ProGPUNative.Tests.Root.native_tests_rhi_interop_steady_state_slots" "samplesTestsBench" "src/ProGPU.Native/tests/progpu_native_rhi_interop_tests.cpp" "L1-L280" "progpu_native_rhi_interop_tests.cpp verifies 120-frame triple-buffered slot rotation and mock partner RHI SPI conformance.",
-  LawEntry.mk "ProGpuLean.Src.ProGPUTests.Root.native_rhi_interop_contract_struct_sizes" "samplesTestsBench" "src/ProGPU.Tests/NativeRhiInteropContractTests.cs" "L1-L45" "NativeRhiInteropContractTests.cs verifies 32B MemoryBudgetOptions and 56B FrameAllocStats 8-byte aligned sequential ABI layouts."
+  LawEntry.mk "ProGpuLean.Src.ProGPUTests.Root.native_rhi_interop_contract_struct_sizes" "samplesTestsBench" "src/ProGPU.Tests/NativeRhiInteropContractTests.cs" "L1-L45" "NativeRhiInteropContractTests.cs verifies 32B MemoryBudgetOptions and 56B FrameAllocStats 8-byte aligned sequential ABI layouts.",
+  LawEntry.mk "ProGpuLean.Src.ProGPUTests.RootFilesPart17.changed_area_rendering_tests_tile_grid_exact" "samplesTestsBench" "src/ProGPU.Tests/ChangedAreaRenderingTests.cs" "L1-L90" "ChangedAreaRenderingTests.cs verifies 32px tile grid clamping, pixel identity across 1x/4x MSAA, fail-closed fallbacks, and RequestSurfaceCopies."
 ]
 
 end ProGpuLean.Registry.SamplesTestsBenchPart04
