@@ -90,6 +90,7 @@ private def cbChunk3 : List CodebaseUnit := [
   ⟨"src/ProGPU.Native/tests", .samplesTestsBench, 208, "ProGpuLean.Src.ProGPUNative.Tests.Root.native_tests_dawn_flags_rejects_high_bit_and_multi_fallback"⟩,
   ⟨"src/ProGPU.Rendering.Abstractions", .backendsRuntime, 4, "ProGpuLean.Src.ProGPURenderingAbstractions.Root.progpu_render_backend_kind_discriminants_valid"⟩,
   ⟨"src/ProGPU.Rendering.FerroUI", .backendsRuntime, 5, "ProGpuLean.Src.ProGPURenderingFerroUI.Root.ferro_render_backend_mapping_bijective"⟩,
+  ⟨"src/ProGPU.RichText", .winuiFramework, 12, "ProGpuLean.Src.ProGPURichText.Root.richtext_span_buffer_coalesce_and_clamp_safe"⟩,
   ⟨"src/ProGPU.Rust/browser", .backendsRuntime, 7, "ProGpuLean.Src.ProGPURust.Browser.Root.rust_browser_queue_diag_conservation"⟩,
   ⟨"src/ProGPU.Rust/core", .coreAbi, 2, "ProGpuLean.Src.ProGPURust.Core.Root.core_geometry_vertex_abi_and_shape_valid"⟩,
   ⟨"src/ProGPU.Rust/freetype/src", .textStack, 3, "ProGpuLean.Src.ProGPURust.FreeType.Root.Freetype.rust_freetype_load_flags_injective_and_contains_common"⟩,
@@ -140,7 +141,7 @@ private def cbChunk6 : List CodebaseUnit := [
   ⟨"src/ProGPU.Samples.iOS", .samplesTestsBench, 1, "ProGpuLean.Src.ProGPUSamplesIOS.Root.samples_ios_release_device_is_pure_aot"⟩,
   ⟨"src/ProGPU.Scene", .sceneCompositor, 108, "ProGpuLean.Src.ProGPUScene.Root.path_atlas_exact_f32_bound"⟩,
   ⟨"src/ProGPU.Scene.Native", .sceneCompositor, 15, "ProGpuLean.Src.ProGPUSceneNative.Root.scene_arena_slice_in_bounds"⟩,
-  ⟨"src/ProGPU.Tests", .samplesTestsBench, 487, "ProGpuLean.Src.ProGPUTests.Root.binary_glyph_visit_trace_lane_bounds"⟩,
+  ⟨"src/ProGPU.Tests", .samplesTestsBench, 488, "ProGpuLean.Src.ProGPUTests.Root.binary_glyph_visit_trace_lane_bounds"⟩,
   ⟨"src/ProGPU.Tests.Headless", .samplesTestsBench, 22, "ProGpuLean.Src.ProGPUTestsHeadless.Root.tests_headless_adler32_pack_lossless"⟩,
   ⟨"src/ProGPU.Text", .textStack, 61, "ProGpuLean.Src.ProGPUText.Root.gsub_extension_forbids_self_recursion"⟩,
   ⟨"src/ProGPU.Text.Shaping", .textStack, 3, "ProGpuLean.Src.ProGPUTextShaping.Root.text_shaping_buffer_growth_bounded"⟩,
@@ -270,8 +271,8 @@ private theorem cb_prefix7_sorted : strictlySorted ((cbChunk0 ++ cbChunk1 ++ cbC
     rw [hhead] at hb; injection hb with h; exact h.symm
   subst ha_eq; subst hb_eq; decide
 
-/-- Exact count of ALL cataloged ProGPU codebase units (108 units across 10 domains). -/
-theorem progpu_codebase_catalog_count : allProGpuCodebaseUnits.length = 108 := by
+/-- Exact count of ALL cataloged ProGPU codebase units (109 units across 10 domains). -/
+theorem progpu_codebase_catalog_count : allProGpuCodebaseUnits.length = 109 := by
   unfold allProGpuCodebaseUnits
   simp only [List.length_append]
   decide

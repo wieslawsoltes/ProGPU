@@ -23,6 +23,7 @@
     <ProjectReference Include="..\ProGPU.Media\ProGPU.Media.csproj" />
     <ProjectReference Include="..\ProGPU.Media.Scene\ProGPU.Media.Scene.csproj" />
     <ProjectReference Include="..\ProGPU.WinRT\ProGPU.WinRT.csproj" />
+    <ProjectReference Include="..\ProGPU.RichText\ProGPU.RichText.csproj" />
     <ProjectReference Include="..\ProGPU.Virtualization\ProGPU.Virtualization.csproj" />
   </ItemGroup>
 </Project>

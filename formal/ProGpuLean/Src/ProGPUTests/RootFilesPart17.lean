@@ -208,4 +208,9 @@ theorem changed_area_rendering_tests_tile_grid_exact :
     min 100 (4 * 32) - 3 * 32 = 4 ∧ min 70 (3 * 32) - 2 * 32 = 6 := by
   decide
 
+/-- `src/ProGPU.Tests/RichTextInterchangeCharacterizationTests.cs`: verifies `ProGPU.RichText` zero-dependency boundary, signed UTF-16 `\u-30050?` escaping, and WinUI delegation parity. -/
+theorem richtext_interchange_characterization_tests_signed_utf16_escape :
+    ((35486 : Int) - 65536 = -30050) ∧ (((-30050 : Int) % 65536) = 35486) := by
+  decide
+
 end ProGpuLean.Src.ProGPUTests.RootFilesPart17

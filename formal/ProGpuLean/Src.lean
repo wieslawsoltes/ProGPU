@@ -33,6 +33,7 @@ import ProGpuLean.Src.ProGPUNativeManagedSample
 import ProGpuLean.Src.ProGPUNativeSdk
 import ProGpuLean.Src.ProGPURenderingAbstractions
 import ProGpuLean.Src.ProGPURenderingFerroUI
+import ProGpuLean.Src.ProGPURichText
 import ProGpuLean.Src.ProGPURust
 import ProGpuLean.Src.ProGPUSamples
 import ProGpuLean.Src.ProGPUSamplesActivityMonitor

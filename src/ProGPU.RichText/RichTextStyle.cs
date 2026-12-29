@@ -1,0 +1,31 @@
+namespace ProGPU.RichText;
+
+/// <summary>Framework-neutral character formatting shared by one contiguous rich-text span.</summary>
+public readonly record struct RichTextStyle(
+    RichTextColor? Foreground = null,
+    float FontSize = 0f,
+    string? FontName = null,
+    bool IsBold = false,
+    bool IsItalic = false,
+    bool IsUnderline = false,
+    string? Link = null,
+    RichTextColor? Background = null,
+    bool IsStrikethrough = false,
+    float CharacterSpacing = 0f,
+    float BaselineOffset = 0f,
+    bool IsHidden = false,
+    bool IsProtected = false,
+    bool IsAllCaps = false,
+    bool IsSmallCaps = false,
+    bool IsOutline = false,
+    string? LanguageTag = null,
+    RichTextScript TextScript = RichTextScript.Undefined,
+    RichTextUnderlineType UnderlineType = RichTextUnderlineType.None,
+    int FontWeight = 0,
+    RichTextFontStretch FontStretch = RichTextFontStretch.Normal,
+    RichTextFontStyle FontStyle = RichTextFontStyle.Normal,
+    float Kerning = 0f,
+    bool IsSubscript = false,
+    bool IsSuperscript = false,
+    RichTextEmbeddedObject? EmbeddedObject = null,
+    RichTextFlowDirection? FlowDirection = null);

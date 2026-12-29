@@ -36,6 +36,7 @@ progpu_portable_package_ids=(
   ProGPU.Scene.Native
   ProGPU.Layout
   ProGPU.Virtualization
+  ProGPU.RichText
   ProGPU.WinUI
   ProGPU.WinUI.Themes.Fluent
   ProGPU.WinUI.Charts
@@ -80,6 +81,7 @@ progpu_portable_package_projects=(
   src/ProGPU.Scene.Native/ProGPU.Scene.Native.csproj
   src/ProGPU.Layout/ProGPU.Layout.csproj
   src/ProGPU.Virtualization/ProGPU.Virtualization.csproj
+  src/ProGPU.RichText/ProGPU.RichText.csproj
   src/ProGPU.WinUI/ProGPU.WinUI.csproj
   src/ProGPU.WinUI.Themes.Fluent/ProGPU.WinUI.Themes.Fluent.csproj
   src/ProGPU.WinUI.Charts/ProGPU.WinUI.Charts.csproj
@@ -124,6 +126,7 @@ progpu_portable_package_purposes=(
   "Typed compiler from immutable managed pictures to the retained native C++ WebGPU scene ABI."
   "Measure/arrange layout substrate shared by higher-level UI adapters."
   "Virtualization helpers for large retained visual and item surfaces."
+  "Dependency-free framework-neutral rich-text span buffer, formatting model, and RTF 1.x interchange codec."
   "WinUI-shaped controls and app model implemented on ProGPU."
   "Compiled unchanged WinUI Fluent theme resources and inspectable XAML content."
   "Chart controls and chart rendering primitives for the WinUI-shaped layer."

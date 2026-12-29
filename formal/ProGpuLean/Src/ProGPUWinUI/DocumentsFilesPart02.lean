@@ -113,4 +113,10 @@ theorem documents_word_document_codec_clamp_bounds_and_mono (x y : Int) (hxy : x
     ProGpuLean.Core.Models.FileInvariants.clampInt 1 96 x ≤ ProGpuLean.Core.Models.FileInvariants.clampInt 1 96 y :=
   ⟨ProGpuLean.Core.Models.FileInvariants.clamp_int_bounds (by omega), ProGpuLean.Core.Models.FileInvariants.clamp_int_idempotent (by omega), ProGpuLean.Core.Models.FileInvariants.clamp_int_mono (by omega) hxy⟩
 
+/-- `src/ProGPU.WinUI/Documents/RichTextRtfCodec.cs` (L15-L315): WinUI `RichTextRtfCodec` delegates RTF encode/decode to `ProGPU.RichText.RichTextRtfCodec`, preserving RGB byte mapping `[0, 255]`. -/
+theorem documents_rich_text_rtf_codec_delegates_rgb_channel_bounds (c : Int) :
+    0 ≤ ProGpuLean.Core.Models.FileInvariants.clampInt 0 255 c ∧
+    ProGpuLean.Core.Models.FileInvariants.clampInt 0 255 c ≤ 255 :=
+  ProGpuLean.Core.Models.FileInvariants.clamp_int_bounds (by omega)
+
 end ProGpuLean.Src.ProGPUWinUI.DocumentsFilesPart02

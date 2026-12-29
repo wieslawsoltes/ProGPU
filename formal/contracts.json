@@ -16310,8 +16310,8 @@
     {
       "id": "src.pro_gpu_win_ui.pro_gpu_win_ui_rich_text_buffer",
       "file": "src/ProGPU.WinUI/Documents/RichTextBuffer.cs",
-      "law": "ProGpuLean.Src.ProGPUWinUI.DocumentsFilesPart01.documents_rich_text_buffer_bounded_clamp_order_safe",
-      "pattern": "int\\ clamped\\ =\\ Math\\.Clamp\\(position,\\ 0,\\ _length\\);"
+      "law": "ProGpuLean.Src.ProGPUWinUI.DocumentsFilesPart01.documents_rich_text_buffer_delegates_clamped_range",
+      "pattern": "private readonly NeutralRichText\\.RichTextSpanBuffer<RichTextSpan, RichTextStyle, WinUiSpanAdapter> _core = new\\(\\);"
     },
     {
       "id": "src.pro_gpu_win_ui.pro_gpu_win_ui_rich_text_buffer_change",
@@ -16340,8 +16340,86 @@
     {
       "id": "src.pro_gpu_win_ui.pro_gpu_win_ui_rich_text_rtf_codec",
       "file": "src/ProGPU.WinUI/Documents/RichTextRtfCodec.cs",
-      "law": "ProGpuLean.Src.ProGPUWinUI.DocumentsFilesPart02.documents_rich_text_rtf_codec_clamp_bounds_and_mono",
-      "pattern": "if\\ \\(hasComponent\\)\\ result\\.Add\\(new\\ RtfColor\\(\\(byte\\)Math\\.Clamp\\(red,\\ 0,\\ 255\\),\\ \\(byte\\)Math\\.Clamp\\(green,\\ 0,\\ 255\\),\\ \\(byt"
+      "law": "ProGpuLean.Src.ProGPUWinUI.DocumentsFilesPart02.documents_rich_text_rtf_codec_delegates_rgb_channel_bounds",
+      "pattern": "return NeutralRichText\\.RichTextRtfCodec\\.Encode\\(neutralSpans, neutralParagraphs, includeFinalEop\\);"
+    },
+    {
+      "id": "src.pro_gpu_rich_text.rich_text_span_buffer",
+      "file": "src/ProGPU.RichText/RichTextSpanBuffer.cs",
+      "law": "ProGpuLean.Src.ProGPURichText.Root.richtext_span_buffer_coalesce_and_clamp_safe",
+      "pattern": "public const int MaxCoalescedTextLength = 4096;"
+    },
+    {
+      "id": "src.pro_gpu_rich_text.rich_text_buffer",
+      "file": "src/ProGPU.RichText/RichTextBuffer.cs",
+      "law": "ProGpuLean.Src.ProGPURichText.Root.richtext_buffer_length_conservation",
+      "pattern": "public sealed class RichTextBuffer"
+    },
+    {
+      "id": "src.pro_gpu_rich_text.rich_text_color",
+      "file": "src/ProGPU.RichText/RichTextColor.cs",
+      "law": "ProGpuLean.Src.ProGPURichText.Root.richtext_color_channels_bounded",
+      "pattern": "public readonly record struct RichTextColor\\(byte Red, byte Green, byte Blue, byte Alpha = 255\\);"
+    },
+    {
+      "id": "src.pro_gpu_rich_text.rich_text_enums",
+      "file": "src/ProGPU.RichText/RichTextEnums.cs",
+      "law": "ProGpuLean.Src.ProGPURichText.Root.richtext_enums_discriminants_distinct",
+      "pattern": "public enum RichTextFlowDirection"
+    },
+    {
+      "id": "src.pro_gpu_rich_text.rich_text_tab",
+      "file": "src/ProGPU.RichText/RichTextTab.cs",
+      "law": "ProGpuLean.Src.ProGPURichText.Root.richtext_tab_alignment_and_leader_bounds",
+      "pattern": "public readonly record struct RichTextTab\\("
+    },
+    {
+      "id": "src.pro_gpu_rich_text.rich_text_paragraph_format",
+      "file": "src/ProGPU.RichText/RichTextParagraphFormat.cs",
+      "law": "ProGpuLean.Src.ProGPURichText.Root.richtext_paragraph_format_clone_and_list_bounds",
+      "pattern": "public sealed class RichTextParagraphFormat"
+    },
+    {
+      "id": "src.pro_gpu_rich_text.rich_text_embedded_object",
+      "file": "src/ProGPU.RichText/RichTextEmbeddedObject.cs",
+      "law": "ProGpuLean.Src.ProGPURichText.Root.richtext_embedded_object_header_prefix_safe",
+      "pattern": "public static bool IsSupportedEncodedImage\\(ReadOnlySpan<byte> data\\)"
+    },
+    {
+      "id": "src.pro_gpu_rich_text.rich_text_style",
+      "file": "src/ProGPU.RichText/RichTextStyle.cs",
+      "law": "ProGpuLean.Src.ProGPURichText.Root.richtext_style_prop_slot_contract",
+      "pattern": "public readonly record struct RichTextStyle\\("
+    },
+    {
+      "id": "src.pro_gpu_rich_text.rich_text_span",
+      "file": "src/ProGPU.RichText/RichTextSpan.cs",
+      "law": "ProGpuLean.Src.ProGPURichText.Root.richtext_span_subslice_safe",
+      "pattern": "public readonly record struct RichTextSpan\\(string Text, RichTextStyle Style\\);"
+    },
+    {
+      "id": "src.pro_gpu_rich_text.rich_text_buffer_change",
+      "file": "src/ProGPU.RichText/RichTextBufferChange.cs",
+      "law": "ProGpuLean.Src.ProGPURichText.Root.richtext_buffer_change_coalesce_start_min",
+      "pattern": "public readonly record struct RichTextBufferChange\\("
+    },
+    {
+      "id": "src.pro_gpu_rich_text.rich_text_buffer_snapshot",
+      "file": "src/ProGPU.RichText/RichTextBufferSnapshot.cs",
+      "law": "ProGpuLean.Src.ProGPURichText.Root.richtext_buffer_snapshot_restore_preserves_length",
+      "pattern": "public sealed class RichTextBufferSnapshot"
+    },
+    {
+      "id": "src.pro_gpu_rich_text.rich_text_rtf_codec",
+      "file": "src/ProGPU.RichText/RichTextRtfCodec.cs",
+      "law": "ProGpuLean.Src.ProGPURichText.Root.richtext_rtf_codec_color_clamp_and_utf16_escape",
+      "pattern": "if \\(hasComponent\\) result\\.Add\\(new RtfColor\\(\\(byte\\)Math\\.Clamp\\(red, 0, 255\\), \\(byte\\)Math\\.Clamp\\(green, 0, 255\\), \\(byte\\)Math\\.Clamp\\(blue, 0, 255\\)\\)\\);"
+    },
+    {
+      "id": "src.pro_gpu_tests.rich_text_interchange_characterization_tests",
+      "file": "src/ProGPU.Tests/RichTextInterchangeCharacterizationTests.cs",
+      "law": "ProGpuLean.Src.ProGPUTests.RootFilesPart17.richtext_interchange_characterization_tests_signed_utf16_escape",
+      "pattern": "public sealed class RichTextInterchangeCharacterizationTests"
     },
     {
       "id": "src.pro_gpu_win_ui.pro_gpu_win_ui_rich_text_span",
