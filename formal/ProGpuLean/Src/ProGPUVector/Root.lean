@@ -15,6 +15,20 @@ theorem vector_fill_rule_encoding_involution (r : Nat) (hr : r ≤ 1) :
   have hCases : r = 0 ∨ r = 1 := by omega
   rcases hCases with rfl | rfl <;> decide
 
+/-- The first raster after the `count` rasters of a dispatch that start at raster `start`, when a raster
+    takes 32 bytes and a storage binding may only start at a multiple of 256 bytes. -/
+def nextScatterStart (start count : Nat) : Nat := ((start + count) * 32 + 255) / 256 * 256 / 32
+
+/-- `src/ProGPU.Vector/PathAtlas.cs` (`NextScatterStart`): every dispatch binds its own rasters and draws
+    them from instance zero. The rasters of the next dispatch start after those of this one, so no two
+    dispatches share a raster, and they start at a byte offset that a storage binding may have. -/
+theorem path_atlas_scatter_dispatch_ranges_disjoint_and_aligned (start count : Nat) :
+    start + count ≤ nextScatterStart start count ∧
+    nextScatterStart start count * 32 % 256 = 0 ∧
+    nextScatterStart start count * 32 < (start + count) * 32 + 256 := by
+  unfold nextScatterStart
+  omega
+
 
 
 /-- **CRITICAL BUG COUNTEREXAMPLE #1 (`GpuHitTesting.wgsl:503-513`, `ellipses_may_intersect`)**:
