@@ -159,6 +159,23 @@ theorem compositor_release_idle_frame_textures_frees_all_once (t : IdleFrameText
   · simp [releaseIdleFrameTextures]
   · simp [releaseIdleFrameTextures, IdleFrameTextures.bytes]
 
+/-- 32-pixel tile grid count `ceil(max(1, n) / 32)` for `Compositor.ChangedArea.cs`. -/
+def changedAreaTileCount (pixels : Nat) : Nat :=
+  (max 1 pixels + 31) / 32
+
+/-- `src/ProGPU.Scene/Compositor.ChangedArea.cs` & `Compositor.cs`: 32-pixel tile grid counts
+    always cover the full viewport (`>= 1` and `tiles * 32 >= pixels`), and any dirty tile span
+    `minT <= maxT < tiles` clamps strictly inside `[0, pixels]` with non-empty extent. -/
+theorem compositor_changed_area_tile_grid_and_union_bounded
+    (pixels minT maxT : Nat) (hp : 0 < pixels)
+    (hmin : minT ≤ maxT) (hmax : maxT < changedAreaTileCount pixels) :
+    1 ≤ changedAreaTileCount pixels ∧
+    pixels ≤ changedAreaTileCount pixels * 32 ∧
+    minT * 32 < min pixels ((maxT + 1) * 32) ∧
+    min pixels ((maxT + 1) * 32) ≤ pixels := by
+  unfold changedAreaTileCount at hmax ⊢
+  omega
+
 /-- The texel that an image `texels` wide is sampled at for the texel index `i` of one axis: address
     mode 1 repeats the image, mode 0 clamps to it. -/
 def imageAddressedTexel (mode texels : Nat) (i : Int) : Int :=

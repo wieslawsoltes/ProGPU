@@ -200,4 +200,12 @@ theorem glfw_library_resolver_tests_two_of_five_directories_are_probed :
     (5 : Nat) - 1 - 1 - 1 = 2 := by
   decide
 
+/-- `src/ProGPU.Tests/ChangedAreaRenderingTests.cs`: concrete 32px tile-grid test vectors
+    (1x1 -> 1x1, 32x32 -> 1x1, 33x33 -> 2x2, 100x70 -> 4x3) and right-edge tile clamp exactness. -/
+theorem changed_area_rendering_tests_tile_grid_exact :
+    (1 + 31) / 32 = 1 ∧ (32 + 31) / 32 = 1 ∧ (33 + 31) / 32 = 2 ∧
+    (100 + 31) / 32 = 4 ∧ (70 + 31) / 32 = 3 ∧
+    min 100 (4 * 32) - 3 * 32 = 4 ∧ min 70 (3 * 32) - 2 * 32 = 6 := by
+  decide
+
 end ProGpuLean.Src.ProGPUTests.RootFilesPart17

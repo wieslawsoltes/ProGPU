@@ -25034,6 +25034,30 @@
       "law": "ProGpuLean.Src.ProGPUWindowingFerroUI.Root.ferro_windowing_platform_priority_above_silknet"
     },
     {
+      "id": "src.pro_gpu_backend.wgpu_context_surface_copies",
+      "file": "src/ProGPU.Backend/WgpuContext.cs",
+      "pattern": "public bool RequestSurfaceCopies\\(\\)",
+      "law": "ProGpuLean.Src.ProGPUBackend.RootFilesPart03.wgpu_context_surface_copy_dst_policy_admits_only_supported_silk_backends"
+    },
+    {
+      "id": "src.pro_gpu_scene.compositor_changed_area_file",
+      "file": "src/ProGPU.Scene/Compositor.ChangedArea.cs",
+      "pattern": "public const int ChangedAreaTileSize = 32;",
+      "law": "ProGpuLean.Src.ProGPUScene.RootFilesPart03.compositor_changed_area_tile_grid_and_union_bounded"
+    },
+    {
+      "id": "src.pro_gpu_scene.compositor_changed_area_hook",
+      "file": "src/ProGPU.Scene/Compositor.cs",
+      "pattern": "changedAreaPlan = BeginChangedAreaFrame\\(",
+      "law": "ProGpuLean.Src.ProGPUScene.RootFilesPart03.compositor_changed_area_tile_grid_and_union_bounded"
+    },
+    {
+      "id": "src.pro_gpu_tests.changed_area_rendering_tests",
+      "file": "src/ProGPU.Tests/ChangedAreaRenderingTests.cs",
+      "pattern": "public sealed unsafe class ChangedAreaRenderingTests",
+      "law": "ProGpuLean.Src.ProGPUTests.RootFilesPart17.changed_area_rendering_tests_tile_grid_exact"
+    },
+    {
       "id": "src.text.native_h_shared_font_context",
       "file": "src/ProGPU.Native/include/progpu_native.h",
       "pattern": "typedef void \\(\\*progpu_native_text_font_release\\)\\(void\\* font_owner\\);",
