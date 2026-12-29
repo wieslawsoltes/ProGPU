@@ -90,7 +90,8 @@ void verify_cache(font_hint_policy policy)
         const std::array<std::int32_t, 1> axes{0};
         bad = configuration; bad.variation_coordinates_16_16 = axes;
         transport_require(!cache.try_capture(source, bad, ids, batch, error) && batch == saved);
-        const auto wrong_face = std::make_shared<const owned_font_source>(source->bytes, 1U);
+        const auto wrong_face = std::make_shared<const owned_font_source>(
+            std::vector<std::byte>(source->bytes.begin(), source->bytes.end()), 1U);
         transport_require(!cache.try_capture(wrong_face, configuration, ids, batch, error) && batch == saved);
         transport_require(cache.statistics().live_entries == live_before_failure);
         transport_require(!cache.try_capture(nullptr, configuration, ids, batch, error) && batch == saved);

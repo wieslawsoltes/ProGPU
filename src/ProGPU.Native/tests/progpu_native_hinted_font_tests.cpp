@@ -6,6 +6,7 @@
 #include FT_FREETYPE_H
 #include FT_MODULE_H
 
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <fstream>
@@ -282,7 +283,7 @@ void verify(const std::vector<std::byte>& original)
             input.assign(input.size(), std::byte{0}); // caller mutation must not change the memory face
             std::shared_ptr<const hinted_glyph_batch> batch;
             require(font->try_capture(ids, batch, error));
-            require(batch->identity->source->bytes == original && batch->glyphs.size() == ids.size());
+            require(std::ranges::equal(batch->identity->source->bytes, original) && batch->glyphs.size() == ids.size());
             require(batch->identity->policy == policy && batch->identity->x_pixels_per_em_26_6 == ppem * 64U);
             require(batch->glyphs[0] == batch->glyphs[5] && batch->glyphs[1] == batch->glyphs[4]);
             require(batch->glyphs[2].points.empty() && batch->glyphs[2].advance_x_26_6 > 0);
@@ -397,7 +398,7 @@ void verify(const std::vector<std::byte>& original)
             compare_frame(*saved->identity, reference.face);
             verify_design_projection(*saved);
             verify_anchor_points(*saved, reference.face);
-            require(saved->identity->source->bytes == original && saved->glyphs == repeated->glyphs);
+            require(std::ranges::equal(saved->identity->source->bytes, original) && saved->glyphs == repeated->glyphs);
         }
     }
     hinted_font_configuration fractional{13U * 64U + 17U, 14U * 64U + 33U,
