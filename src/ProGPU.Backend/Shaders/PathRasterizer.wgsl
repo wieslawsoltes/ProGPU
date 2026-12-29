@@ -772,6 +772,8 @@ fn tiled_texel_coverage(
     let exactLow = vec4<i32>(samples.low * 16.0);
     let exactHigh = vec4<i32>(samples.high * 16.0);
     let exactTexel = tile_on_grid(samples.low * 16.0) && tile_on_grid(samples.high * 16.0);
+    let untiled = listed > TILE_ROW_CAPACITY;
+    let segmentCount = select(listed, record.segmentCount, untiled);
     for (var sampleRow = 0u; sampleRow < sampleGrid; sampleRow = sampleRow + 1u) {
         let rowIndex = row * sampleGrid + sampleRow;
         let sampleY = tileSampleY[rowIndex];
@@ -781,10 +783,14 @@ fn tiled_texel_coverage(
         let qy = sampleY * 16.0;
         let rowExact = exactTexel && abs(qy) <= 16383.0 && qy == f32(i32(qy));
         let iy = i32(qy);
-        let backdrop = vec4<i32>(atomicLoad(&tileBackdrop[rowIndex]));
+        let backdrop = select(vec4<i32>(atomicLoad(&tileBackdrop[rowIndex])), vec4<i32>(0), untiled);
         var winding = WindingRow(backdrop, backdrop);
-        for (var i = 0u; i < listed; i = i + 1u) {
-            let seg = segments[tileRowSegments[row * TILE_ROW_CAPACITY + i]];
+        for (var i = 0u; i < segmentCount; i = i + 1u) {
+            let segIndex = select(
+                tileRowSegments[row * TILE_ROW_CAPACITY + min(i, TILE_ROW_CAPACITY - 1u)],
+                record.startSegment + i,
+                untiled);
+            let seg = segments[segIndex];
             if (linearOnly || seg.segmentType == 0u) {
                 let A = seg.p0;
                 let B = seg.p1;
@@ -894,22 +900,12 @@ fn tiled_single_path(localId: vec3<u32>, groupId: vec3<u32>, kinds: u32) {
     let linearOnly = kinds == 1u;
     let cubicOnly = kinds == 2u;
     var coverageWord = 0u;
-    if (listed > TILE_ROW_CAPACITY) {
-        for (var lane = 0u; lane < 4u; lane = lane + 1u) {
-            let x = firstTexel + lane;
-            if (x < uniforms.width) {
-                coverageWord = coverageWord | (single_path_coverage_byte_classified(
-                    x, y, uniforms, linearOnly, cubicOnly) << (lane * 8u));
-            }
-        }
-    } else {
-        for (var lane = 0u; lane < 4u; lane = lane + 1u) {
-            let x = firstTexel + lane;
-            if (x < uniforms.width) {
-                coverageWord = coverageWord | (tiled_texel_coverage(x, localId.y, uniforms, record,
-                    sampleGrid, listed, linearOnly, cubicOnly) << (lane * 8u));
-            }
-        }
+    let laneCount = min(4u, uniforms.width - firstTexel);
+    for (var lane = 0u; lane < laneCount; lane = lane + 1u) {
+        let x = firstTexel + lane;
+        let coverageByte = tiled_texel_coverage(x, localId.y, uniforms, record,
+            sampleGrid, listed, linearOnly, cubicOnly);
+        coverageWord = coverageWord | (coverageByte << (lane * 8u));
     }
     coverageOutput[uniforms.outputOffsetWords + y * uniforms.outputRowWords + wordX] = coverageWord;
 }

@@ -582,6 +582,7 @@ public:
             // vertex stage, so their draws have the same bounds.
             const bool analytic_program = state.pipeline == handle_of(engine_.analytic_pipeline) ||
                 state.pipeline == handle_of(engine_.analytic_solid_box_pipeline) ||
+                state.pipeline == handle_of(engine_.analytic_gradient_box_pipeline) ||
                 state.pipeline == handle_of(engine_.analytic_opaque_pipeline);
             if (!analytic_program ||
                 state.bind_groups[0] != handle_of(page_.bind_group) ||

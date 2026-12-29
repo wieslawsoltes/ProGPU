@@ -44,8 +44,9 @@ pub use layer_effects_gpu::{
     NativeLayerEffectProgram, NativeLayerEffects,
 };
 pub use pipelines::{
-    NativeFrameCounters, NativePipelineRecordInfo, NativePrewarmStatus, ShaderModuleFactory,
-    SharedPipelineCache,
+    EnginePipelineLayoutKind, NativeFrameCounters, NativePipelineRecordInfo, NativePrewarmStatus,
+    ShaderModuleFactory, ShaderStageKind, SharedPipelineCache, StageShaderModuleFactory,
+    StageShaderRequest,
 };
 pub use rhi::{
     ExternalCommandBackend, FrameAllocStats, MemoryBudgetOptions, ProfilerBackend,
@@ -2649,9 +2650,14 @@ impl NativeEngine {
         let p_clip_glyph = (!self.scratch.batched_clip_glyphs.is_empty())
             .then(|| self.get_render_pipeline(PipelineKey::TextClip(pass_format)));
 
-        // Check if any draw in this span uses inline clips on Vector / Texture pipelines.
+        // Check exactly which Vector / Texture pipelines this span actually needs so unused heavy
+        // monolithic pipelines (e.g. Vector.wgsl / Texture.wgsl) are never eagerly compiled.
+        let mut need_vec_unmasked = false;
+        let mut need_vec_gradient_box = false;
         let mut need_vec_masked = false;
         let mut need_vec_chain = false;
+        let mut need_tex_ret = false;
+        let mut need_tex_premul = false;
         let mut need_tex_inline_clip = false;
         let mut need_tex_masked = false;
         let mut need_tex_chain = false;
@@ -2659,15 +2665,29 @@ impl NativeEngine {
         for draw in &self.scratch.encoded_draws[draws_start..draws_end] {
             match draw {
                 EncodedDraw::AnalyticGeneral {
-                    inline_clip_count, ..
+                    inline_clip_count,
+                    gradient_box_eligible,
+                    ..
+                } => {
+                    if *inline_clip_count == 1 {
+                        need_vec_masked = true;
+                    } else if *inline_clip_count >= 2 {
+                        need_vec_chain = true;
+                    } else if *gradient_box_eligible {
+                        need_vec_gradient_box = true;
+                    } else {
+                        need_vec_unmasked = true;
+                    }
                 }
-                | EncodedDraw::Path {
+                EncodedDraw::Path {
                     inline_clip_count, ..
                 } => {
                     if *inline_clip_count == 1 {
                         need_vec_masked = true;
                     } else if *inline_clip_count >= 2 {
                         need_vec_chain = true;
+                    } else {
+                        need_vec_unmasked = true;
                     }
                 }
                 EncodedDraw::Image {
@@ -2678,16 +2698,29 @@ impl NativeEngine {
                 }
                 EncodedDraw::Image {
                     uses_inline_clip: false,
+                    premultiplied,
                     inline_clip_count,
                     ..
+                } => {
+                    if *inline_clip_count == 1 {
+                        need_tex_masked = true;
+                    } else if *inline_clip_count >= 2 {
+                        need_tex_chain = true;
+                    } else if *premultiplied {
+                        need_tex_premul = true;
+                    } else {
+                        need_tex_ret = true;
+                    }
                 }
-                | EncodedDraw::GroupPageComposite {
+                EncodedDraw::GroupPageComposite {
                     inline_clip_count, ..
                 } => {
                     if *inline_clip_count == 1 {
                         need_tex_masked = true;
                     } else if *inline_clip_count >= 2 {
                         need_tex_chain = true;
+                    } else {
+                        need_tex_premul = true;
                     }
                 }
                 _ => {}
@@ -2730,18 +2763,19 @@ impl NativeEngine {
             self.flush_mask_uniforms(mask_prev);
         }
 
-        let p_vector = (!self.scratch.batched_vector_indices.is_empty()
-            || !self.scratch.batched_path_indices.is_empty())
-        .then(|| self.get_render_pipeline(PipelineKey::VectorUnmasked(pass_format)));
+        let p_vector = need_vec_unmasked
+            .then(|| self.get_render_pipeline(PipelineKey::VectorUnmasked(pass_format)));
+        let p_vector_gradient_box = need_vec_gradient_box
+            .then(|| self.get_render_pipeline(PipelineKey::VectorGradientBox(pass_format)));
         let p_vector_masked = need_vec_masked
             .then(|| self.get_render_pipeline(PipelineKey::VectorMasked(pass_format)));
         let p_vector_chain =
             need_vec_chain.then(|| self.get_render_pipeline(PipelineKey::VectorChain(pass_format)));
-        let p_image_ret = (!self.scratch.batched_image_indices.is_empty())
+        let p_image_ret = need_tex_ret
             .then(|| self.get_render_pipeline(PipelineKey::TextureRetainedUnmasked(pass_format)));
         let p_image_inline_clip = need_tex_inline_clip
             .then(|| self.get_render_pipeline(PipelineKey::TextureRetainedClip(pass_format)));
-        let p_image_premul = (!self.scratch.batched_image_indices.is_empty())
+        let p_image_premul = need_tex_premul
             .then(|| self.get_render_pipeline(PipelineKey::TexturePremulUnmasked(pass_format)));
         let p_image_masked = need_tex_masked
             .then(|| self.get_render_pipeline(PipelineKey::TexturePremulMasked(pass_format)));
@@ -2962,12 +2996,16 @@ impl NativeEngine {
                     first_index,
                     index_count,
                     inline_clip_count,
+                    gradient_box_eligible,
                     ..
                 } => {
-                    let (pipe, use_mask) = match (*inline_clip_count, mask_binding) {
-                        (1, Some(_)) => (p_vector_masked.as_ref(), true),
-                        (2.., Some(_)) => (p_vector_chain.as_ref(), true),
-                        _ => (p_vector.as_ref(), false),
+                    let (pipe, use_mask, is_grad_box) = match (*inline_clip_count, mask_binding) {
+                        (1, Some(_)) => (p_vector_masked.as_ref(), true, false),
+                        (2.., Some(_)) => (p_vector_chain.as_ref(), true, false),
+                        _ if *gradient_box_eligible => {
+                            (p_vector_gradient_box.as_ref(), false, true)
+                        }
+                        _ => (p_vector.as_ref(), false, false),
                     };
                     if let (Some(pipe), Some(bg), Some(vb), Some(ib)) = (
                         pipe,
@@ -2975,10 +3013,13 @@ impl NativeEngine {
                         self.vector_vertex_buf.buffer(),
                         self.vector_index_buf.buffer(),
                     ) {
-                        if use_mask || last_family != 5 {
+                        let target_family = if is_grad_box { 15 } else { 5 };
+                        if use_mask || last_family != target_family {
                             pass.set_pipeline(pipe);
                             pass.set_bind_group(0, bg, &[]);
-                            pass.set_bind_group(1, &self.sentinel_tex_bg, &[]);
+                            if !is_grad_box {
+                                pass.set_bind_group(1, &self.sentinel_tex_bg, &[]);
+                            }
                             if let Some(mb) = mask_binding.filter(|_| use_mask) {
                                 bind_mask(
                                     &mut pass,
@@ -2990,7 +3031,7 @@ impl NativeEngine {
                             }
                             pass.set_vertex_buffer(0, vb.slice(..));
                             pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
-                            last_family = if use_mask { u8::MAX } else { 5 };
+                            last_family = if use_mask { u8::MAX } else { target_family };
                         }
                         pass.draw_indexed(*first_index..(*first_index + *index_count), 0, 0..1);
                         self.counters.draw_call_count += 1;

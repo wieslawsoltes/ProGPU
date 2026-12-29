@@ -7,12 +7,15 @@
 
 // The fragment program of an analytic draw: the general vector program, the
 // solid-box program (every primitive a solid-brush fill of a box or circular
-// rounded box), or the opaque program (every primitive an opaque solid
-// rectangle on framebuffer pixel boundaries, drawn without blending).
+// rounded box), the opaque program (every primitive an opaque solid rectangle
+// on framebuffer pixel boundaries, drawn without blending), or the gradient-box
+// program (every primitive a solid or linear/radial/conical/sweep gradient fill
+// of a box or circular rounded box).
 enum class semantic_analytic_family : std::uint32_t {
     general = 0U,
     solid_box = 1U,
     opaque = 2U,
+    gradient_box = 3U,
 };
 
 struct semantic_analytic_draw {

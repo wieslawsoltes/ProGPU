@@ -1715,3 +1715,191 @@ fn per_band_preculled_and_render_scene_bands_match_whole_frame_pixels() {
         "render_scene_bands_borrowed must match whole-frame pixels bit-for-bit"
     );
 }
+
+#[test]
+fn ordinary_stage_requests_have_valid_bind_group_layouts() {
+    use progpu::native_scene::engine::{EnginePipelineLayoutKind, SharedPipelineCache};
+    use std::collections::HashSet;
+
+    let requests = SharedPipelineCache::enumerate_ordinary_stage_requests();
+    assert!(!requests.is_empty());
+    let mut seen_ids = HashSet::new();
+    for req in &requests {
+        assert!(!req.wgsl_source.is_empty());
+        assert!(!req.entry_point.is_empty());
+        let groups = req.layout_kind.bind_group_entries();
+        assert!(
+            !groups.is_empty(),
+            "layout {:?} must declare bind groups",
+            req.layout_kind
+        );
+        seen_ids.insert(req.layout_kind.id());
+    }
+    assert!(seen_ids.contains(&EnginePipelineLayoutKind::VectorSolidBoxFamily.id()));
+    assert!(seen_ids.contains(&EnginePipelineLayoutKind::GlyphCompute.id()));
+}
+
+#[test]
+#[ignore = "requires an actual GPU device"]
+fn gradient_box_uses_lean_shader_and_matches_vector_monolith() {
+    use progpu::native_scene::{
+        NativeSceneBuilder,
+        engine::{ShaderStageKind, SharedPipelineCache, StageShaderModuleFactory},
+    };
+    use std::sync::{Arc, Mutex};
+
+    let gpu = GpuFixture::new();
+    let observed: Arc<Mutex<Vec<(String, ShaderStageKind, String)>>> =
+        Arc::new(Mutex::new(Vec::new()));
+    let observed_clone = Arc::clone(&observed);
+    let factory: StageShaderModuleFactory = Arc::new(move |device, req| {
+        observed_clone.lock().unwrap().push((
+            req.label.to_string(),
+            req.stage,
+            req.entry_point.to_string(),
+        ));
+        Some(device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some(req.label),
+            source: wgpu::ShaderSource::Wgsl(req.wgsl_source.into()),
+        }))
+    });
+
+    let shared = SharedPipelineCache::new(&gpu.device);
+    shared.set_stage_shader_module_factory(Some(factory));
+    let mut engine = NativeEngine::new_shared(
+        &gpu.device,
+        &gpu.queue,
+        wgpu::TextureFormat::Rgba8Unorm,
+        0,
+        shared,
+    )
+    .unwrap();
+
+    // Test linear and radial gradients across rect and rounded rect.
+    let mut builder = NativeSceneBuilder::new(901, 1).unwrap();
+    let stops = [
+        wire::GradientStop {
+            color: wire::Color {
+                r: 1.0,
+                g: 0.1,
+                b: 0.2,
+                a: 1.0,
+            },
+            offset: 0.0,
+            ..Default::default()
+        },
+        wire::GradientStop {
+            color: wire::Color {
+                r: 0.1,
+                g: 0.3,
+                b: 0.95,
+                a: 1.0,
+            },
+            offset: 1.0,
+            ..Default::default()
+        },
+    ];
+    let linear_brush = wire::Brush {
+        kind: wire::constants::SCENE_BRUSH_LINEAR_GRADIENT,
+        opacity: 1.0,
+        start_point: wire::Point { x: 0.0, y: 0.0 },
+        end_point: wire::Point { x: 64.0, y: 0.0 },
+        stop_count: 2,
+        spread_method: 0,
+        color_interpolation_mode: 0,
+        stop_offset: 0,
+        coordinate_transform0: [1.0, 0.0, 0.0, 0.0],
+        coordinate_transform1: [0.0, 1.0, 0.0, 0.0],
+        ..Default::default()
+    };
+    let radial_brush = wire::Brush {
+        kind: wire::constants::SCENE_BRUSH_RADIAL_GRADIENT,
+        opacity: 0.9,
+        start_point: wire::Point { x: 96.0, y: 32.0 },
+        center: wire::Point { x: 96.0, y: 32.0 },
+        radius: 30.0,
+        radius_y: 30.0,
+        stop_count: 2,
+        spread_method: 0,
+        color_interpolation_mode: 1,
+        stop_offset: 0,
+        coordinate_transform0: [1.0, 0.0, 0.0, 0.0],
+        coordinate_transform1: [0.0, 1.0, 0.0, 0.0],
+        ..Default::default()
+    };
+    let b0 = builder.add_brush(linear_brush, &stops).unwrap();
+    let b1 = builder.add_brush(radial_brush, &stops).unwrap();
+    let prim_linear = wire::AnalyticPrimitive {
+        kind: wire::constants::PRIMITIVE_RECTANGLE,
+        x: 0.0,
+        y: 0.0,
+        width: 64.0,
+        height: 64.0,
+        transform: identity_affine(),
+        ..Default::default()
+    };
+    let prim_radial = wire::AnalyticPrimitive {
+        kind: wire::constants::PRIMITIVE_ROUNDED_RECTANGLE,
+        x: 64.0,
+        y: 0.0,
+        width: 64.0,
+        height: 64.0,
+        corner_radius: 10.0,
+        transform: identity_affine(),
+        ..Default::default()
+    };
+    builder
+        .draw_analytic(
+            &[prim_linear, prim_radial],
+            &[b0, b1],
+            wire::ImageRect {
+                x: 0.0,
+                y: 0.0,
+                width: 128.0,
+                height: 64.0,
+            },
+            SCENE_NO_INDEX,
+        )
+        .unwrap();
+    let stream = builder.build().unwrap().0;
+
+    let (tex, view) = gpu.make_target(128, 64);
+    engine
+        .render_scene_borrowed(&make_frame(128, 64), &stream, &view, Some(&tex))
+        .unwrap();
+    let px = gpu.read_pixels(&tex);
+    let left = pixel(&px, 128, 4, 32);
+    let mid = pixel(&px, 128, 32, 32);
+    let right = pixel(&px, 128, 60, 32);
+    assert!(
+        left[0] > 200 && left[2] < 80,
+        "expected red left, got {left:?}"
+    );
+    assert!(
+        mid[0] > 100 && mid[2] > 100,
+        "expected blended center, got {mid:?}"
+    );
+    assert!(
+        right[2] > 200 && right[0] < 80,
+        "expected blue right, got {right:?}"
+    );
+    let rad_center = pixel(&px, 128, 96, 32);
+    assert!(
+        rad_center[0] > 180 && rad_center[2] < 90,
+        "expected radial center red, got {rad_center:?}"
+    );
+
+    let seen = observed.lock().unwrap();
+    assert!(
+        seen.iter().any(|(lbl, st, ep)| {
+            lbl.contains("NativeVectorGradientBox")
+                && *st == ShaderStageKind::Fragment
+                && ep == "fs_gradient_box_unmasked"
+        }),
+        "expected NativeVectorGradientBox fragment request, saw {seen:?}"
+    );
+    assert!(
+        !seen.iter().any(|(lbl, _, _)| lbl == "ProGPU Vector.wgsl"),
+        "lean gradient box must NOT compile monolithic Vector.wgsl, saw {seen:?}"
+    );
+}

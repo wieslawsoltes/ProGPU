@@ -11346,6 +11346,12 @@
       "pattern": "struct\\ VertexInput\\ \\{"
     },
     {
+      "id": "src.shaders.shaders_native_vector_gradient_box",
+      "file": "src/ProGPU.Native/Shaders/NativeVectorGradientBox.wgsl",
+      "law": "ProGpuLean.Src.ProGPUNative.Shaders.RootFiles.native_vector_gradient_box_shader_stage_std140_and_clamp",
+      "pattern": "struct\\ Brush\\ \\{"
+    },
+    {
       "id": "src.shaders.shaders_native_vector_solid_box_family",
       "file": "src/ProGPU.Native/Shaders/NativeVectorSolidBoxFamily.wgsl",
       "law": "ProGpuLean.Src.ProGPUNative.Shaders.RootFiles.native_vector_solid_box_family_shader_stage_std140_and_clamp",
@@ -24673,8 +24679,8 @@
       "id": "rust_browser.canonical_shader_inventory",
       "file": "src/ProGPU.Rust/browser/test.mjs",
       "law": "ProGpuLean.Src.ProGPURust.Browser.Root.rust_browser_canonical_shader_inventory_count",
-      "pattern": "check\\(shaders\\s*===\\s*54,",
-      "description": "Browser WebGPU shader validation verifies all 54 canonical WGSL modules on PR #609."
+      "pattern": "check\\(shaders\\s*===\\s*55,",
+      "description": "Browser WebGPU shader validation verifies all 55 canonical WGSL modules (including NativeVectorGradientBox)."
     },
     {
       "id": "rust_bindings.hdr_fsr_color_vision_setters",
@@ -25182,6 +25188,48 @@
       "file": "bindings/rust/progpu-native-sys/src/progpu_native.rs",
       "pattern": "pub fn progpu_native_text_context_create_shared\\(",
       "law": "ProGpuLean.Src.ProGPUNative.Text.InteropFiles.interop_progpu_native_text_shared_font_release_once_and_never_on_failure"
+    },
+    {
+      "id": "src.pro_gpu_backend.tiled_single_path_merged_untiled",
+      "file": "src/ProGPU.Backend/Shaders/PathRasterizer.wgsl",
+      "pattern": "let untiled = listed > TILE_ROW_CAPACITY;",
+      "law": "ProGpuLean.Src.ProGPUBackend.ComputeKernels.path_signed_winding_coverage_and_pack_bijection"
+    },
+    {
+      "id": "src.pro_gpu_native.cmake_embed_gradient_box_shader",
+      "file": "src/ProGPU.Native/CMakeLists.txt",
+      "pattern": "NativeVectorGradientBoxWgsl\\.generated\\.hpp",
+      "law": "ProGpuLean.Src.ProGPUNative.Include.Root.native_include_conv_kernel_indices_in_bounds"
+    },
+    {
+      "id": "src.pro_gpu_native.pipeline_record_info_abi_stable",
+      "file": "src/ProGPU.Native/include/progpu_native.h",
+      "pattern": "typedef struct progpu_native_pipeline_record_info \\{",
+      "law": "ProGpuLean.Src.ProGPUNative.Include.Root.native_include_conv_kernel_indices_in_bounds"
+    },
+    {
+      "id": "src.backend.native_engine_gradient_box_pipeline_slot",
+      "file": "src/ProGPU.Native/src/Backend/progpu_native_engine.hpp",
+      "pattern": "analytic_gradient_box_pipeline",
+      "law": "ProGpuLean.Interconnected.AbiWireShaderBridge.cpp_rust_wgsl_gpu_record_abi_exact_parity"
+    },
+    {
+      "id": "src.scene.semantic_analytic_family_gradient_box",
+      "file": "src/ProGPU.Native/src/Scene/progpu_native_semantic_draw_merge.hpp",
+      "pattern": "gradient_box = 3U",
+      "law": "ProGpuLean.Interconnected.SceneReplayMaskHitPipeline.scene_packet_four_section_non_overlapping"
+    },
+    {
+      "id": "src.pro_gpu_rust.shaders_native_vector_gradient_box",
+      "file": "src/ProGPU.Rust/src/shaders.rs",
+      "pattern": "pub const NATIVE_VECTOR_GRADIENT_BOX: &str =",
+      "law": "ProGpuLean.Src.ProGPURust.Root.Files.composition_bounded_clamp_order_safe"
+    },
+    {
+      "id": "src.native_scene.pipelines_stage_shader_factory",
+      "file": "src/ProGPU.Rust/src/native_scene/engine/pipelines.rs",
+      "pattern": "pub fn set_stage_shader_module_factory\\(",
+      "law": "ProGpuLean.Interconnected.RetainedLayerMaskAndScratchExtent.layer_effect_scratch_extent_clamped_and_vram_bounded"
     },
     {
       "id": "src.pro_gpu_native.backend.preflight_path_tile_table",

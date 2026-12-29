@@ -109,8 +109,7 @@ bool create_vector_chain_pipeline(progpu_native_engine& engine) {
     if (engine.analytic_mask_chain_pipeline != nullptr) {
         return true;
     }
-    if (!create_analytic_pipeline(engine) ||
-        !create_analytic_bind_group_layouts(engine) ||
+    if (!create_analytic_resources(engine) ||
         !create_layer_mask_binding_resources(engine) ||
         !create_chain_layouts(engine) ||
         !ensure_vector_shader(engine)) {

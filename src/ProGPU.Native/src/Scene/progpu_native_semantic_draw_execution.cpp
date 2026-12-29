@@ -334,9 +334,13 @@ progpu_native_status encode_semantic_analytic_draw(
     // of every family alike.
     const bool family_program = !masked &&
         draw.family != semantic_analytic_family::general;
-    if ((!masked && engine.analytic_pipeline == nullptr &&
+    const bool gradient_box_program = !masked &&
+        draw.family == semantic_analytic_family::gradient_box;
+    const bool solid_family_program = family_program && !gradient_box_program;
+    if ((!masked && !family_program && engine.analytic_pipeline == nullptr &&
             !create_analytic_pipeline(engine)) ||
-        (family_program && !create_analytic_family_pipelines(engine)) ||
+        (solid_family_program && !create_analytic_family_pipelines(engine)) ||
+        (gradient_box_program && !create_analytic_gradient_box_pipeline(engine)) ||
         (masked && !chained && engine.analytic_masked_pipeline == nullptr &&
             !create_analytic_masked_pipeline(engine)) ||
         (chained && engine.analytic_mask_chain_pipeline == nullptr &&
@@ -347,7 +351,9 @@ progpu_native_status encode_semantic_analytic_draw(
     }
 
     WGPURenderPipeline unmasked_pipeline = engine.analytic_pipeline;
-    if (family_program) {
+    if (gradient_box_program) {
+        unmasked_pipeline = engine.analytic_gradient_box_pipeline;
+    } else if (solid_family_program) {
         unmasked_pipeline = draw.family == semantic_analytic_family::opaque
             ? engine.analytic_opaque_pipeline
             : engine.analytic_solid_box_pipeline;
@@ -413,6 +419,12 @@ progpu_native_status encode_semantic_path_draw(
     const bool masked = mask_bind_group != nullptr ||
         mask_chain_bind_group != nullptr;
     const bool chained = mask_chain_bind_group != nullptr;
+    if (!masked && engine.analytic_pipeline == nullptr &&
+        !create_analytic_pipeline(engine)) {
+        return engine.fail(
+            PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+            "The semantic path pipeline could not be created.");
+    }
     if (masked && !chained && engine.analytic_masked_pipeline == nullptr &&
         !create_analytic_masked_pipeline(engine)) {
         return engine.fail(
