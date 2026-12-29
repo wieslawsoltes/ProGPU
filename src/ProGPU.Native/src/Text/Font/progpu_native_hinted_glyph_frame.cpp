@@ -46,7 +46,7 @@ bool aliases_run(memory_range output, const hinted_shaped_run& run) noexcept {
         const auto& identity = *batch.identity;
         if (aliases(output, &identity) || aliases(output, identity.variation_coordinates_16_16)) return true;
         if (identity.source != nullptr && (aliases(output, identity.source.get()) ||
-            aliases(output, identity.source->bytes))) return true;
+            aliases(output, identity.source->bytes.data(), identity.source->storage_capacity()))) return true;
     }
     for (const auto& glyph : batch.glyphs)
         if (aliases(output, glyph.points) || aliases(output, glyph.tags) || aliases(output, glyph.contour_ends)) return true;

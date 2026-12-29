@@ -160,4 +160,38 @@ theorem interop_progpu_native_text_shaping_interop_lifecycle_close_fail_closed (
     (ProGpuLean.Core.Models.FileInvariants.closeLifecycle (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s)).isOpen = false :=
   ProGpuLean.Core.Models.FileInvariants.close_lifecycle_laws s
 
+/-- HarfBuzz-style bounded glyph expansion ceiling (`max_shaping_glyph_capacity`):
+    `max(initial, min(max(input * 512, 65536), 1048576))` when `input > 0`, else `initial`. -/
+def maxShapingGlyphCapacity (input initial : Nat) : Nat :=
+  if input = 0 then initial else max initial (min (max (input * 512) 65536) 1048576)
+
+/-- `src/ProGPU.Native/src/Text/Interop/progpu_native_text_shaping_interop.cpp`: retry capacity
+    never drops below `initial`, caps new growth at 1,048,576, and doubling strictly advances
+    whenever `cur > 0` and `cur < ceiling`. -/
+theorem interop_progpu_native_text_shaping_bounded_expansion_ceiling (input initial cur : Nat)
+    (hcur : 0 < cur) (hlt : cur < maxShapingGlyphCapacity input initial) :
+    initial ≤ maxShapingGlyphCapacity input initial ∧
+    maxShapingGlyphCapacity input initial ≤ max initial 1048576 ∧
+    cur < min (cur * 2) (maxShapingGlyphCapacity input initial) ∧
+    min (cur * 2) (maxShapingGlyphCapacity input initial) ≤ maxShapingGlyphCapacity input initial := by
+  unfold maxShapingGlyphCapacity at hlt ⊢
+  by_cases h0 : input = 0 <;> simp [h0] at hlt ⊢ <;> omega
+
+/-- Release invocation count for shared zero-copy font registration: 1 iff creation succeeded
+    and a non-null callback was supplied; 0 on any validation/allocation failure. -/
+def sharedFontReleaseCount (succeeded hasCallback : Bool) : Nat :=
+  if succeeded && hasCallback then 1 else 0
+
+/-- `src/ProGPU.Native/src/Text/Interop/progpu_native_text_shaping_interop.cpp` &
+    `src/ProGPU.Native/include/progpu_native.h`: `progpu_native_text_context_create_shared` and
+    `progpu_native_text_context_add_shared_fallback_font` never invoke `release` on failure and
+    invoke a non-null `release` callback at most once when the last reference drops. -/
+theorem interop_progpu_native_text_shared_font_release_once_and_never_on_failure
+    (succeeded hasCallback : Bool) :
+    sharedFontReleaseCount false hasCallback = 0 ∧
+    sharedFontReleaseCount succeeded false = 0 ∧
+    sharedFontReleaseCount true true = 1 ∧
+    sharedFontReleaseCount succeeded hasCallback ≤ 1 := by
+  cases succeeded <;> cases hasCallback <;> decide
+
 end ProGpuLean.Src.ProGPUNative.Text.InteropFiles

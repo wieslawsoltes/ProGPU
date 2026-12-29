@@ -100,6 +100,19 @@ pub struct NativeShapeScratch {
     attachments: Vec<GposAttachment>,
     attachment_states: Vec<u8>,
 }
+const MAX_SHAPING_GLYPH_CEILING: usize = 1_048_576;
+const MAX_SHAPING_GLYPH_FACTOR: usize = 512;
+const MAX_SHAPING_GLYPH_MIN: usize = 65_536;
+
+pub(crate) fn max_shaping_glyph_capacity(input_len: usize, initial_capacity: usize) -> usize {
+    if input_len == 0 {
+        return initial_capacity;
+    }
+    let scaled = input_len.saturating_mul(MAX_SHAPING_GLYPH_FACTOR);
+    let bounded = scaled.clamp(MAX_SHAPING_GLYPH_MIN, MAX_SHAPING_GLYPH_CEILING);
+    initial_capacity.max(bounded)
+}
+
 fn filled<T: Clone>(n: usize, value: T) -> Result<Vec<T>, FontError> {
     let mut output = Vec::new();
     output
@@ -121,10 +134,15 @@ impl NativeShapeScratch {
         if capacity < r.glyph_capacity || capacity >= u32::MAX as usize {
             return Err(FontError::Capacity);
         }
+        let verification_cap = if r.verification_glyph_capacity != 0 {
+            capacity
+        } else {
+            0
+        };
         Ok(Self {
             glyphs: filled(capacity, ShapingGlyph::default())?,
             glyph_count: 0,
-            verification_glyphs: filled(r.verification_glyph_capacity, ShapingGlyph::default())?,
+            verification_glyphs: filled(verification_cap, ShapingGlyph::default())?,
             actions: filled(r.script_action_capacity, 7)?,
             joining_flags: filled(r.script_action_capacity, 0)?,
             stretch_runs: filled(capacity, stretch::Run::default())?,
@@ -315,7 +333,8 @@ impl NativeShaper {
         &self,
         source: &[UnicodeScalar],
     ) -> Result<NativeShapeRequirements, FontError> {
-        if source.len() > u32::MAX as usize / 3 {
+        let base_factor: usize = if self.route.arabic_joining { 8 } else { 3 };
+        if source.len() > u32::MAX as usize / base_factor {
             return Err(FontError::InvalidArgument);
         }
         let kind = self.route.complex;
@@ -335,7 +354,7 @@ impl NativeShaper {
             .checked_add(source.len())
             .filter(|&n| n < u32::MAX as usize)
             .ok_or(FontError::InvalidArgument)?;
-        let mut capacity = (source.len() * 3).max(expanded);
+        let mut capacity = (source.len() * base_factor).max(expanded);
         if normalization_capacity != 0 {
             capacity = capacity.max(
                 normalization_capacity
@@ -386,18 +405,32 @@ impl NativeShaper {
             }),
         })
     }
-    /// Shape and atomically publish one complete native design-unit generation.
+    /// Shape and atomically publish one complete native design-unit generation,
+    /// growing intermediate GSUB capacity up to the bounded HarfBuzz-style ceiling
+    /// when a font expands more than the initial estimate (such as Nastaliq).
     pub fn shape(&self, source: &[UnicodeScalar]) -> Result<NativeRun, FontError> {
-        let mut scratch = NativeShapeScratch::new(self.requirements(source)?)?;
-        self.shape_into(source, &mut scratch)?;
-        scratch.glyphs.truncate(scratch.glyph_count);
-        Ok(NativeRun {
-            font: self.font.clone(),
-            route: self.route,
-            coordinates: copy_vec(self.normalized_coordinates())?,
-            source: copy_vec(source)?,
-            glyphs: scratch.glyphs,
-        })
+        let required = self.requirements(source)?;
+        let max_capacity = max_shaping_glyph_capacity(source.len(), required.glyph_capacity);
+        let mut capacity = required.glyph_capacity;
+        loop {
+            let mut scratch = NativeShapeScratch::with_glyph_capacity(required, capacity)?;
+            match self.shape_into(source, &mut scratch) {
+                Ok(_) => {
+                    scratch.glyphs.truncate(scratch.glyph_count);
+                    return Ok(NativeRun {
+                        font: self.font.clone(),
+                        route: self.route,
+                        coordinates: copy_vec(self.normalized_coordinates())?,
+                        source: copy_vec(source)?,
+                        glyphs: scratch.glyphs,
+                    });
+                }
+                Err(FontError::Capacity) if capacity < max_capacity => {
+                    capacity = capacity.saturating_mul(2).min(max_capacity);
+                }
+                Err(err) => return Err(err),
+            }
+        }
     }
     /// Execute against reusable caller scratch. Native errors retain their exact
     /// earlier mutations; private complex metadata is cleared on the same exit
@@ -907,5 +940,250 @@ impl NativeRun {
     /// Native positioned output with private complex metadata retired.
     pub fn glyphs(&self) -> &[ShapingGlyph] {
         &self.glyphs
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn push_be16(out: &mut Vec<u8>, v: u16) {
+        out.extend_from_slice(&v.to_be_bytes());
+    }
+    fn push_be32(out: &mut Vec<u8>, v: u32) {
+        out.extend_from_slice(&v.to_be_bytes());
+    }
+
+    fn build_expansion_font(with_ligature: bool) -> Vec<u8> {
+        let mut head = vec![0u8; 54];
+        head[18..20].copy_from_slice(&1000u16.to_be_bytes()); // unitsPerEm
+        let mut hhea = vec![0u8; 36];
+        hhea[34..36].copy_from_slice(&8u16.to_be_bytes()); // numberOfHMetrics
+        let mut maxp = vec![0u8; 6];
+        maxp[0..4].copy_from_slice(&0x00005000u32.to_be_bytes());
+        maxp[4..6].copy_from_slice(&8u16.to_be_bytes()); // numGlyphs = 8
+        let mut hmtx = Vec::new();
+        for _ in 0..8 {
+            push_be16(&mut hmtx, 500);
+            push_be16(&mut hmtx, 0);
+        }
+        // cmap format 4 mapping 'a' (0x61) -> glyph 1
+        let mut cmap = Vec::new();
+        push_be16(&mut cmap, 0);
+        push_be16(&mut cmap, 1);
+        push_be16(&mut cmap, 3);
+        push_be16(&mut cmap, 1);
+        push_be32(&mut cmap, 12);
+        let mut sub = Vec::new();
+        push_be16(&mut sub, 4); // format
+        push_be16(&mut sub, 0); // length placeholder
+        push_be16(&mut sub, 0);
+        push_be16(&mut sub, 4); // segCountX2 = 2*2
+        push_be16(&mut sub, 2);
+        push_be16(&mut sub, 0);
+        push_be16(&mut sub, 2);
+        push_be16(&mut sub, 0x0061);
+        push_be16(&mut sub, 0xFFFF);
+        push_be16(&mut sub, 0);
+        push_be16(&mut sub, 0x0061);
+        push_be16(&mut sub, 0xFFFF);
+        push_be16(&mut sub, (1i16 - 0x0061i16) as u16);
+        push_be16(&mut sub, 1);
+        push_be16(&mut sub, 0);
+        push_be16(&mut sub, 0);
+        let sub_len = sub.len() as u16;
+        sub[2..4].copy_from_slice(&sub_len.to_be_bytes());
+        cmap.extend_from_slice(&sub);
+
+        // GSUB: ScriptList(latn/dflt) -> FeatureList(liga) -> LookupList:
+        //   Lookup 0 (MultipleSubst, type 2): gid 1 -> [2, 3, 4, 5] (4 glyphs > 3x initial cap)
+        //   Optional Lookup 1 (LigatureSubst, type 4): [2, 3] -> 6 (final = [6, 4, 5], 3 glyphs)
+        let mut gsub = Vec::new();
+        let script_list_off: u16 = 10;
+        let feature_list_off: u16 = 30;
+        let lookup_list_off: u16 = if with_ligature { 46 } else { 44 };
+        push_be16(&mut gsub, 1);
+        push_be16(&mut gsub, 0);
+        push_be16(&mut gsub, script_list_off);
+        push_be16(&mut gsub, feature_list_off);
+        push_be16(&mut gsub, lookup_list_off);
+        // ScriptList at 10 (20 bytes -> 30)
+        push_be16(&mut gsub, 1);
+        gsub.extend_from_slice(b"latn");
+        push_be16(&mut gsub, 8);
+        push_be16(&mut gsub, 4);
+        push_be16(&mut gsub, 0);
+        push_be16(&mut gsub, 0);
+        push_be16(&mut gsub, 0xFFFF);
+        push_be16(&mut gsub, 1);
+        push_be16(&mut gsub, 0);
+        // FeatureList at 30
+        push_be16(&mut gsub, 1);
+        gsub.extend_from_slice(b"liga");
+        push_be16(&mut gsub, 8);
+        push_be16(&mut gsub, 0);
+        if with_ligature {
+            push_be16(&mut gsub, 2);
+            push_be16(&mut gsub, 0);
+            push_be16(&mut gsub, 1);
+        } else {
+            push_be16(&mut gsub, 1);
+            push_be16(&mut gsub, 0);
+        }
+        assert_eq!(gsub.len(), lookup_list_off as usize);
+
+        // Build Lookup 0 (MultipleSubst: gid 1 -> [2, 3, 4, 5])
+        let mut l0 = Vec::new();
+        push_be16(&mut l0, 2); // MultipleSubst
+        push_be16(&mut l0, 0); // flag
+        push_be16(&mut l0, 1); // subTableCount
+        push_be16(&mut l0, 8); // subtable offset
+        // MultipleSubstFormat1 at +8:
+        push_be16(&mut l0, 1); // substFormat
+        push_be16(&mut l0, 8); // coverageOffset (relative to subtable)
+        push_be16(&mut l0, 1); // sequenceCount
+        push_be16(&mut l0, 14); // sequenceOffset[0] (relative to subtable)
+        // CoverageFormat1 at +8+8: gid 1
+        push_be16(&mut l0, 1);
+        push_be16(&mut l0, 1);
+        push_be16(&mut l0, 1);
+        // SequenceTable at +8+14: [2, 3, 4, 5]
+        push_be16(&mut l0, 4);
+        push_be16(&mut l0, 2);
+        push_be16(&mut l0, 3);
+        push_be16(&mut l0, 4);
+        push_be16(&mut l0, 5);
+
+        // Optional Lookup 1 (LigatureSubst: [2, 3] -> 6)
+        let mut l1 = Vec::new();
+        if with_ligature {
+            push_be16(&mut l1, 4); // LigatureSubst
+            push_be16(&mut l1, 0); // flag
+            push_be16(&mut l1, 1); // subTableCount
+            push_be16(&mut l1, 8); // subtable offset
+            // LigatureSubstFormat1 at +8:
+            push_be16(&mut l1, 1);
+            push_be16(&mut l1, 8); // coverageOffset
+            push_be16(&mut l1, 1); // ligatureSetCount
+            push_be16(&mut l1, 14); // ligatureSetOffset[0]
+            // CoverageFormat1 at +8+8: gid 2
+            push_be16(&mut l1, 1);
+            push_be16(&mut l1, 1);
+            push_be16(&mut l1, 2);
+            // LigatureSet at +8+14: 1 ligature at offset 4
+            push_be16(&mut l1, 1);
+            push_be16(&mut l1, 4);
+            // Ligature: ligGlyph=6, compCount=2, component[0]=3
+            push_be16(&mut l1, 6);
+            push_be16(&mut l1, 2);
+            push_be16(&mut l1, 3);
+        }
+
+        if with_ligature {
+            let l0_off: u16 = 6;
+            let l1_off: u16 = l0_off + l0.len() as u16;
+            push_be16(&mut gsub, 2);
+            push_be16(&mut gsub, l0_off);
+            push_be16(&mut gsub, l1_off);
+            gsub.extend_from_slice(&l0);
+            gsub.extend_from_slice(&l1);
+        } else {
+            push_be16(&mut gsub, 1);
+            push_be16(&mut gsub, 4);
+            gsub.extend_from_slice(&l0);
+        }
+
+        let mut tables: Vec<([u8; 4], Vec<u8>)> = vec![
+            (*b"GSUB", gsub),
+            (*b"cmap", cmap),
+            (*b"head", head),
+            (*b"hhea", hhea),
+            (*b"hmtx", hmtx),
+            (*b"maxp", maxp),
+        ];
+        tables.sort_by_key(|(t, _)| *t);
+
+        let num_tables = tables.len() as u16;
+        let mut out = Vec::new();
+        push_be32(&mut out, 0x00010000);
+        push_be16(&mut out, num_tables);
+        push_be16(&mut out, 64);
+        push_be16(&mut out, 2);
+        push_be16(&mut out, num_tables * 16 - 64);
+        let mut offset = 12 + tables.len() * 16;
+        for (tag, data) in &tables {
+            out.extend_from_slice(tag);
+            push_be32(&mut out, 0);
+            push_be32(&mut out, offset as u32);
+            push_be32(&mut out, data.len() as u32);
+            offset += (data.len() + 3) & !3;
+        }
+        for (_, data) in &tables {
+            out.extend_from_slice(data);
+            while out.len() % 4 != 0 {
+                out.push(0);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn max_shaping_glyph_capacity_is_monotonic_and_bounded() {
+        assert_eq!(max_shaping_glyph_capacity(0, 0), 0);
+        assert_eq!(max_shaping_glyph_capacity(1, 3), MAX_SHAPING_GLYPH_MIN);
+        assert_eq!(
+            max_shaping_glyph_capacity(10_000, 30_000),
+            MAX_SHAPING_GLYPH_CEILING
+        );
+        assert_eq!(max_shaping_glyph_capacity(10, 2_000_000), 2_000_000);
+    }
+
+    #[test]
+    fn native_shaper_grows_buffer_past_3x_for_multi_glyph_gsub_expansion() {
+        let input = [UnicodeScalar {
+            code_point: 'a' as u32,
+            input_index: 0,
+            input_length: 1,
+            ..Default::default()
+        }];
+        for (with_ligature, expected) in [(true, vec![6u32, 4, 5]), (false, vec![2u32, 3, 4, 5])] {
+            let bytes = build_expansion_font(with_ligature);
+            let face = SfntFace::new(bytes, 0).expect("valid synthetic SFNT");
+            let shaper = NativeShaper::new(face, NativeShapeRequest::default()).expect("shaper");
+            assert_eq!(shaper.requirements(&input).unwrap().glyph_capacity, 3);
+            let run = shaper
+                .shape(&input)
+                .expect("shape should grow buffer past 3x");
+            let ids: Vec<u32> = run.glyphs().iter().map(|g| g.glyph_id).collect();
+            assert_eq!(ids, expected);
+        }
+    }
+
+    #[test]
+    fn noto_nastaliq_urdu_expanding_letters_shape_without_capacity_error() {
+        let path = "/System/Library/Fonts/NotoNastaliq.ttc";
+        let Ok(bytes) = std::fs::read(path) else {
+            return;
+        };
+        let face = SfntFace::new(bytes, 0).expect("NotoNastaliq face 0");
+        let request = NativeShapeRequest {
+            unicode_script: Tag::new(*b"arab"),
+            direction: GposDirection::RightToLeft,
+            ..Default::default()
+        };
+        let shaper = NativeShaper::new(face, request).expect("Nastaliq shaper");
+        for cp in [0x063Bu32, 0x063C, 0x063D, 0x06B3] {
+            let input = [UnicodeScalar {
+                code_point: cp,
+                input_index: 0,
+                input_length: 1,
+                script: Tag::new(*b"arab"),
+                ..Default::default()
+            }];
+            let run = shaper
+                .shape(&input)
+                .expect("Nastaliq letter should shape without FontError::Capacity");
+            assert!(!run.glyphs().is_empty());
+        }
     }
 }

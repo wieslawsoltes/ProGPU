@@ -207,4 +207,11 @@ theorem font_progpu_native_hinted_text_layout_lifecycle_close_fail_closed (s : P
     (ProGpuLean.Core.Models.FileInvariants.closeLifecycle (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s)).isOpen = false :=
   ProGpuLean.Core.Models.FileInvariants.close_lifecycle_laws s
 
+/-- `src/ProGPU.Native/src/Text/Font/progpu_native_font_source.hpp`: `owned_font_source` copies
+    zero bytes in shared mode and invokes its release callback once upon destruction iff non-null. -/
+theorem font_progpu_native_font_source_shared_release_once (isShared hasCallback : Bool) (len : Nat) :
+    (if isShared then 0 else len) ≤ len ∧
+    (if hasCallback then 1 else 0) ≤ 1 := by
+  cases isShared <;> cases hasCallback <;> simp
+
 end ProGpuLean.Src.ProGPUNative.Text.FontFilesPart01

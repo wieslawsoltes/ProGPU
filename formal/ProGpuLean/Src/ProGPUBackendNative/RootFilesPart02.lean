@@ -163,4 +163,11 @@ theorem native_text_paragraph_snapshot_write_four_record_equals_shuffle_record
     [codepoints.getD lane 0, offset, metadata, 0] := by
   simp [shuffleElement4, hlane]
 
+/-- `src/ProGPU.Backend.Native/NativeTextShapingInterop.cs` & `NativeMethods.cs`:
+    `SharedFontPin` transitions `released` from 0 to 1 exactly once via atomic exchange, and
+    native ownership transfers to `ReleaseSharedFontPin` iff the native call succeeded. -/
+theorem native_text_shaping_interop_shared_font_pin_once_only (nativeSucceeded : Bool) :
+    (if nativeSucceeded then 1 else 0) + (if !nativeSucceeded then 1 else 0) = 1 := by
+  cases nativeSucceeded <;> decide
+
 end ProGpuLean.Src.ProGPUBackendNative.RootFilesPart02

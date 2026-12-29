@@ -707,6 +707,25 @@ bool try_compute_shape_scratch_bytes(
     return true;
 }
 
+inline constexpr std::uint32_t max_shaping_glyph_ceiling = 1048576U;
+inline constexpr std::uint32_t max_shaping_glyph_factor = 512U;
+inline constexpr std::uint32_t max_shaping_glyph_min = 65536U;
+
+inline std::uint32_t max_shaping_glyph_capacity(
+    std::uint32_t input_count,
+    std::uint32_t initial_capacity) noexcept {
+    if (input_count == 0U) {
+        return initial_capacity;
+    }
+    const std::uint64_t scaled =
+        static_cast<std::uint64_t>(input_count) * max_shaping_glyph_factor;
+    const std::uint64_t bounded = std::min<std::uint64_t>(
+        std::max<std::uint64_t>(scaled, max_shaping_glyph_min),
+        max_shaping_glyph_ceiling);
+    return static_cast<std::uint32_t>(
+        std::max<std::uint64_t>(initial_capacity, bounded));
+}
+
 bool try_build_capacities(
     const progpu_native_text_shape_request& request,
     const sfnt_font_view& font,
@@ -729,7 +748,8 @@ bool try_build_capacities(
         error = font_error::invalid_argument;
         return false;
     }
-    if (request.input_count > std::numeric_limits<std::uint32_t>::max() / 3U) {
+    const std::uint32_t base_factor = route.arabic_shaper ? 8U : 3U;
+    if (request.input_count > std::numeric_limits<std::uint32_t>::max() / base_factor) {
         error = font_error::invalid_argument;
         return false;
     }
@@ -751,7 +771,7 @@ bool try_build_capacities(
     }
     const std::uint64_t expanded_count = decomposed_count + request.input_count;
     const std::uint64_t base_capacity =
-        static_cast<std::uint64_t>(request.input_count) * 3U;
+        static_cast<std::uint64_t>(request.input_count) * base_factor;
     const std::uint64_t glyph_capacity =
         std::max(base_capacity, expanded_count);
     if (glyph_capacity > std::numeric_limits<std::uint32_t>::max()) {
@@ -852,7 +872,7 @@ bool hinted_run_output_aliases(const progpu_native_hinted_run& handle,
     const auto& identity = *batch.identity;
     if (overlaps(&identity, sizeof(identity)) || vector_aliases(identity.variation_coordinates_16_16) ||
         identity.source == nullptr || overlaps(identity.source.get(), sizeof(*identity.source)) ||
-        vector_aliases(identity.source->bytes)) return true;
+        overlaps(identity.source->bytes.data(), identity.source->storage_capacity())) return true;
     for (const auto& glyph : batch.glyphs)
         if (vector_aliases(glyph.points) || vector_aliases(glyph.tags) || vector_aliases(glyph.contour_ends)) return true;
     return false;
@@ -870,7 +890,8 @@ bool hinted_run_publication_aliases_context(const void* output, std::uint64_t by
         vector_aliases(context.normalization_bytes) || vector_aliases(context.plans)) return true;
     for (std::size_t index = 0U; index < context.font_count(); ++index) {
         const auto source = context.source_at(index);
-        if (source != nullptr && (overlaps(source.get(), sizeof(*source)) || vector_aliases(source->bytes))) return true;
+        if (source != nullptr && (overlaps(source.get(), sizeof(*source)) ||
+            overlaps(source->bytes.data(), source->storage_capacity()))) return true;
     }
     for (const auto& plan : context.plans)
         if (vector_aliases(plan.gsub_lookups) || vector_aliases(plan.gpos_lookups) ||
@@ -1625,6 +1646,8 @@ progpu_native_status shape_core(
         normalization_scalars,
         variation_region_scalars};
     std::uint32_t written = 0U;
+    std::span<const shaping_glyph> output_source = native_glyphs;
+    std::vector<shaping_glyph> retry_glyphs{};
     if (!try_shape_open_type_run(
             font,
             input,
@@ -1634,11 +1657,85 @@ progpu_native_status shape_core(
             written,
             &error,
             plan)) {
-        result.error_code = static_cast<std::uint32_t>(error);
-        return status_from_error(error);
+        bool recovered = false;
+        if (error == font_error::insufficient_buffer && request.input_count != 0U) {
+            const std::uint32_t max_cap =
+                max_shaping_glyph_capacity(request.input_count, capacities.glyphs);
+            std::uint32_t working_cap = capacities.glyphs;
+            try {
+                while (working_cap < max_cap) {
+                    const std::uint64_t doubled =
+                        static_cast<std::uint64_t>(working_cap) * 2U;
+                    working_cap = static_cast<std::uint32_t>(
+                        std::min<std::uint64_t>(doubled, max_cap));
+                    retry_glyphs.assign(working_cap, shaping_glyph{});
+                    std::vector<shaping_attachment> retry_attachments(working_cap);
+                    std::vector<std::uint8_t> retry_states(working_cap);
+                    std::vector<arabic_stretch_run> retry_stretch_runs(working_cap);
+                    std::vector<std::uint8_t> retry_categories(
+                        script_categories.empty() ? 0U : working_cap);
+                    std::vector<std::uint8_t> retry_syllables(
+                        script_syllables.empty() ? 0U : working_cap);
+                    std::vector<std::uint32_t> retry_indices(
+                        script_indices.empty() ? 0U : working_cap + 1U);
+                    std::vector<shaping_glyph> retry_verification_glyphs(
+                        verification_glyphs.empty() ? 0U : working_cap);
+                    open_type_shape_verification_scratch retry_verification{
+                        retry_verification_glyphs};
+                    open_type_shape_run_scratch retry_scratch{
+                        graphemes,
+                        gsub_lookups,
+                        gpos_lookups,
+                        retry_attachments,
+                        retry_states,
+                        arabic_actions,
+                        retry_categories,
+                        retry_syllables,
+                        retry_indices,
+                        retry_stretch_runs,
+                        nullptr,
+                        retry_verification_glyphs.empty() ? nullptr : &retry_verification,
+                        arabic_flags,
+                        normalization_scalars,
+                        variation_region_scalars};
+                    written = 0U;
+                    error = font_error::none;
+                    if (try_shape_open_type_run(
+                            font,
+                            input,
+                            configuration.options,
+                            retry_glyphs,
+                            retry_scratch,
+                            written,
+                            &error,
+                            plan)) {
+                        recovered = true;
+                        output_source = retry_glyphs;
+                        break;
+                    }
+                    if (error != font_error::insufficient_buffer) {
+                        break;
+                    }
+                }
+            } catch (const std::bad_alloc&) {
+                result.error_code =
+                    static_cast<std::uint32_t>(font_error::insufficient_buffer);
+                return PROGPU_NATIVE_STATUS_OUT_OF_MEMORY;
+            }
+        }
+        if (!recovered) {
+            result.error_code = static_cast<std::uint32_t>(error);
+            return status_from_error(error);
+        }
+        if (written > glyph_capacity) {
+            result.glyph_count = written;
+            result.error_code =
+                static_cast<std::uint32_t>(font_error::insufficient_buffer);
+            return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+        }
     }
     for (std::uint32_t index = 0U; index < written; ++index) {
-        const auto& source = native_glyphs[index];
+        const auto& source = output_source[index];
         // The shaping engine retains OpenType Y-up design units internally.
         // The stable C ABI is the .NET/WebScene substitution boundary and
         // publishes the same Y-down design-unit convention as managed
@@ -2723,6 +2820,69 @@ progpu_native_status progpu_native_text_context_create(
     }
 }
 
+progpu_native_status progpu_native_text_context_create_shared(
+    std::uint32_t abi_version,
+    const std::uint8_t* font_data,
+    std::size_t font_size,
+    std::uint32_t face_index,
+    const std::uint8_t* normalization_data,
+    std::size_t normalization_data_size,
+    void* font_owner,
+    progpu_native_text_font_release release,
+    progpu_native_text_context** context) {
+    if (context == nullptr) return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    *context = nullptr;
+    if (abi_version != PROGPU_NATIVE_ABI_VERSION || font_data == nullptr ||
+        font_size == 0U ||
+        ((normalization_data == nullptr) !=
+            (normalization_data_size == 0U))) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    try {
+        auto result = std::make_unique<progpu_native_text_context>();
+        result->plans.reserve(progpu_native_text_context::plan_capacity);
+        const std::span<const std::byte> shared_span(
+            reinterpret_cast<const std::byte*>(font_data), font_size);
+        font_error error = font_error::none;
+        if (!sfnt_font_view::try_create(
+                shared_span, face_index, result->font, &error)) {
+            return status_from_error(error);
+        }
+        if (normalization_data_size != 0U) {
+            result->normalization_bytes.assign(
+                reinterpret_cast<const std::byte*>(normalization_data),
+                reinterpret_cast<const std::byte*>(normalization_data) +
+                    normalization_data_size);
+            unicode_error unicode_result = unicode_error::none;
+            if (!unicode_normalization_data::try_create(
+                    result->normalization_bytes,
+                    result->normalization,
+                    &unicode_result)) {
+                return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+            }
+            result->has_normalization = true;
+        } else {
+            const auto* normalization =
+                get_default_unicode_normalization_data();
+            if (normalization == nullptr) {
+                return PROGPU_NATIVE_STATUS_INTERNAL_ERROR;
+            }
+            result->normalization = *normalization;
+            result->has_normalization = true;
+        }
+        // Attach the releasing shared-bytes owner only after all fallible
+        // validation and allocations succeed so failure never calls release.
+        result->source = std::make_shared<const owned_font_source>(
+            shared_span, face_index, font_owner, release);
+        *context = result.release();
+        return PROGPU_NATIVE_STATUS_SUCCESS;
+    } catch (const std::bad_alloc&) {
+        return PROGPU_NATIVE_STATUS_OUT_OF_MEMORY;
+    } catch (...) {
+        return PROGPU_NATIVE_STATUS_INTERNAL_ERROR;
+    }
+}
+
 void progpu_native_text_context_destroy(progpu_native_text_context* context) {
     delete context;
 }
@@ -2837,6 +2997,47 @@ progpu_native_status progpu_native_text_context_add_fallback_font(
                 owned.source->bytes, owned.source->face_index, owned.font, &error)) {
             return status_from_error(error);
         }
+        context->fallback_fonts.push_back(std::move(owned));
+        *font_index =
+            static_cast<std::uint32_t>(context->fallback_fonts.size());
+        return PROGPU_NATIVE_STATUS_SUCCESS;
+    } catch (const std::bad_alloc&) {
+        return PROGPU_NATIVE_STATUS_OUT_OF_MEMORY;
+    } catch (...) {
+        return PROGPU_NATIVE_STATUS_INTERNAL_ERROR;
+    }
+}
+
+progpu_native_status progpu_native_text_context_add_shared_fallback_font(
+    progpu_native_text_context* context,
+    const std::uint8_t* font_data,
+    std::size_t font_size,
+    std::uint32_t face_index,
+    std::uint64_t identity,
+    void* font_owner,
+    progpu_native_text_font_release release,
+    std::uint32_t* font_index) {
+    if (font_index == nullptr) return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    *font_index = 0U;
+    if (context == nullptr || font_data == nullptr || font_size == 0U ||
+        context->fallback_fonts.size() >=
+            std::numeric_limits<std::uint32_t>::max() - 1U) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    try {
+        const std::span<const std::byte> shared_span(
+            reinterpret_cast<const std::byte*>(font_data), font_size);
+        progpu_native_text_owned_font owned{};
+        owned.identity = identity;
+        font_error error = font_error::none;
+        if (!sfnt_font_view::try_create(
+                shared_span, face_index, owned.font, &error)) {
+            return status_from_error(error);
+        }
+        // Reserve vector slot before arming release so push_back cannot throw.
+        context->fallback_fonts.reserve(context->fallback_fonts.size() + 1U);
+        owned.source = std::make_shared<const owned_font_source>(
+            shared_span, face_index, font_owner, release);
         context->fallback_fonts.push_back(std::move(owned));
         *font_index =
             static_cast<std::uint32_t>(context->fallback_fonts.size());
@@ -5178,7 +5379,8 @@ bool hinted_paragraph_aliases(const hinted_paragraph_generation& value,
     for (const auto& style : value.device_styles)
         if (vector_aliases(style.variation_coordinates_16_16)) return true;
     for (const auto& source : value.font_sources)
-        if (source != nullptr && (overlaps(source.get(), sizeof(*source)) || vector_aliases(source->bytes))) return true;
+        if (source != nullptr && (overlaps(source.get(), sizeof(*source)) ||
+            overlaps(source->bytes.data(), source->storage_capacity()))) return true;
     for (const auto& run : value.runs) {
         if (run.generation == nullptr) continue;
         const progpu_native_hinted_run handle{run.generation};

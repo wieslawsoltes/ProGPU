@@ -567,9 +567,10 @@ void factory_failures(fixture& source, const progpu_native_hinted_paragraph* exi
     alias_reject(reinterpret_cast<progpu_native_hinted_paragraph**>(axes.data()), &diagnostic.value, axes.data(), 2U);
     require(axes == before_axes && old == existing && same_bytes(source.shaping, original_shape));
     const auto actual = select_hinted_paragraph_generation(existing);
-    const auto font_bytes = actual->font_sources[0]->bytes;
+    const std::vector<std::byte> font_bytes(
+        actual->font_sources[0]->bytes.begin(), actual->font_sources[0]->bytes.end());
     alias_reject(reinterpret_cast<progpu_native_hinted_paragraph**>(const_cast<std::byte*>(actual->font_sources[0]->bytes.data())), &diagnostic.value);
-    require(actual->font_sources[0]->bytes == font_bytes);
+    require(std::ranges::equal(actual->font_sources[0]->bytes, font_bytes));
 }
 
 void actual_transport_controls() {

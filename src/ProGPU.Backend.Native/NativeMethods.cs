@@ -643,6 +643,21 @@ internal static unsafe partial class NativeMethods
         nuint normalizationDataSize,
         nint* context);
 
+    // Mono's WebAssembly interpreter rejects function-pointer parameters on
+    // native imports, so pass the release callback as a raw nint address.
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_text_context_create_shared")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus CreateTextContextShared(
+        uint abiVersion,
+        byte* fontData,
+        nuint fontSize,
+        uint faceIndex,
+        byte* normalizationData,
+        nuint normalizationDataSize,
+        nint fontOwner,
+        nint release,
+        nint* context);
+
     [LibraryImport(LibraryName, EntryPoint = "progpu_native_text_context_get_device_advances")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     internal static partial NativeRendererStatus GetTextContextDeviceAdvances(
@@ -663,6 +678,21 @@ internal static unsafe partial class NativeMethods
         nuint fontSize,
         uint faceIndex,
         ulong identity,
+        uint* fontIndex);
+
+    // Pass release as an address (nint) for Mono WebAssembly interpreter compatibility.
+    [LibraryImport(
+        LibraryName,
+        EntryPoint = "progpu_native_text_context_add_shared_fallback_font")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus AddTextContextSharedFallbackFont(
+        nint context,
+        byte* fontData,
+        nuint fontSize,
+        uint faceIndex,
+        ulong identity,
+        nint fontOwner,
+        nint release,
         uint* fontIndex);
 
     [LibraryImport(

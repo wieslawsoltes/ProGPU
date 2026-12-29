@@ -82,7 +82,7 @@ bool aliases_batch(const std::array<memory_range, Count>& outputs,
     if (batch.identity != nullptr && batch.identity->source != nullptr &&
         (aliases(outputs, batch.identity->source.get(), 1U) ||
          aliases(outputs, batch.identity->source->bytes.data(),
-             batch.identity->source->bytes.capacity()))) return true;
+             batch.identity->source->storage_capacity()))) return true;
     for (const auto& glyph : batch.glyphs)
         if (aliases(outputs, glyph.points.data(), glyph.points.capacity()) ||
             aliases(outputs, glyph.tags.data(), glyph.tags.capacity()) ||

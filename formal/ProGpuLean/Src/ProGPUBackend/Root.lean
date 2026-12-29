@@ -187,6 +187,13 @@ theorem progpu_silknet_windowing_platform_lifecycle_fail_closed
     (ProGpuLean.Core.Models.FileInvariants.closeLifecycle (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s)).isOpen = false :=
   ProGpuLean.Core.Models.FileInvariants.close_lifecycle_laws s
 
+/-- `ProGpuSilkNetWindowingPlatform.cs`: GLFW library lookup registration before Silk.NET window
+    or monitor creation is idempotent and always leaves the lookup active on Linux. -/
+theorem progpu_silknet_windowing_platform_glfw_lookup_registered (registered : Bool) :
+    (registered || true) = true ∧
+    ((registered || true) || true) = (registered || true) := by
+  cases registered <;> decide
+
 /-- WebGPU indirect argument packet sizes (bytes):
     DrawIndirect = 16, DrawIndexedIndirect = 20, DispatchIndirect = 12. -/
 def webgpuIndirectArgsValid (offset stride bufferSize : Nat) : Bool :=

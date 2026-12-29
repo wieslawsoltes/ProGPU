@@ -1377,7 +1377,8 @@ void mutation_and_retirement_controls() {
             std::memcmp(paragraph->styles.data(), styles_before.data(), styles_before.size() * sizeof(styles_before[0])) == 0 &&
             paragraph->source_metrics[0].ascent == 5.5F && paragraph->source_metrics[1].descent == 2.5F &&
             paragraph->device_styles[0].policy == font_hint_policy::truetype_35 && paragraph->pre_context[0].code_point == 'A' &&
-            paragraph->post_context[0].input_index == 101U && paragraph->font_sources.front()->bytes == progpu::native::tests::make_hinted_shape_font());
+            paragraph->post_context[0].input_index == 101U &&
+            std::ranges::equal(paragraph->font_sources.front()->bytes, progpu::native::tests::make_hinted_shape_font()));
         verify_writer(*paragraph); verify_interaction(paragraph);
     }
     paragraph.reset();

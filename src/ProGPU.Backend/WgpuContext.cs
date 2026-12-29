@@ -840,6 +840,63 @@ public unsafe partial class WgpuContext : IDisposable
     private PresentMode _cachedUncappedPresentMode;
     private PresentMode? _configuredPresentMode;
     private bool _vsync = false;
+    private bool _surfaceCopiesRequested;
+
+    /// <summary>
+    /// True when <see cref="RequestSurfaceCopies"/> succeeded and swapchain
+    /// surfaces are configured with <see cref="TextureUsage.CopyDst"/>.
+    /// </summary>
+    public bool SurfaceCopiesEnabled =>
+        !_isDisposed &&
+        !IsDeviceLost &&
+        _surfaceCopiesRequested &&
+        CanConfigureSurfaceCopyDst(BackendKind, AdapterBackendType);
+
+    internal static bool CanConfigureSurfaceCopyDst(
+        WgpuBackendKind backendKind,
+        BackendType adapterBackendType) =>
+        backendKind == WgpuBackendKind.SilkNative &&
+        adapterBackendType is BackendType.Metal or BackendType.Vulkan or BackendType.D3D12;
+
+    /// <summary>
+    /// Requests that the window presentation surface include
+    /// <see cref="TextureUsage.CopyDst"/> so a host can copy a retained
+    /// offscreen frame directly to the surface. Returns <see langword="false"/>
+    /// when the active backend or adapter cannot support surface copy
+    /// destinations.
+    /// </summary>
+    public bool RequestSurfaceCopies()
+    {
+        if (_isDisposed || IsDeviceLost)
+        {
+            return false;
+        }
+
+        lock (RenderLock)
+        {
+            if (_isDisposed || IsDeviceLost || !CanConfigureSurfaceCopyDst(BackendKind, AdapterBackendType))
+            {
+                return false;
+            }
+
+            if (_surfaceCopiesRequested && (Surface == null || _isSurfaceConfigured))
+            {
+                return true;
+            }
+
+            _surfaceCopiesRequested = true;
+            if (Surface != null && Device != null && _isSurfaceConfigured)
+            {
+                if (!TryConfigureSwapChainCore(_lastWidth, _lastHeight, refreshCapabilities: false, waitForCompletion: true))
+                {
+                    _surfaceCopiesRequested = false;
+                    return false;
+                }
+            }
+
+            return true;
+        }
+    }
 
     /// <summary>
     /// The mode selected by the current configured surface owner, or null when
@@ -2357,7 +2414,9 @@ public unsafe partial class WgpuContext : IDisposable
             NextInChain = &surfaceExtras.Chain,
             Device = Device,
             Format = swapChainFormat,
-            Usage = TextureUsage.RenderAttachment,
+            Usage = _surfaceCopiesRequested && CanConfigureSurfaceCopyDst(BackendKind, AdapterBackendType)
+                ? TextureUsage.RenderAttachment | TextureUsage.CopyDst
+                : TextureUsage.RenderAttachment,
             AlphaMode = alphaMode,
             PresentMode = presentMode,
             Width = width > 0 ? width : 1,

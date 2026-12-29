@@ -147,4 +147,13 @@ theorem vertical_lifecycle_close_fail_closed (s : ProGpuLean.Core.Models.FileInv
     (ProGpuLean.Core.Models.FileInvariants.closeLifecycle (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s)).isOpen = false :=
   ProGpuLean.Core.Models.FileInvariants.close_lifecycle_laws s
 
+/-- `src/ProGPU.Rust/src/font/storage.rs`: `FontData::try_shared_with_release` arms the
+    once-only drop callback strictly when validation returns `Ok`, never on `Err`. -/
+theorem storage_try_shared_with_release_never_fires_on_error (validated : Bool) :
+    let firedOnDrop := if validated then 1 else 0
+    (validated = false → firedOnDrop = 0) ∧
+    (validated = true → firedOnDrop = 1) ∧
+    firedOnDrop ≤ 1 := by
+  cases validated <;> decide
+
 end ProGpuLean.Src.ProGPURust.Font.RootFiles

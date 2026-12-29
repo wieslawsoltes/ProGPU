@@ -4663,6 +4663,13 @@ PROGPU_NATIVE_API progpu_native_status progpu_native_text_shape(
     size_t scratch_size,
     progpu_native_text_shape_result* result);
 /*
+ * Release callback invoked once when the last native text context, paragraph,
+ * hinted font, or glyph resource referencing shared font bytes is destroyed.
+ * Never invoked if context creation or fallback registration fails.
+ */
+typedef void (*progpu_native_text_font_release)(void* font_owner);
+
+/*
  * Retained high-performance path. Creation owns immutable snapshots of the
  * font and optional normalization plan. The context caches one exact shaping
  * plan and is single-thread-affine; stable runs allocate neither natively nor
@@ -4675,6 +4682,22 @@ PROGPU_NATIVE_API progpu_native_status progpu_native_text_context_create(
     uint32_t face_index,
     const uint8_t* normalization_data,
     size_t normalization_data_size,
+    progpu_native_text_context** context);
+/*
+ * Zero-copy retained context creation over caller-held immutable font bytes.
+ * The caller keeps font_data readable and unchanged until release(font_owner)
+ * is invoked once after the last context, paragraph, or glyph resource using
+ * this font is destroyed. On failure release is not called.
+ */
+PROGPU_NATIVE_API progpu_native_status progpu_native_text_context_create_shared(
+    uint32_t abi_version,
+    const uint8_t* font_data,
+    size_t font_size,
+    uint32_t face_index,
+    const uint8_t* normalization_data,
+    size_t normalization_data_size,
+    void* font_owner,
+    progpu_native_text_font_release release,
     progpu_native_text_context** context);
 PROGPU_NATIVE_API void progpu_native_text_context_destroy(
     progpu_native_text_context* context);
@@ -4713,6 +4736,19 @@ progpu_native_text_context_add_fallback_font(
     size_t font_size,
     uint32_t face_index,
     uint64_t identity,
+    uint32_t* font_index);
+/* Adds one zero-copy shared fallback face without copying font_data.
+ * release(font_owner) is invoked once when the last context, paragraph, or
+ * glyph resource referencing this face is destroyed; never called on failure. */
+PROGPU_NATIVE_API progpu_native_status
+progpu_native_text_context_add_shared_fallback_font(
+    progpu_native_text_context* context,
+    const uint8_t* font_data,
+    size_t font_size,
+    uint32_t face_index,
+    uint64_t identity,
+    void* font_owner,
+    progpu_native_text_font_release release,
     uint32_t* font_index);
 PROGPU_NATIVE_API progpu_native_status
 progpu_native_text_context_get_shape_requirements(

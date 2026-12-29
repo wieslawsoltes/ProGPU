@@ -950,7 +950,7 @@ void controls(font_hint_policy policy, bool rtl) {
         // A successful, byte-distinct SFNT sideband replacement explicitly
         // retires hinted ownership, even while the channel and glyph run live.
         const auto replacement = progpu::native::tests::make_hinted_mapping_font();
-        require(replacement != font);
+        require(!std::ranges::equal(replacement, font));
         retained.reset(); require(!weak_paragraph.expired() && !weak_resource.expired());
         require(state.set_glyph_run_font_sfnt(5U,0U,0U,replacement) == status::success);
         require(state.resource_generation(5U) == bound_generation + 1U);

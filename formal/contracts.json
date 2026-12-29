@@ -801,6 +801,12 @@
       "law": "ProGpuLean.Src.ProGPUVector.Root.vector_fill_rule_encoding_involution"
     },
     {
+      "id": "src.pro_gpu_vector.path_atlas_scatter_dispatch_own_rasters",
+      "file": "src/ProGPU.Vector/PathAtlas.cs",
+      "law": "ProGpuLean.Src.ProGPUVector.Root.path_atlas_scatter_dispatch_ranges_disjoint_and_aligned",
+      "pattern": "AlignUp\\(checked\\(\\(start \\+ count\\) \\* rasterSize\\), RasterizationStorageOffsetAlignment\\) / rasterSize;[\\s\\S]*?Offset = checked\\(\\(ulong\\)\\(scatterStart \\* scatterRasterSize\\)\\),\\s*Size = checked\\(\\(ulong\\)\\(dispatch\\.Count \\* scatterRasterSize\\)\\)[\\s\\S]*?checked\\(\\(uint\\)dispatch\\.Count\\),\\s*0u,\\s*0u\\);"
+    },
+    {
       "id": "src.pro_gpu_avalonia_rendering.pro_gpu_avalonia_rendering_dirty_region_cap",
       "file": "src/ProGPU.Avalonia.Rendering/AvaloniaDirtyRegion.cs",
       "pattern": "MaximumIndependentRectangles = (\\d+);",
@@ -2518,6 +2524,12 @@
       "file": "src/ProGPU.Backend/NativeDesktopPointer.cs",
       "law": "ProGpuLean.Src.ProGPUBackend.RootFilesPart02.native_desktop_pointer_native_desktop_pointer_type_contract",
       "pattern": "public\\ static\\ class\\ NativeDesktopPointer"
+    },
+    {
+      "id": "src.pro_gpu_backend.glfw_library_resolver_offers",
+      "file": "src/ProGPU.Backend/GlfwLibraryResolver.cs",
+      "law": "ProGpuLean.Src.ProGPUBackend.RootFilesPart02.glfw_library_resolver_offers_only_existing_portable_files",
+      "pattern": "string candidate = Path\\.Combine\\(directory, \"runtimes\", \"linux-\" \\+ arch, \"native\", libraryName\\);\\s+if \\(seen\\.Add\\(candidate\\) && exists\\(candidate\\)\\)"
     },
     {
       "id": "src.pro_gpu_backend.native_desktop_screen_only_cocoa",
@@ -7302,6 +7314,12 @@
       "pattern": "Math\\.Clamp\\("
     },
     {
+      "id": "src.pro_gpu_avalonia_silk_net.platform_bootstrap_glfw_lookup",
+      "file": "src/ProGPU.Avalonia.SilkNet/PlatformBootstrap.cs",
+      "law": "ProGpuLean.Src.ProGPUAvaloniaSilkNet.RootFiles.platform_bootstrap_glfw_lookup_is_registered_before_the_platforms",
+      "pattern": "GlfwLibraryResolver\\.EnsureRegistered\\(\\);\\s+GlfwWindowing\\.RegisterPlatform\\(\\);"
+    },
+    {
       "id": "src.pro_gpu_avalonia_silk_net.silk_net_desktop_window_full_screen_request",
       "file": "src/ProGPU.Avalonia.SilkNet/SilkNetDesktopWindow.cs",
       "law": "ProGpuLean.Src.ProGPUAvaloniaSilkNet.RootFiles.silk_net_desktop_window_full_screen_request_needs_a_primary_monitor",
@@ -8284,6 +8302,12 @@
       "file": "src/ProGPU.Native/src/Scene/progpu_native_semantic_image.cpp",
       "law": "ProGpuLean.Src.ProGPUNative.Scene.RootFilesPart02.progpu_native_semantic_image_module_exports_contract",
       "pattern": "bool\\ valid_rect\\(const\\ progpu_native_image_rect\\&\\ rect,\\ bool\\ positive\\)\\ noexcept\\ \\{"
+    },
+    {
+      "id": "src.scene.semantic_image_patch_keeps_address_modes",
+      "file": "src/ProGPU.Native/src/Scene/progpu_native_semantic_image.cpp",
+      "law": "ProGpuLean.Src.ProGPUNative.Scene.RootFilesPart02.progpu_native_semantic_image_patch_keeps_address_modes",
+      "pattern": "patch_kind = 0\\.0F;[^}]*color_blend_mode = static_cast<float>\\(\\s*\\(image\\.flags & PROGPU_NATIVE_SCENE_IMAGE_ADDRESS_U_MASK\\) >>\\s*PROGPU_NATIVE_SCENE_IMAGE_ADDRESS_U_SHIFT\\);\\s*patch_opacity = static_cast<float>\\(\\s*\\(image\\.flags & PROGPU_NATIVE_SCENE_IMAGE_ADDRESS_V_MASK\\) >>\\s*PROGPU_NATIVE_SCENE_IMAGE_ADDRESS_V_SHIFT\\);"
     },
     {
       "id": "src.scene.scene_progpu_native_semantic_image_2",
@@ -10302,6 +10326,12 @@
       "pattern": ">\\ bytes\\.len\\(\\)\\.checked_sub\\(cursor\\)\\?\\ /\\ wire::ImagePatch::WIRE_SIZE"
     },
     {
+      "id": "src.native_scene.image_payload_patch_keeps_address_modes",
+      "file": "src/ProGPU.Rust/src/native_scene/semantic/image_payload.rs",
+      "law": "ProGpuLean.Src.ProGPURust.NativeScene.SemanticFiles.semantic_image_payload_patch_keeps_address_modes",
+      "pattern": "let address = \\|mask: u32, shift: u32\\| \\(\\(image\\.flags & mask\\) >> shift\\) as f32;[\\s\\S]*?color_blend_mode: address\\(SCENE_IMAGE_ADDRESS_U_MASK, SCENE_IMAGE_ADDRESS_U_SHIFT\\),\\s*opacity: address\\(SCENE_IMAGE_ADDRESS_V_MASK, SCENE_IMAGE_ADDRESS_V_SHIFT\\),"
+    },
+    {
       "id": "src.native_scene.native_scene_inventory_2",
       "file": "src/ProGPU.Rust/src/native_scene/semantic/inventory.rs",
       "law": "ProGpuLean.Src.ProGPURust.NativeScene.SemanticFiles.semantic_inventory_native_scene_mask_discriminants_valid",
@@ -10792,6 +10822,12 @@
       "file": "src/ProGPU.Scene/Compositor.cs",
       "law": "ProGpuLean.Src.ProGPUScene.RootFilesPart03.compositor_release_idle_frame_textures_frees_all_once",
       "pattern": "public bool ReleaseIdleFrameTextures\\(\\)[\\s\\S]*?_msaaTexture == null && _advancedBlendScratchTexture == null && _advancedBlendSourceTexture == null[\\s\\S]*?return false;[\\s\\S]*?ReleaseMsaaResources\\(\\);[\\s\\S]*?_advancedBlendScratchTexture = null;[\\s\\S]*?_advancedBlendSourceTexture = null;[\\s\\S]*?return true;"
+    },
+    {
+      "id": "src.pro_gpu_scene.image_quad_keeps_address_modes",
+      "file": "src/ProGPU.Scene/Compositor.cs",
+      "law": "ProGpuLean.Src.ProGPUScene.RootFilesPart03.compositor_image_quad_keeps_address_modes",
+      "pattern": "var addressModeU = \\(float\\)cmd\\.TextureAddressModeU;\\s*var addressModeV = \\(float\\)cmd\\.TextureAddressModeV;[\\s\\S]*?colorBlendMode: addressModeU,\\s*patchOpacity: addressModeV,[\\s\\S]*?colorBlendMode: addressModeU,\\s*patchOpacity: addressModeV,"
     },
     {
       "id": "src.pro_gpu_scene.hit_test_index_describes",
@@ -12090,6 +12126,12 @@
       "pattern": "std::shared_ptr<const\\ progpu::native::text::hinted_glyph_batch>\\ generation\\{\\};"
     },
     {
+      "id": "src.text.text_progpu_native_text_shaping_interop_bounded_expansion",
+      "file": "src/ProGPU.Native/src/Text/Interop/progpu_native_text_shaping_interop.cpp",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.InteropFiles.interop_progpu_native_text_shaping_bounded_expansion_ceiling",
+      "pattern": "inline constexpr std::uint32_t max_shaping_glyph_ceiling = 1048576U;[\\s\\S]*?max_shaping_glyph_capacity\\("
+    },
+    {
       "id": "src.text.text_progpu_native_sfnt_names",
       "file": "src/ProGPU.Native/src/Text/Metadata/progpu_native_sfnt_names.cpp",
       "law": "ProGpuLean.Src.ProGPUNative.Text.MetadataFiles.metadata_progpu_native_sfnt_names_buffer_capacity_and_subslice_safe",
@@ -12400,6 +12442,12 @@
       "file": "src/ProGPU.Native/src/Text/Shaping/progpu_native_open_type_shaper.cpp",
       "law": "ProGpuLean.Src.ProGPUNative.Text.ShapingFilesPart02.shaping_progpu_native_open_type_shaper_discriminants_valid",
       "pattern": "enum\\ class\\ arabic_substitution_stage\\ :\\ std::uint8_t\\ \\{"
+    },
+    {
+      "id": "src.text.text_progpu_native_open_type_shaper_arabic_capacity",
+      "file": "src/ProGPU.Native/src/Text/Shaping/progpu_native_open_type_shaper.cpp",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.ShapingFilesPart01.shaping_progpu_native_open_type_shaper_arabic_capacity_bound",
+      "pattern": "if \\(uses_arabic_joining\\(unicode_script\\)\\) \\{\\s*const std::uint64_t arabic_capacity =[\\s\\S]*?\\* 8U;"
     },
     {
       "id": "src.text.text_progpu_native_open_type_use_move_joining_forms",
@@ -13848,6 +13896,12 @@
       "pattern": "ids\\.try_reserve_exact\\(glyphs\\.len\\(\\)\\.checked_add\\(2\\)\\.ok_or\\(FontError::Capacity\\)\\?\\)"
     },
     {
+      "id": "src.text.text_native_device_bounded_expansion",
+      "file": "src/ProGPU.Rust/src/text/native_pipeline/complex/native_device.rs",
+      "law": "ProGpuLean.Src.ProGPURust.Text.NativePipelineFiles.native_pipeline_complex_run_and_device_bounded_expansion",
+      "pattern": "super::max_shaping_glyph_capacity\\(source\\.len\\(\\), requirements\\.glyph_capacity\\)"
+    },
+    {
       "id": "src.text.text_positioning",
       "file": "src/ProGPU.Rust/src/text/native_pipeline/complex/native_device/positioning.rs",
       "law": "ProGpuLean.Src.ProGPURust.Text.NativePipelineFiles.native_pipeline_complex_native_device_positioning_lifecycle_close_fail_closed",
@@ -13870,6 +13924,12 @@
       "file": "src/ProGPU.Rust/src/text/native_pipeline/complex/run.rs",
       "law": "ProGpuLean.Src.ProGPURust.Text.NativePipelineFiles.native_pipeline_complex_run_bounded_clamp_order_safe",
       "pattern": "\\.checked_add\\(source\\.len\\(\\)\\)"
+    },
+    {
+      "id": "src.text.text_run_bounded_expansion",
+      "file": "src/ProGPU.Rust/src/text/native_pipeline/complex/run.rs",
+      "law": "ProGpuLean.Src.ProGPURust.Text.NativePipelineFiles.native_pipeline_complex_run_and_device_bounded_expansion",
+      "pattern": "const MAX_SHAPING_GLYPH_CEILING: usize = 1_048_576;[\\s\\S]*?fn max_shaping_glyph_capacity\\("
     },
     {
       "id": "src.text.text_spaces",
@@ -16012,6 +16072,12 @@
       "file": "src/ProGPU.WinUI/Core/Window.cs",
       "law": "ProGpuLean.Src.ProGPUWinUI.CoreFilesPart02.core_window_bounded_clamp_order_safe",
       "pattern": "keyboardBottom\\ =\\ \\(float\\)Math\\.Clamp\\(height\\ \\-\\ _inputPaneOccludedRect\\.Y,\\ 0d,\\ height\\);"
+    },
+    {
+      "id": "src.pro_gpu_win_ui.core_window_glfw_lookup",
+      "file": "src/ProGPU.WinUI/Core/Window.cs",
+      "law": "ProGpuLean.Src.ProGPUWinUI.CoreFilesPart02.core_window_glfw_lookup_is_registered_before_the_window",
+      "pattern": "GlfwLibraryResolver\\.EnsureRegistered\\(\\);\\s+_silkWindow = Silk\\.NET\\.Windowing\\.Window\\.Create\\(options\\);"
     },
     {
       "id": "src.pro_gpu_win_ui.core_window_full_screen_request",
@@ -21678,6 +21744,12 @@
       "pattern": "NativeSceneLayerFlags\\.Bounds\\ \\|\\ NativeSceneLayerFlags\\.AliasedCompositeBounds;"
     },
     {
+      "id": "src.pro_gpu_tests.glfw_library_resolver_tests_probes",
+      "file": "src/ProGPU.Tests/GlfwLibraryResolverTests.cs",
+      "law": "ProGpuLean.Src.ProGPUTests.RootFilesPart17.glfw_library_resolver_tests_two_of_five_directories_are_probed",
+      "pattern": "app, null, \"\", app, other\\)\\.ToArray\\(\\);[\\s\\S]*?Assert\\.Equal\\(2, probed\\.Count\\);"
+    },
+    {
       "id": "src.pro_gpu_tests.cocoa_glfw_repairs_tests_modifier_bits",
       "file": "src/ProGPU.Tests/CocoaGlfwRepairsTests.cs",
       "law": "ProGpuLean.Src.ProGPUTests.RootFilesPart17.cocoa_glfw_repairs_tests_modifier_bits_do_not_overlap",
@@ -24884,6 +24956,12 @@
       "law": "ProGpuLean.Src.ProGPUBackend.Root.progpu_silknet_windowing_platform_lifecycle_fail_closed"
     },
     {
+      "id": "src.pro_gpu_backend.progpu_silknet_windowing_platform_glfw_lookup",
+      "file": "src/ProGPU.Backend/ProGpuSilkNetWindowingPlatform.cs",
+      "pattern": "GlfwLibraryResolver\\.EnsureRegistered\\(\\);\\s+IWindow silkWindow = Silk\\.NET\\.Windowing\\.Window\\.Create\\(silkOptions\\);",
+      "law": "ProGpuLean.Src.ProGPUBackend.Root.progpu_silknet_windowing_platform_glfw_lookup_registered"
+    },
+    {
       "id": "src.pro_gpu_win_ui.pluggable_window_host",
       "file": "src/ProGPU.WinUI/Platform/PluggableWindowHost.cs",
       "pattern": "public sealed class PluggableWindowHost : IWindowHost, IWindowActivationHost, IDisposable",
@@ -25032,6 +25110,78 @@
       "file": "src/ProGPU.Windowing.FerroUI/FerroWindowingPlatform.cs",
       "pattern": "public sealed class FerroWindowingPlatform : IProGpuWindowingPlatform",
       "law": "ProGpuLean.Src.ProGPUWindowingFerroUI.Root.ferro_windowing_platform_priority_above_silknet"
+    },
+    {
+      "id": "src.pro_gpu_backend.wgpu_context_surface_copies",
+      "file": "src/ProGPU.Backend/WgpuContext.cs",
+      "pattern": "public bool RequestSurfaceCopies\\(\\)",
+      "law": "ProGpuLean.Src.ProGPUBackend.RootFilesPart03.wgpu_context_surface_copy_dst_policy_admits_only_supported_silk_backends"
+    },
+    {
+      "id": "src.pro_gpu_scene.compositor_changed_area_file",
+      "file": "src/ProGPU.Scene/Compositor.ChangedArea.cs",
+      "pattern": "public const int ChangedAreaTileSize = 32;",
+      "law": "ProGpuLean.Src.ProGPUScene.RootFilesPart03.compositor_changed_area_tile_grid_and_union_bounded"
+    },
+    {
+      "id": "src.pro_gpu_scene.compositor_changed_area_hook",
+      "file": "src/ProGPU.Scene/Compositor.cs",
+      "pattern": "changedAreaPlan = BeginChangedAreaFrame\\(",
+      "law": "ProGpuLean.Src.ProGPUScene.RootFilesPart03.compositor_changed_area_tile_grid_and_union_bounded"
+    },
+    {
+      "id": "src.pro_gpu_tests.changed_area_rendering_tests",
+      "file": "src/ProGPU.Tests/ChangedAreaRenderingTests.cs",
+      "pattern": "public sealed unsafe class ChangedAreaRenderingTests",
+      "law": "ProGpuLean.Src.ProGPUTests.RootFilesPart17.changed_area_rendering_tests_tile_grid_exact"
+    },
+    {
+      "id": "src.text.native_h_shared_font_context",
+      "file": "src/ProGPU.Native/include/progpu_native.h",
+      "pattern": "typedef void \\(\\*progpu_native_text_font_release\\)\\(void\\* font_owner\\);",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.InteropFiles.interop_progpu_native_text_shared_font_release_once_and_never_on_failure"
+    },
+    {
+      "id": "src.text.native_font_source_shared",
+      "file": "src/ProGPU.Native/src/Text/Font/progpu_native_font_source.hpp",
+      "pattern": "release_callback_t release_callback_ = nullptr;",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.FontFilesPart01.font_progpu_native_font_source_shared_release_once"
+    },
+    {
+      "id": "src.text.native_text_context_create_shared",
+      "file": "src/ProGPU.Native/src/Text/Interop/progpu_native_text_shaping_interop.cpp",
+      "pattern": "progpu_native_status progpu_native_text_context_create_shared\\(",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.InteropFiles.interop_progpu_native_text_shared_font_release_once_and_never_on_failure"
+    },
+    {
+      "id": "src.pro_gpu_backend_native.shared_font_pin_methods",
+      "file": "src/ProGPU.Backend.Native/NativeMethods.cs",
+      "pattern": "EntryPoint = \"progpu_native_text_context_create_shared\"",
+      "law": "ProGpuLean.Src.ProGPUBackendNative.RootFilesPart02.native_text_shaping_interop_shared_font_pin_once_only"
+    },
+    {
+      "id": "src.pro_gpu_backend_native.shared_font_pin_interop",
+      "file": "src/ProGPU.Backend.Native/NativeTextShapingInterop.cs",
+      "pattern": "public static NativeTextShapingContext CreateShared\\(",
+      "law": "ProGpuLean.Src.ProGPUBackendNative.RootFilesPart02.native_text_shaping_interop_shared_font_pin_once_only"
+    },
+    {
+      "id": "src.pro_gpu_text.sfnt_font_face_load_single",
+      "file": "src/ProGPU.Text/SfntFontFace.cs",
+      "pattern": "private static SfntFontFace LoadCore\\(ReadOnlyMemory<byte> fontData, int faceIndex\\)",
+      "law": "ProGpuLean.Src.ProGPUText.RootFilesPart01.sfnt_font_face_load_single_face_index_bounded"
+    },
+    {
+      "id": "src.font.storage_try_shared_with_release",
+      "file": "src/ProGPU.Rust/src/font/storage.rs",
+      "pattern": "pub fn try_shared_with_release<L, F, T, E>\\(",
+      "law": "ProGpuLean.Src.ProGPURust.Font.RootFiles.storage_try_shared_with_release_never_fires_on_error"
+    },
+    {
+      "id": "bindings.rust.progpu_native_sys_shared_font_context",
+      "file": "bindings/rust/progpu-native-sys/src/progpu_native.rs",
+      "pattern": "pub fn progpu_native_text_context_create_shared\\(",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.InteropFiles.interop_progpu_native_text_shared_font_release_once_and_never_on_failure"
     }
   ]
 }

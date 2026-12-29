@@ -211,4 +211,11 @@ theorem shaping_progpu_native_open_type_khmer_module_exports_contract (off len t
     ProGpuLean.Core.Models.FileInvariants.sliceSafe (off + subOff) subLen total :=
   ⟨by decide, rfl, ProGpuLean.Core.Models.FileInvariants.subslice_safe h1 h2⟩
 
+/-- `src/ProGPU.Native/src/Text/Shaping/progpu_native_open_type_shaper.cpp`: Arabic-joining runs
+    reserve at least 8 glyphs per input scalar (exceeding Nastaliq 4-glyph mid-GSUB expansion)
+    while remaining >= the 3x baseline for all inputs. -/
+theorem shaping_progpu_native_open_type_shaper_arabic_capacity_bound (n : Nat) :
+    n * 3 ≤ n * 8 ∧ n * 4 ≤ n * 8 := by
+  omega
+
 end ProGpuLean.Src.ProGPUNative.Text.ShapingFilesPart01

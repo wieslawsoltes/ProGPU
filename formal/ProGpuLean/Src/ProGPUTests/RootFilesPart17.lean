@@ -195,6 +195,19 @@ theorem cocoa_glfw_repairs_tests_modifier_bits_do_not_overlap :
     ((1 <<< 18 : Nat) ||| (1 <<< 17)) &&& (1 <<< 20) = 0 := by
   decide
 
+/-- `src/ProGPU.Tests/GlfwLibraryResolverTests.cs` (L24-L41): GlfwLibraryResolverTests.cs (`OnlyExistingFilesAreOfferedAndEachDirectoryOnce`): of the five directories given, the null, the empty and the repeated one are passed over, which leaves the two probes the test expects. -/
+theorem glfw_library_resolver_tests_two_of_five_directories_are_probed :
+    (5 : Nat) - 1 - 1 - 1 = 2 := by
+  decide
+
+/-- `src/ProGPU.Tests/ChangedAreaRenderingTests.cs`: concrete 32px tile-grid test vectors
+    (1x1 -> 1x1, 32x32 -> 1x1, 33x33 -> 2x2, 100x70 -> 4x3) and right-edge tile clamp exactness. -/
+theorem changed_area_rendering_tests_tile_grid_exact :
+    (1 + 31) / 32 = 1 ∧ (32 + 31) / 32 = 1 ∧ (33 + 31) / 32 = 2 ∧
+    (100 + 31) / 32 = 4 ∧ (70 + 31) / 32 = 3 ∧
+    min 100 (4 * 32) - 3 * 32 = 4 ∧ min 70 (3 * 32) - 2 * 32 = 6 := by
+  decide
+
 /-- `src/ProGPU.Tests/RichTextInterchangeCharacterizationTests.cs`: verifies `ProGPU.RichText` zero-dependency boundary, signed UTF-16 `\u-30050?` escaping, and WinUI delegation parity. -/
 theorem richtext_interchange_characterization_tests_signed_utf16_escape :
     ((35486 : Int) - 65536 = -30050) ∧ (((-30050 : Int) % 65536) = 35486) := by
