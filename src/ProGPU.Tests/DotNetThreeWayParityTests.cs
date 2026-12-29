@@ -172,6 +172,23 @@ public sealed class DotNetThreeWayParityTests
     }
 
     [Fact]
+    public void PathsOfDifferentSizesKeepTheirPlacesInTheAtlas()
+    {
+        // Every size is a dispatch with more than one path, and each dispatch scatters its own rasters.
+        using var window = new HeadlessWindow(256, 256);
+        window.Content = new PathSizesVisual();
+        window.Render();
+        byte[] pixels = window.ReadPixels();
+
+        foreach ((float x, float y, float size, int color) in PathSizesVisual.Diamonds)
+        {
+            AssertPixelApprox(pixels, window.Width, (int)(x + size / 2), (int)(y + size / 2),
+                color == 0 ? (byte)255 : (byte)0, color == 1 ? (byte)255 : (byte)0, color == 2 ? (byte)255 : (byte)0, 255);
+            AssertPixelApprox(pixels, window.Width, (int)x + 1, (int)y + 1, 255, 255, 255, 255);
+        }
+    }
+
+    [Fact]
     public void CompositorPreserveTargetAndDamageRectUpdatesOnlyDamagedRegion()
     {
         using var window = new HeadlessWindow(
@@ -628,6 +645,32 @@ public sealed class DotNetThreeWayParityTests
             context.DrawRectangle(new SolidColorBrush(Vector4.One), null, new Rect(0, 0, 96, 64));
             context.DrawPath(new SolidColorBrush(new Vector4(1f, 0f, 0f, 1f)), null, _triangle);
             context.DrawPath(new SolidColorBrush(new Vector4(0f, 0f, 1f, 1f)), null, _diamond);
+        }
+    }
+
+    private sealed class PathSizesVisual : FrameworkElement
+    {
+        internal static readonly (float X, float Y, float Size, int Color)[] Diamonds =
+        [
+            (0, 0, 14, 0), (20, 0, 14, 1), (40, 0, 14, 2),
+            (0, 20, 28, 0), (40, 20, 28, 1), (80, 20, 28, 2),
+            (0, 60, 60, 0), (70, 60, 60, 1), (140, 60, 60, 2),
+            (0, 130, 100, 0), (120, 130, 100, 1)
+        ];
+
+        public override void OnRender(DrawingContext context)
+        {
+            context.DrawRectangle(new SolidColorBrush(Vector4.One), null, new Rect(0, 0, 256, 256));
+            foreach ((float x, float y, float size, int color) in Diamonds)
+            {
+                // The sizes differ a little, so that every path is a raster of its own.
+                float right = size - color, half = size / 2;
+                context.DrawPath(
+                    new SolidColorBrush(new Vector4(color == 0 ? 1f : 0f, color == 1 ? 1f : 0f, color == 2 ? 1f : 0f, 1f)),
+                    null,
+                    PathGeometry.Parse(FormattableString.Invariant(
+                        $"M {x + half} {y} L {x + right} {y + half} L {x + half} {y + size} L {x} {y + half} Z")));
+            }
         }
     }
 }

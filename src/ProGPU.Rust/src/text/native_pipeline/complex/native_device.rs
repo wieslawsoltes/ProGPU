@@ -522,8 +522,31 @@ impl NativeShaper {
         provider: &mut dyn NativeHintedProvider,
     ) -> Result<Arc<NativeDeviceRun>, NativeDeviceError> {
         let requirements = self.device_requirements(source)?;
-        let mut scratch = NativeShapeScratch::new(requirements)?;
-        self.shape_device_with_scratch(source, request, projection, provider, &mut scratch)
+        let max_capacity =
+            super::max_shaping_glyph_capacity(source.len(), requirements.glyph_capacity)
+                .min(MAXIMUM_GLYPHS);
+        let mut capacity = requirements.glyph_capacity;
+        loop {
+            let mut scratch = NativeShapeScratch::with_glyph_capacity(requirements, capacity)?;
+            match self.shape_device_with_scratch(
+                source,
+                request,
+                projection,
+                provider,
+                &mut scratch,
+            ) {
+                Ok(run) => return Ok(run),
+                Err(err)
+                    if err.shaping == FontError::Capacity
+                        && err.capture.is_none()
+                        && err.projection.is_none()
+                        && capacity < max_capacity =>
+                {
+                    capacity = capacity.saturating_mul(2).min(max_capacity);
+                }
+                Err(err) => return Err(err),
+            }
+        }
     }
     /// Use explicit reusable caller scratch while publishing an independent owned
     /// run. Original live/partial scratch state remains inspectable on failure;

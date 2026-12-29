@@ -160,6 +160,23 @@ theorem interop_progpu_native_text_shaping_interop_lifecycle_close_fail_closed (
     (ProGpuLean.Core.Models.FileInvariants.closeLifecycle (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s)).isOpen = false :=
   ProGpuLean.Core.Models.FileInvariants.close_lifecycle_laws s
 
+/-- HarfBuzz-style bounded glyph expansion ceiling (`max_shaping_glyph_capacity`):
+    `max(initial, min(max(input * 512, 65536), 1048576))` when `input > 0`, else `initial`. -/
+def maxShapingGlyphCapacity (input initial : Nat) : Nat :=
+  if input = 0 then initial else max initial (min (max (input * 512) 65536) 1048576)
+
+/-- `src/ProGPU.Native/src/Text/Interop/progpu_native_text_shaping_interop.cpp`: retry capacity
+    never drops below `initial`, caps new growth at 1,048,576, and doubling strictly advances
+    whenever `cur > 0` and `cur < ceiling`. -/
+theorem interop_progpu_native_text_shaping_bounded_expansion_ceiling (input initial cur : Nat)
+    (hcur : 0 < cur) (hlt : cur < maxShapingGlyphCapacity input initial) :
+    initial ≤ maxShapingGlyphCapacity input initial ∧
+    maxShapingGlyphCapacity input initial ≤ max initial 1048576 ∧
+    cur < min (cur * 2) (maxShapingGlyphCapacity input initial) ∧
+    min (cur * 2) (maxShapingGlyphCapacity input initial) ≤ maxShapingGlyphCapacity input initial := by
+  unfold maxShapingGlyphCapacity at hlt ⊢
+  by_cases h0 : input = 0 <;> simp [h0] at hlt ⊢ <;> omega
+
 /-- Release invocation count for shared zero-copy font registration: 1 iff creation succeeded
     and a non-null callback was supplied; 0 on any validation/allocation failure. -/
 def sharedFontReleaseCount (succeeded hasCallback : Bool) : Nat :=

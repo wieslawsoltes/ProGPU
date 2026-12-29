@@ -168,4 +168,21 @@ theorem native_pipeline_latin_bounded_clamp_order_safe (lo hi x y : Int) (h : lo
     ProGpuLean.Core.Models.FileInvariants.clampInt lo hi x ≤ ProGpuLean.Core.Models.FileInvariants.clampInt lo hi y :=
   ⟨ProGpuLean.Core.Models.FileInvariants.clamp_int_bounds h, ProGpuLean.Core.Models.FileInvariants.clamp_int_idempotent h, ProGpuLean.Core.Models.FileInvariants.clamp_int_mono h hxy⟩
 
+/-- HarfBuzz-style bounded glyph expansion ceiling shared by Rust `NativeShaper::shape` and
+    `NativeShaper::shape_device`. -/
+def rustMaxShapingGlyphCapacity (input initial : Nat) : Nat :=
+  if input = 0 then initial else max initial (min (max (input * 512) 65536) 1048576)
+
+/-- `src/ProGPU.Rust/src/text/native_pipeline/complex/run.rs` & `native_device.rs`:
+    Arabic-joining runs start at 8x input scalars, and doubling retry on `FontError::Capacity`
+    strictly advances toward the bounded ceiling <= `max(initial, 1048576)`. -/
+theorem native_pipeline_complex_run_and_device_bounded_expansion (input initial cur : Nat)
+    (hcur : 0 < cur) (hlt : cur < rustMaxShapingGlyphCapacity input initial) :
+    input * 3 ≤ input * 8 ∧
+    initial ≤ rustMaxShapingGlyphCapacity input initial ∧
+    rustMaxShapingGlyphCapacity input initial ≤ max initial 1048576 ∧
+    cur < min (cur * 2) (rustMaxShapingGlyphCapacity input initial) := by
+  unfold rustMaxShapingGlyphCapacity at hlt ⊢
+  by_cases h0 : input = 0 <;> simp [h0] at hlt ⊢ <;> omega
+
 end ProGpuLean.Src.ProGPURust.Text.NativePipelineFiles

@@ -150,4 +150,36 @@ theorem semantic_vertex_mesh_bounded_clamp_order_safe (lo hi x y : Int) (h : lo 
     ProGpuLean.Core.Models.FileInvariants.clampInt lo hi x ≤ ProGpuLean.Core.Models.FileInvariants.clampInt lo hi y :=
   ⟨ProGpuLean.Core.Models.FileInvariants.clamp_int_bounds h, ProGpuLean.Core.Models.FileInvariants.clamp_int_idempotent h, ProGpuLean.Core.Models.FileInvariants.clamp_int_mono h hxy⟩
 
+/-- The texel that an image `texels` wide is sampled at for the texel index `i` of one axis: address
+    mode 1 repeats the image, mode 0 clamps to it. -/
+def imagePatchAddressedTexel (mode texels : Nat) (i : Int) : Int :=
+  if mode = 1 then i % texels else if i < 0 then 0 else if i < texels then i else texels - 1
+
+/-- The address modes `Texture.wgsl` takes from the two attributes of a vertex: those of an ordinary
+    image or texture patch, and clamping for the patches that use the attributes for a blend mode. -/
+def imagePatchVertexAddressModes (ordinary : Bool) (first second : Nat) : Nat × Nat :=
+  if ordinary then (first, second) else (0, 0)
+
+/-- `src/ProGPU.Rust/src/native_scene/semantic/image_payload.rs` (L153-L210): an ordinary image or patch passes its own
+    address modes, so a clamped one takes its nearest edge texel on both axes for every fragment outside
+    it. The constant 1 that was passed for the second axis repeats: one texel before the first is the
+    opposite edge. -/
+theorem semantic_image_payload_patch_keeps_address_modes (u v texels : Nat) (i : Int) (h : 0 < texels) :
+    imagePatchVertexAddressModes true u v = (u, v) ∧
+    imagePatchVertexAddressModes false u v = (0, 0) ∧
+    (i < 0 → imagePatchAddressedTexel 0 texels i = 0) ∧
+    ((texels : Int) ≤ i → imagePatchAddressedTexel 0 texels i = texels - 1) ∧
+    imagePatchAddressedTexel 1 texels (-1) = texels - 1 := by
+  refine ⟨rfl, rfl, ?_, ?_, ?_⟩
+  · intro hi
+    simp [imagePatchAddressedTexel, hi]
+  · intro hi
+    have h0 : ¬ i < 0 := by omega
+    have h1 : ¬ i < (texels : Int) := by omega
+    simp [imagePatchAddressedTexel, h0, h1]
+  · have hwrap : (-1 : Int) % texels = (-1 + texels) % texels := (Int.add_emod_right (-1) texels).symm
+    simp only [imagePatchAddressedTexel, ite_true]
+    rw [hwrap, Int.emod_eq_of_lt (by omega) (by omega)]
+    omega
+
 end ProGpuLean.Src.ProGPURust.NativeScene.SemanticFiles

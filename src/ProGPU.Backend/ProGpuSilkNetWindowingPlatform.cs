@@ -151,6 +151,7 @@ internal sealed class SilkNetEventLoopAdapter : IProGpuEventLoop
             _ => norm.Resizable ? WindowBorder.Resizable : WindowBorder.Fixed,
         };
 
+        GlfwLibraryResolver.EnsureRegistered();
         IWindow silkWindow = Silk.NET.Windowing.Window.Create(silkOptions);
         ulong id = (ulong)Interlocked.Increment(ref _nextWindowId);
         var adapter = new SilkNetWindowAdapter(this, silkWindow, id, _backendKind);
@@ -211,6 +212,7 @@ internal sealed class SilkNetEventLoopAdapter : IProGpuEventLoop
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         var result = new List<ProGpuScreenInfo>();
+        GlfwLibraryResolver.EnsureRegistered();
         foreach (IMonitor monitor in Silk.NET.Windowing.Monitor.GetMonitors(null))
         {
             Rectangle<int> bounds = monitor.Bounds;
