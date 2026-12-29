@@ -419,6 +419,12 @@ progpu_native_status encode_semantic_path_draw(
     const bool masked = mask_bind_group != nullptr ||
         mask_chain_bind_group != nullptr;
     const bool chained = mask_chain_bind_group != nullptr;
+    if (!masked && engine.analytic_pipeline == nullptr &&
+        !create_analytic_pipeline(engine)) {
+        return engine.fail(
+            PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+            "The semantic path pipeline could not be created.");
+    }
     if (masked && !chained && engine.analytic_masked_pipeline == nullptr &&
         !create_analytic_masked_pipeline(engine)) {
         return engine.fail(
