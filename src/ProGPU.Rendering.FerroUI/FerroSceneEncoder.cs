@@ -36,9 +36,17 @@ public sealed class FerroSceneEncoder : IProGpuSceneEncoder
     public int WrittenBytes => _writer.WrittenBytes;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void Reset() => _writer.Reset();
+    public void Reset()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        _writer.Reset();
+    }
 
-    public ReadOnlySpan<byte> GetEncodedBytes() => _writer.GetWrittenSpan();
+    public ReadOnlySpan<byte> GetEncodedBytes()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return _writer.GetWrittenSpan();
+    }
 
     // ========================================================================
     // Retained Compositor Scene Ops
@@ -110,6 +118,17 @@ public sealed class FerroSceneEncoder : IProGpuSceneEncoder
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void SetClearColor(uint rgba8) => _writer.SetClearColor(rgba8);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void SetClipGeometry(uint visualId, IProGpuGeometry? geometry)
+        => _writer.SetClipGeometry(visualId, geometry?.NativeHandle ?? 0UL);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void SetClipGeometryHandle(uint visualId, ulong geometryHandle)
+        => _writer.SetClipGeometry(visualId, geometryHandle);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void ClearClipGeometry(uint visualId) => _writer.ClearClipGeometry(visualId);
 
     // ========================================================================
     // 2D Draw-List Ops
@@ -262,6 +281,103 @@ public sealed class FerroSceneEncoder : IProGpuSceneEncoder
         _writer.DrawUiQuads(hostQuads);
     }
 
+    public void DrawRadialGradientRect(
+        float x,
+        float y,
+        float width,
+        float height,
+        float rx,
+        float ry,
+        float centerX,
+        float centerY,
+        float originX,
+        float originY,
+        float radiusX,
+        float radiusY,
+        ReadOnlySpan<ProGpuGradientStop> stops,
+        ProGpuGradientSpread spread = ProGpuGradientSpread.Pad)
+    {
+        ReadOnlySpan<FerroHostGradientStop> hostStops = MemoryMarshal.Cast<ProGpuGradientStop, FerroHostGradientStop>(stops);
+        _writer.DrawRadialGradientRect(
+            x, y, width, height, rx, ry, centerX, centerY, originX, originY, radiusX, radiusY,
+            hostStops, FerroRenderMapper.ToHostGradientSpread(spread));
+    }
+
+    public void DrawLinearGradientGeometryHandle(
+        ulong geometryHandle,
+        float x0,
+        float y0,
+        float x1,
+        float y1,
+        ReadOnlySpan<ProGpuGradientStop> stops,
+        ProGpuGradientSpread spread = ProGpuGradientSpread.Pad)
+    {
+        ReadOnlySpan<FerroHostGradientStop> hostStops = MemoryMarshal.Cast<ProGpuGradientStop, FerroHostGradientStop>(stops);
+        _writer.DrawLinearGradientGeometry(
+            geometryHandle, x0, y0, x1, y1, hostStops, FerroRenderMapper.ToHostGradientSpread(spread));
+    }
+
+    public void DrawRadialGradientGeometryHandle(
+        ulong geometryHandle,
+        float centerX,
+        float centerY,
+        float originX,
+        float originY,
+        float radiusX,
+        float radiusY,
+        ReadOnlySpan<ProGpuGradientStop> stops,
+        ProGpuGradientSpread spread = ProGpuGradientSpread.Pad)
+    {
+        ReadOnlySpan<FerroHostGradientStop> hostStops = MemoryMarshal.Cast<ProGpuGradientStop, FerroHostGradientStop>(stops);
+        _writer.DrawRadialGradientGeometry(
+            geometryHandle, centerX, centerY, originX, originY, radiusX, radiusY,
+            hostStops, FerroRenderMapper.ToHostGradientSpread(spread));
+    }
+
+    public void DrawStrokeGeometryExtHandle(
+        ulong geometryHandle,
+        uint strokeRgba8,
+        float strokeWidth,
+        ProGpuLineCap cap = ProGpuLineCap.Flat,
+        ProGpuLineJoin join = ProGpuLineJoin.Miter,
+        float miterLimit = 10f,
+        float dashOffset = 0f,
+        ReadOnlySpan<float> dashes = default)
+        => _writer.DrawStrokeGeometryExt(
+            geometryHandle,
+            strokeRgba8,
+            strokeWidth,
+            FerroRenderMapper.ToHostLineCap(cap),
+            FerroRenderMapper.ToHostLineJoin(join),
+            miterLimit,
+            dashOffset,
+            dashes);
+
+    public void DrawRoundedRectExt(
+        float x,
+        float y,
+        float width,
+        float height,
+        float topLeftRadius,
+        float topRightRadius,
+        float bottomRightRadius,
+        float bottomLeftRadius,
+        uint fillRgba8 = 0u,
+        uint strokeRgba8 = 0u,
+        float strokeWidth = 0f,
+        ProGpuLineCap cap = ProGpuLineCap.Flat,
+        ProGpuLineJoin join = ProGpuLineJoin.Miter,
+        float miterLimit = 10f,
+        float dashOffset = 0f,
+        ReadOnlySpan<float> dashes = default)
+        => _writer.DrawRoundedRectExt(
+            x, y, width, height,
+            topLeftRadius, topRightRadius, bottomRightRadius, bottomLeftRadius,
+            fillRgba8, strokeRgba8, strokeWidth,
+            FerroRenderMapper.ToHostLineCap(cap),
+            FerroRenderMapper.ToHostLineJoin(join),
+            miterLimit, dashOffset, dashes);
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void PushClipRect(float x, float y, float width, float height, float rx = 0f, float ry = 0f)
         => _writer.PushClipRect(x, y, width, height, rx, ry);
@@ -286,6 +402,34 @@ public sealed class FerroSceneEncoder : IProGpuSceneEncoder
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void PushBlendMode(ProGpuBlendMode blendMode)
         => _writer.PushBlendMode(FerroRenderMapper.ToHostBlendMode(blendMode));
+
+    public void PushOpacityMaskGradient(
+        float boundsX,
+        float boundsY,
+        float boundsWidth,
+        float boundsHeight,
+        float x0,
+        float y0,
+        float x1,
+        float y1,
+        ReadOnlySpan<ProGpuGradientStop> stops,
+        ProGpuGradientSpread spread = ProGpuGradientSpread.Pad)
+    {
+        ReadOnlySpan<FerroHostGradientStop> hostStops = MemoryMarshal.Cast<ProGpuGradientStop, FerroHostGradientStop>(stops);
+        _writer.PushOpacityMaskGradient(
+            boundsX, boundsY, boundsWidth, boundsHeight, x0, y0, x1, y1,
+            hostStops, FerroRenderMapper.ToHostGradientSpread(spread));
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void PushOpacityMaskBitmapHandle(
+        ulong bitmapHandle,
+        float boundsX,
+        float boundsY,
+        float boundsWidth,
+        float boundsHeight,
+        float opacity = 1f)
+        => _writer.PushOpacityMaskBitmap(bitmapHandle, boundsX, boundsY, boundsWidth, boundsHeight, opacity);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Pop(uint count = 1u) => _writer.Pop(count);

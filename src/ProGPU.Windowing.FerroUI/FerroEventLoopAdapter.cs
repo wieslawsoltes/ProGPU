@@ -18,6 +18,9 @@ public sealed unsafe class FerroEventLoopAdapter : IProGpuEventLoop
     private readonly FerroClipboardAdapter _clipboard;
     private readonly ProGpuWindowBackendKind _backendKind;
     private byte[] _ringBuffer;
+    private int _pendingRingBytes;
+    private int _pendingEventOffset;
+    private int _pendingEventsRemaining;
     private bool _disposed;
 
     internal FerroEventLoopAdapter(FerroEventLoop eventLoop, ProGpuWindowBackendKind backendKind, int initialRingCapacity = DefaultRingCapacity)
@@ -87,12 +90,35 @@ public sealed unsafe class FerroEventLoopAdapter : IProGpuEventLoop
     public int PumpEvents(uint timeoutMs, Span<ProGpuInputEvent> destination)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        FerroEventReader reader = PumpIntoRing(timeoutMs);
+        if (destination.IsEmpty)
+        {
+            return 0;
+        }
+
         int written = 0;
+        if (_pendingEventsRemaining > 0)
+        {
+            written += DrainPending(destination);
+            if (written >= destination.Length)
+            {
+                return written;
+            }
+            timeoutMs = 0u;
+        }
+
+        FerroEventReader reader = PumpIntoRing(timeoutMs, out int bytesWritten);
         while (written < destination.Length && reader.TryReadNext(out FerroHostEventRecord record))
         {
             destination[written++] = FerroEventMapper.MapEvent(in record);
         }
+
+        if (reader.RemainingCount > 0)
+        {
+            _pendingRingBytes = reader.TotalBytes;
+            _pendingEventOffset = 16 + ((reader.EventCount - reader.RemainingCount) * 96);
+            _pendingEventsRemaining = reader.RemainingCount;
+        }
+
         return written;
     }
 
@@ -100,13 +126,59 @@ public sealed unsafe class FerroEventLoopAdapter : IProGpuEventLoop
     {
         ArgumentNullException.ThrowIfNull(onEvent);
         ObjectDisposedException.ThrowIf(_disposed, this);
-        FerroEventReader reader = PumpIntoRing(timeoutMs);
+
         int count = 0;
+        if (_pendingEventsRemaining > 0)
+        {
+            count += DrainPending(onEvent);
+            timeoutMs = 0u;
+        }
+
+        FerroEventReader reader = PumpIntoRing(timeoutMs);
         while (reader.TryReadNext(out FerroHostEventRecord record))
         {
             onEvent(FerroEventMapper.MapEvent(in record));
             count++;
         }
+        return count;
+    }
+
+    private int DrainPending(Span<ProGpuInputEvent> destination)
+    {
+        int written = 0;
+        ReadOnlySpan<byte> slice = _ringBuffer.AsSpan(0, _pendingRingBytes);
+        while (written < destination.Length && _pendingEventsRemaining > 0)
+        {
+            FerroHostEventRecord record = System.Runtime.InteropServices.MemoryMarshal.Read<FerroHostEventRecord>(
+                slice.Slice(_pendingEventOffset, 96));
+            _pendingEventOffset += 96;
+            _pendingEventsRemaining--;
+            destination[written++] = FerroEventMapper.MapEvent(in record);
+        }
+        if (_pendingEventsRemaining <= 0)
+        {
+            _pendingRingBytes = 0;
+            _pendingEventOffset = 0;
+            _pendingEventsRemaining = 0;
+        }
+        return written;
+    }
+
+    private int DrainPending(Action<ProGpuInputEvent> onEvent)
+    {
+        int count = 0;
+        ReadOnlySpan<byte> slice = _ringBuffer.AsSpan(0, _pendingRingBytes);
+        while (_pendingEventsRemaining > 0)
+        {
+            FerroHostEventRecord record = System.Runtime.InteropServices.MemoryMarshal.Read<FerroHostEventRecord>(
+                slice.Slice(_pendingEventOffset, 96));
+            _pendingEventOffset += 96;
+            _pendingEventsRemaining--;
+            onEvent(FerroEventMapper.MapEvent(in record));
+            count++;
+        }
+        _pendingRingBytes = 0;
+        _pendingEventOffset = 0;
         return count;
     }
 

@@ -185,5 +185,48 @@ public sealed class LiveNativeFerroHostTests
         Assert.True(tm.Width > 0f && tm.Height > 0f);
         using IProGpuGlyphRun run = compositor.CreateGlyphRun("ProGPU", 16f);
         Assert.NotEqual(0UL, run.NativeHandle);
+
+        // Verify additive scene opcodes & hierarchical group compositing through IProGpuSceneEncoder
+        encoder.Reset();
+        encoder.CreateVisual(10u, ProGpuVisualKind.Container);
+        encoder.CreateVisual(11u, ProGpuVisualKind.SolidColor);
+        encoder.CreateVisual(12u, ProGpuVisualKind.SolidColor);
+        encoder.SetBounds(10u, 80f, 0f, 48f, 48f);
+        encoder.SetOpacity(10u, 0.5f);
+        encoder.SetBounds(11u, 0f, 0f, 40f, 40f);
+        encoder.SetSolidColor(11u, ProGpuRgbaColor.FromRgba(0, 255, 0, 255));
+        encoder.SetBounds(12u, 8f, 8f, 32f, 32f);
+        encoder.SetSolidColor(12u, ProGpuRgbaColor.FromRgba(0, 0, 255, 255));
+        encoder.AddChild(rootId, 10u, zIndex: 2);
+        encoder.AddChild(10u, 11u, zIndex: 0);
+        encoder.AddChild(10u, 12u, zIndex: 1);
+
+        encoder.CreateVisual(20u, ProGpuVisualKind.DrawList);
+        encoder.SetBounds(20u, 0f, 80f, 128f, 48f);
+        encoder.AddChild(rootId, 20u, zIndex: 3);
+        encoder.BeginDrawList(20u);
+        ReadOnlySpan<ProGpuGradientStop> gradStops =
+        [
+            new ProGpuGradientStop(0f, ProGpuRgbaColor.FromRgba(255, 255, 0, 255)),
+            new ProGpuGradientStop(1f, ProGpuRgbaColor.FromRgba(255, 0, 128, 255)),
+        ];
+        encoder.DrawRadialGradientRect(4f, 4f, 40f, 40f, 4f, 4f, 24f, 24f, 24f, 24f, 20f, 20f, gradStops);
+        encoder.DrawRoundedRectExt(50f, 4f, 40f, 40f, 2f, 6f, 10f, 4f,
+            fillRgba8: ProGpuRgbaColor.FromRgba(180, 60, 220, 255),
+            strokeRgba8: ProGpuRgbaColor.White,
+            strokeWidth: 2f,
+            cap: ProGpuLineCap.Round,
+            join: ProGpuLineJoin.Round);
+        encoder.DrawStrokeGeometryExtHandle(geom.NativeHandle, ProGpuRgbaColor.White, 2f, ProGpuLineCap.Round, ProGpuLineJoin.Bevel, 4f, 0f, [4f, 2f]);
+        encoder.EndDrawList();
+
+        compositor.SubmitScene(target, encoder);
+        _ = compositor.RenderFrame(target, timestampSec: 0.5);
+        byte[] rgba2 = target.ReadPixelsRgba(out _, out _, out uint stride2);
+        // Inside overlap of green (11) & blue (12) in 50% opacity group (10) at (100, 20):
+        // green is occluded inside group before 50% blend over clear color (10, 20, 30) -> G ~= 10, B ~= 142
+        int groupOffset = (int)(20u * stride2 + 100u * 4u);
+        Assert.InRange(rgba2[groupOffset + 1], 0, 25);
+        Assert.InRange(rgba2[groupOffset + 2], 110, 180);
     }
 }

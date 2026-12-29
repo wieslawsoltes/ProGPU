@@ -24,6 +24,10 @@ public sealed class PluggableWindowHost : IWindowHost, IWindowActivationHost, ID
     private readonly Func<ProGpuSurfaceHandle, WgpuContext>? _wgpuSurfaceContextFactory;
     private readonly List<HostedWindowEntry> _windows = [];
     private IProGpuEventLoop? _eventLoop;
+    private IProGpuCompositorBackend? _compositor;
+    private Func<string>? _previousClipboardGet;
+    private Action<string>? _previousClipboardSet;
+    private bool _clipboardHooked;
     private bool _disposed;
 
     public PluggableWindowHost(
@@ -88,9 +92,14 @@ public sealed class PluggableWindowHost : IWindowHost, IWindowActivationHost, ID
 
         IProGpuWindow platformWindow = loop.CreateWindow(in options);
         WgpuContext? wgpuContext = null;
+        IProGpuRenderTarget? compositorTarget = null;
         try
         {
             platformWindow.Show();
+            if (activateWindow)
+            {
+                platformWindow.Activate();
+            }
             ProGpuSurfaceHandle surfaceHandle = platformWindow.GetSurfaceHandle();
             if (_wgpuSurfaceContextFactory is not null)
             {
@@ -103,14 +112,20 @@ public sealed class PluggableWindowHost : IWindowHost, IWindowActivationHost, ID
                 wgpuContext.Initialize(in surfaceHandle);
                 window.InitializeExternalRenderer(wgpuContext, surfaceHandle.EffectiveScaleFactor);
             }
+            else if (_renderBackend is not null && _renderBackend.IsBackendAvailable(_renderBackendKind))
+            {
+                _compositor ??= _renderBackend.CreateCompositor(_renderBackendKind);
+                compositorTarget = _compositor.CreateWindowTarget(platformWindow);
+            }
 
-            _windows.Add(new HostedWindowEntry(window, platformWindow, wgpuContext)
+            _windows.Add(new HostedWindowEntry(window, platformWindow, wgpuContext, compositorTarget)
             {
                 IsVisible = true,
             });
         }
         catch
         {
+            compositorTarget?.Dispose();
             wgpuContext?.Dispose();
             platformWindow.Dispose();
             throw;
@@ -127,8 +142,15 @@ public sealed class PluggableWindowHost : IWindowHost, IWindowActivationHost, ID
         }
 
         HostedWindowEntry entry = _windows[idx];
-        _windows.RemoveAt(idx);
         entry.WinUiWindow.ShutdownExternalRenderer();
+        if (!entry.WinUiWindow.IsClosed)
+        {
+            // Closing handler canceled the close request; keep native window alive.
+            return;
+        }
+
+        _windows.RemoveAt(idx);
+        entry.CompositorTarget?.Dispose();
         entry.WgpuContext?.Dispose();
         entry.PlatformWindow.Dispose();
     }
@@ -164,15 +186,22 @@ public sealed class PluggableWindowHost : IWindowHost, IWindowActivationHost, ID
         for (int i = _windows.Count - 1; i >= 0; i--)
         {
             HostedWindowEntry entry = _windows[i];
-            if (!entry.IsVisible || entry.WgpuContext is null)
+            if (!entry.IsVisible)
             {
                 continue;
             }
 
-            ProGpuWindowMetrics metrics = entry.PlatformWindow.GetMetrics();
-            uint fbW = Math.Max(1u, metrics.PhysicalWidth);
-            uint fbH = Math.Max(1u, metrics.PhysicalHeight);
-            entry.WinUiWindow.RenderExternalFrame(deltaSeconds, fbW, fbH, metrics.EffectiveScaleFactor);
+            if (entry.WgpuContext is not null)
+            {
+                ProGpuWindowMetrics metrics = entry.PlatformWindow.GetMetrics();
+                uint fbW = Math.Max(1u, metrics.PhysicalWidth);
+                uint fbH = Math.Max(1u, metrics.PhysicalHeight);
+                entry.WinUiWindow.RenderExternalFrame(deltaSeconds, fbW, fbH, metrics.EffectiveScaleFactor);
+            }
+            else if (_compositor is not null && entry.CompositorTarget is not null)
+            {
+                _compositor.RenderFrame(entry.CompositorTarget, Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency);
+            }
         }
 
         return processed;
@@ -203,6 +232,9 @@ public sealed class PluggableWindowHost : IWindowHost, IWindowActivationHost, ID
         if (_eventLoop is null)
         {
             _eventLoop = _windowingPlatform.CreateEventLoop(_windowBackendKind);
+            _previousClipboardGet = ClipboardHelper.PlatformGetText;
+            _previousClipboardSet = ClipboardHelper.PlatformSetText;
+            _clipboardHooked = true;
             ClipboardHelper.PlatformGetText = () => _eventLoop.Clipboard.GetText();
             ClipboardHelper.PlatformSetText = text => _eventLoop.Clipboard.SetText(text);
         }
@@ -233,6 +265,35 @@ public sealed class PluggableWindowHost : IWindowHost, IWindowActivationHost, ID
                 Close(win);
                 break;
 
+            case ProGpuEventKind.Resized:
+                win.NotifyHostResized(ev.Width, ev.Height);
+                if (entry.CompositorTarget is not null && ev.PhysicalWidth > 0 && ev.PhysicalHeight > 0)
+                {
+                    ProGpuWindowMetrics m = entry.PlatformWindow.GetMetrics();
+                    entry.CompositorTarget.Resize((uint)ev.PhysicalWidth, (uint)ev.PhysicalHeight, m.EffectiveScaleFactor);
+                }
+                break;
+
+            case ProGpuEventKind.ScaleFactorChanged:
+                if (ev.Width > 0f && ev.Height > 0f)
+                {
+                    win.NotifyHostResized(ev.Width, ev.Height);
+                }
+                if (entry.CompositorTarget is not null)
+                {
+                    ProGpuWindowMetrics m = entry.PlatformWindow.GetMetrics();
+                    entry.CompositorTarget.Resize(Math.Max(1u, m.PhysicalWidth), Math.Max(1u, m.PhysicalHeight), (float)Math.Max(0.25, ev.ScaleFactor));
+                }
+                break;
+
+            case ProGpuEventKind.Moved:
+                win.NotifyHostPositionChanged(new Windows.Graphics.PointInt32((int)ev.X, (int)ev.Y));
+                break;
+
+            case ProGpuEventKind.WindowStateChanged:
+                win.NotifyHostVisibilityChanged(!ev.Occluded && ev.WindowState != ProGpuWindowState.Minimized);
+                break;
+
             case ProGpuEventKind.Focused:
                 win.NotifyHostActivationChanged(
                     ev.Focused ? WindowActivationState.CodeActivated : WindowActivationState.Deactivated);
@@ -242,10 +303,18 @@ public sealed class PluggableWindowHost : IWindowHost, IWindowActivationHost, ID
                 }
                 break;
 
+            case ProGpuEventKind.PointerEntered:
             case ProGpuEventKind.PointerMoved:
                 if (inputState is not null)
                 {
                     InputSystem.InjectMouseMove(new Vector2(ev.X, ev.Y));
+                }
+                break;
+
+            case ProGpuEventKind.PointerLeft:
+                if (inputState is not null)
+                {
+                    InputSystem.InjectMouseMove(new Vector2(-1f, -1f));
                 }
                 break;
 
@@ -287,6 +356,7 @@ public sealed class PluggableWindowHost : IWindowHost, IWindowActivationHost, ID
                 break;
 
             case ProGpuEventKind.TextInput:
+            case ProGpuEventKind.ImeCommit:
                 if (inputState is not null && !string.IsNullOrEmpty(ev.Text))
                 {
                     foreach (char c in ev.Text)
@@ -315,9 +385,10 @@ public sealed class PluggableWindowHost : IWindowHost, IWindowActivationHost, ID
             return false;
         }
 
-        if (Enum.IsDefined(typeof(SilkKey), (int)key))
+        var candidate = (SilkKey)(int)key;
+        if (Enum.IsDefined(candidate))
         {
-            silkKey = (SilkKey)(int)key;
+            silkKey = candidate;
             return true;
         }
 
@@ -336,10 +407,21 @@ public sealed class PluggableWindowHost : IWindowHost, IWindowActivationHost, ID
         foreach (HostedWindowEntry entry in _windows.ToArray())
         {
             entry.WinUiWindow.ShutdownExternalRenderer();
+            entry.CompositorTarget?.Dispose();
             entry.WgpuContext?.Dispose();
             entry.PlatformWindow.Dispose();
         }
         _windows.Clear();
+        _compositor?.Dispose();
+        _compositor = null;
+        if (_clipboardHooked)
+        {
+            _clipboardHooked = false;
+            ClipboardHelper.PlatformGetText = _previousClipboardGet;
+            ClipboardHelper.PlatformSetText = _previousClipboardSet;
+            _previousClipboardGet = null;
+            _previousClipboardSet = null;
+        }
         _eventLoop?.Dispose();
         _eventLoop = null;
     }
@@ -349,13 +431,19 @@ public sealed class PluggableWindowHost : IWindowHost, IWindowActivationHost, ID
         public Window WinUiWindow { get; }
         public IProGpuWindow PlatformWindow { get; }
         public WgpuContext? WgpuContext { get; }
+        public IProGpuRenderTarget? CompositorTarget { get; }
         public bool IsVisible { get; set; }
 
-        public HostedWindowEntry(Window winUiWindow, IProGpuWindow platformWindow, WgpuContext? wgpuContext)
+        public HostedWindowEntry(
+            Window winUiWindow,
+            IProGpuWindow platformWindow,
+            WgpuContext? wgpuContext,
+            IProGpuRenderTarget? compositorTarget = null)
         {
             WinUiWindow = winUiWindow;
             PlatformWindow = platformWindow;
             WgpuContext = wgpuContext;
+            CompositorTarget = compositorTarget;
         }
     }
 }

@@ -19,13 +19,15 @@ theorem progpu_surface_kind_discriminants_and_dimensions_valid (w h raw : Nat) :
     (0 ≤ clampNat 0 10 raw ∧ clampNat 0 10 raw ≤ 10) :=
   ⟨by decide, by omega, by omega, clamp_nat_bounds (by omega)⟩
 
-/-- `ProGpuWindowTypes.cs`: all 12 `ProGpuWindowBackendKind` discriminants `[0..11]` are
-    pairwise distinct and raw backend clamping is bounded and idempotent. -/
+/-- `ProGpuWindowTypes.cs`: all 12 `ProGpuWindowBackendKind` discriminants `[0..11]` and
+    3 `ProGpuZOrderMode` discriminants `[0..2]` are pairwise distinct, and raw backend
+    clamping is bounded and idempotent. -/
 theorem progpu_window_backend_kind_discriminants_valid (raw : Nat) :
     allDistinctNat [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] = true ∧
+    allDistinctNat [0, 1, 2] = true ∧
     (0 ≤ clampNat 0 11 raw ∧ clampNat 0 11 raw ≤ 11) ∧
     clampNat 0 11 (clampNat 0 11 raw) = clampNat 0 11 raw :=
-  ⟨by decide, clamp_nat_bounds (by omega), clamp_nat_idempotent (by omega)⟩
+  ⟨by decide, by decide, clamp_nat_bounds (by omega), clamp_nat_idempotent (by omega)⟩
 
 /-- `ProGpuInputTypes.cs`: all 25 `ProGpuEventKind` discriminants `[0..24]` are pairwise
     distinct and all 6 `ProGpuModifiers` bitflags `[1, 2, 4, 8, 16, 32]` are pairwise disjoint. -/

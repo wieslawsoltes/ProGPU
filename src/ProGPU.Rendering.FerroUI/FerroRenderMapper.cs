@@ -86,6 +86,12 @@ public static class FerroRenderMapper
     public static FerroHostLineCap ToHostLineCap(ProGpuLineCap cap) => (FerroHostLineCap)(uint)cap;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static FerroHostLineJoin ToHostLineJoin(ProGpuLineJoin join) => (FerroHostLineJoin)(uint)join;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static FerroHostGradientSpread ToHostGradientSpread(ProGpuGradientSpread spread) => (FerroHostGradientSpread)(uint)spread;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static FerroHostBlendMode ToHostBlendMode(ProGpuBlendMode blendMode) => (FerroHostBlendMode)(uint)blendMode;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

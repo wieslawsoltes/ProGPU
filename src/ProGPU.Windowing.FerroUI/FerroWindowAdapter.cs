@@ -10,18 +10,20 @@ public sealed class FerroWindowAdapter : IProGpuWindow
 {
     private readonly FerroWindow _window;
     private readonly ProGpuWindowBackendKind _backendKind;
+    private readonly ulong _windowId;
 
     internal FerroWindowAdapter(FerroWindow window, ProGpuWindowBackendKind backendKind)
     {
         ArgumentNullException.ThrowIfNull(window);
         _window = window;
         _backendKind = backendKind;
+        _windowId = window.Handle;
     }
 
     /// <summary>Underlying native <see cref="FerroWindow"/> handle for direct compositor target attachment.</summary>
     public FerroWindow NativeWindow => _window;
 
-    public ulong WindowId => _window.Handle;
+    public ulong WindowId => _windowId;
 
     public ProGpuWindowBackendKind BackendKind => _backendKind;
 
@@ -78,6 +80,26 @@ public sealed class FerroWindowAdapter : IProGpuWindow
 
     public void SetImeRect(float x, float y, float width, float height)
         => _window.SetImeRect(x, y, width, height);
+
+    public void Activate() => _window.Activate();
+
+    public void SetImeActive(bool active) => _window.SetImeActive(active);
+
+    public void SetSizeConstraints(float minWidth, float minHeight, float maxWidth, float maxHeight)
+        => _window.SetSizeConstraints(minWidth, minHeight, maxWidth, maxHeight);
+
+    public void SetOpacity(float opacity) => _window.SetOpacity(opacity);
+
+    public void SetChromeFlags(FerroHostWindowFlags mask, FerroHostWindowFlags values)
+        => _window.SetChromeFlags(mask, values);
+
+    public void SetZOrder(ProGpuZOrderMode mode)
+        => _window.SetZOrder(FerroSurfaceHandleMapper.ToHostZOrderMode(mode));
+
+    public void PointToScreen(float clientX, float clientY, out int screenX, out int screenY)
+        => _window.PointToScreen(clientX, clientY, out screenX, out screenY);
+
+    public void BeginMoveDrag() => _window.BeginMoveDrag();
 
     public ProGpuWindowMetrics GetMetrics()
     {

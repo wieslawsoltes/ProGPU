@@ -181,8 +181,19 @@ public static class FerroSurfaceHandleMapper
         if (options.ShowInTaskbar) flags |= FerroHostWindowFlags.ShowInTaskbar;
         if (options.ExtendClientArea) flags |= FerroHostWindowFlags.ExtendClientArea;
         if (options.HasPosition) flags |= FerroHostWindowFlags.HasPosition;
+        if (options.TransparentFramebuffer) flags |= FerroHostWindowFlags.Transparent;
+        if (options.Popup) flags |= FerroHostWindowFlags.Popup;
+        if (options.InputTransparent) flags |= FerroHostWindowFlags.InputTransparent;
+        if (options.NonActivating) flags |= FerroHostWindowFlags.NonActivating;
         return flags;
     }
+
+    public static FerroHostZOrderMode ToHostZOrderMode(ProGpuZOrderMode mode) => mode switch
+    {
+        ProGpuZOrderMode.FrontNoActivate => FerroHostZOrderMode.FrontNoActivate,
+        ProGpuZOrderMode.Back => FerroHostZOrderMode.Back,
+        _ => FerroHostZOrderMode.FrontActivate,
+    };
 
     public static FerroHostWindowState ToHostWindowState(ProGpuWindowState state) => state switch
     {

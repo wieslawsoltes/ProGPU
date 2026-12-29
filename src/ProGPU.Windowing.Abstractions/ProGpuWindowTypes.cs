@@ -34,6 +34,13 @@ public enum ProGpuWindowDecorations : uint
     Full = 2,
 }
 
+public enum ProGpuZOrderMode : uint
+{
+    FrontActivate = 0,
+    FrontNoActivate = 1,
+    Back = 2,
+}
+
 public enum ProGpuCursorShape : uint
 {
     Arrow = 0,
@@ -85,6 +92,9 @@ public readonly record struct ProGpuWindowOptions
     public bool ShowInTaskbar { get; init; }
     public bool ExtendClientArea { get; init; }
     public bool TransparentFramebuffer { get; init; }
+    public bool Popup { get; init; }
+    public bool InputTransparent { get; init; }
+    public bool NonActivating { get; init; }
     public ProGpuWindowDecorations Decorations { get; init; }
     public ProGpuWindowState InitialState { get; init; }
 
@@ -108,6 +118,9 @@ public readonly record struct ProGpuWindowOptions
         ShowInTaskbar = true,
         ExtendClientArea = false,
         TransparentFramebuffer = false,
+        Popup = false,
+        InputTransparent = false,
+        NonActivating = false,
         Decorations = ProGpuWindowDecorations.Full,
         InitialState = ProGpuWindowState.Normal,
     };

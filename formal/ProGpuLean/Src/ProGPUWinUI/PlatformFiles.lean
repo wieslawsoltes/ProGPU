@@ -67,12 +67,22 @@ theorem platform_input_pointer_source_registration_type_contract (raw : Nat) :
   ⟨by decide, ProGpuLean.Core.Models.FileInvariants.clamp_nat_bounds (by omega), ProGpuLean.Core.Models.FileInvariants.clamp_nat_idempotent (by omega)⟩
 
 /-- `src/ProGPU.WinUI/Platform/PluggableWindowHost.cs`: pluggable window host disposal closes
-    fail-closed, strictly advances generation, and keeps repeated disposal closed. -/
+    fail-closed, strictly advances generation, keeps repeated disposal closed, and clipboard
+    hook override/restore obeys `PropSlot` laws. -/
 theorem platform_pluggable_window_host_lifecycle_fail_closed
-    (s : ProGpuLean.Core.Models.FileInvariants.LifecycleState) :
+    (s : ProGpuLean.Core.Models.FileInvariants.LifecycleState)
+    (clip : ProGpuLean.Core.Models.FileInvariants.PropSlot Nat) (hookId : Nat) :
     (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s).isOpen = false ∧
     s.generation < (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s).generation ∧
-    (ProGpuLean.Core.Models.FileInvariants.closeLifecycle (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s)).isOpen = false :=
-  ProGpuLean.Core.Models.FileInvariants.close_lifecycle_laws s
+    (ProGpuLean.Core.Models.FileInvariants.closeLifecycle (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s)).isOpen = false ∧
+    (clip.setLocal hookId).effective = hookId ∧
+    (clip.setLocal hookId).clearLocal.effective = clip.defaultVal ∧
+    clip.clearLocal.clearLocal = clip.clearLocal :=
+  ⟨(ProGpuLean.Core.Models.FileInvariants.close_lifecycle_laws s).1,
+   (ProGpuLean.Core.Models.FileInvariants.close_lifecycle_laws s).2.1,
+   (ProGpuLean.Core.Models.FileInvariants.close_lifecycle_laws s).2.2,
+   (ProGpuLean.Core.Models.FileInvariants.prop_slot_laws clip hookId).1,
+   (ProGpuLean.Core.Models.FileInvariants.prop_slot_laws clip hookId).2.1,
+   (ProGpuLean.Core.Models.FileInvariants.prop_slot_laws clip hookId).2.2⟩
 
 end ProGpuLean.Src.ProGPUWinUI.PlatformFiles

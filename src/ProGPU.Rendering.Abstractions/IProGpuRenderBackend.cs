@@ -89,6 +89,19 @@ public interface IProGpuCompositorBackend : IDisposable
         ReadOnlySpan<char> family = default,
         uint weight = 400u,
         uint slant = 0u);
+
+    IProGpuFont LoadFontBytes(ReadOnlySpan<byte> fontBytes, uint faceIndex = 0u)
+        => throw new NotSupportedException($"LoadFontBytes is not supported by {GetType().Name}.");
+
+    IProGpuGlyphRun CreatePositionedGlyphRun(
+        IProGpuFont font,
+        float fontSize,
+        ReadOnlySpan<ushort> glyphIds,
+        ReadOnlySpan<float> advances = default,
+        ReadOnlySpan<float> offsetsXy = default,
+        float originX = 0f,
+        float originY = 0f)
+        => throw new NotSupportedException($"CreatePositionedGlyphRun is not supported by {GetType().Name}.");
 }
 
 /// <summary>
@@ -102,6 +115,7 @@ public interface IProGpuRenderBackend
     bool IsAvailable { get; }
 
     bool SupportsBackend(ProGpuRenderBackendKind backend);
+    bool IsBackendAvailable(ProGpuRenderBackendKind backend) => SupportsBackend(backend) && IsAvailable;
 
     IProGpuCompositorBackend CreateCompositor(
         ProGpuRenderBackendKind backend = ProGpuRenderBackendKind.Auto,

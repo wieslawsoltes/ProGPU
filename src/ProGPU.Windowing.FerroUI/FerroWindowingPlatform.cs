@@ -1,7 +1,17 @@
+using System.Runtime.CompilerServices;
 using FerroUI.Host.Interop;
 using ProGPU.Windowing.Abstractions;
 
 namespace ProGPU.Windowing.FerroUI;
+
+internal static class FerroWindowingRegistration
+{
+    [ModuleInitializer]
+    internal static void RegisterDefault()
+    {
+        ProGpuWindowingRegistry.Register(FerroWindowingPlatform.Instance);
+    }
+}
 
 /// <summary>
 /// Standalone Silk.NET-free FerroUI windowing provider implementing <see cref="IProGpuWindowingPlatform"/>

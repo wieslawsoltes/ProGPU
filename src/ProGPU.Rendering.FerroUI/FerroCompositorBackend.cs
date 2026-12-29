@@ -49,7 +49,8 @@ public sealed class FerroCompositorBackend : IProGpuCompositorBackend
             target,
             Math.Max(1u, metrics.PhysicalWidth),
             Math.Max(1u, metrics.PhysicalHeight),
-            metrics.EffectiveScaleFactor);
+            metrics.EffectiveScaleFactor,
+            ferroWindow);
     }
 
     public IProGpuRenderTarget CreateOffscreenTarget(uint width, uint height, float scale = 1f)
@@ -232,6 +233,38 @@ public sealed class FerroCompositorBackend : IProGpuCompositorBackend
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         return new FerroGlyphRunAdapter(_renderer.CreateGlyphRun(text, fontSize, family, weight, slant));
+    }
+
+    public IProGpuFont LoadFontBytes(ReadOnlySpan<byte> fontBytes, uint faceIndex = 0u)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return new FerroFontAdapter(_renderer.LoadFontBytes(fontBytes, faceIndex));
+    }
+
+    public IProGpuGlyphRun CreatePositionedGlyphRun(
+        IProGpuFont font,
+        float fontSize,
+        ReadOnlySpan<ushort> glyphIds,
+        ReadOnlySpan<float> advances = default,
+        ReadOnlySpan<float> offsetsXy = default,
+        float originX = 0f,
+        float originY = 0f)
+    {
+        ArgumentNullException.ThrowIfNull(font);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (font is not FerroFontAdapter ferroFont)
+        {
+            throw new ArgumentException($"Font must be a {nameof(FerroFontAdapter)} created by {nameof(FerroCompositorBackend)}.", nameof(font));
+        }
+
+        return new FerroGlyphRunAdapter(_renderer.CreatePositionedGlyphRun(
+            ferroFont.NativeFont,
+            fontSize,
+            glyphIds,
+            advances,
+            offsetsXy,
+            originX,
+            originY));
     }
 
     private static FerroRenderTargetAdapter UnwrapTarget(IProGpuRenderTarget target)

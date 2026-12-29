@@ -725,6 +725,17 @@ public class Window : DependencyObject
     internal WindowActivationState ActivationState =>
         _activationState;
 
+    internal bool IsClosed => _isClosed;
+
+    internal void NotifyHostResized(double logicalWidth, double logicalHeight)
+    {
+        if (_isClosed) return;
+        if (logicalWidth > 0 && logicalHeight > 0)
+        {
+            UpdateBounds(logicalWidth, logicalHeight);
+        }
+    }
+
     /// <summary>
     /// Updates visibility from an external platform host.
     /// </summary>
