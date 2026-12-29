@@ -10,14 +10,14 @@ import ProGpuLean.Core.Models.FileInvariants
 namespace ProGpuLean.Src.ProGPURenderingFerroUI.Root
 open ProGpuLean.Core.Models.FileInvariants
 
-/-- `FerroRenderMapper.cs`: all 10 supported FerroUI render backend discriminants `[0..9]`,
-    3 `ProGpuLineJoin` tags `[0..2]`, and 3 `ProGpuGradientSpread` tags `[0..2]` are pairwise
-    distinct, and raw tag clamping is bounded and idempotent. -/
+/-- `FerroRenderMapper.cs`: all 11 supported FerroUI render backend discriminants `[0..10]`
+    (including `SkiaGraphite = 10`), 3 `ProGpuLineJoin` tags `[0..2]`, and 3 `ProGpuGradientSpread`
+    tags `[0..2]` are pairwise distinct, and raw tag clamping is bounded and idempotent. -/
 theorem ferro_render_backend_mapping_bijective (raw : Nat) :
-    allDistinctNat [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] = true ∧
+    allDistinctNat [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10] = true ∧
     allDistinctNat [0, 1, 2] = true ∧
-    (0 ≤ clampNat 0 9 raw ∧ clampNat 0 9 raw ≤ 9) ∧
-    clampNat 0 9 (clampNat 0 9 raw) = clampNat 0 9 raw :=
+    (0 ≤ clampNat 0 10 raw ∧ clampNat 0 10 raw ≤ 10) ∧
+    clampNat 0 10 (clampNat 0 10 raw) = clampNat 0 10 raw :=
   ⟨by decide, by decide, clamp_nat_bounds (by omega), clamp_nat_idempotent (by omega)⟩
 
 /-- `FerroSceneEncoder.cs`: zero-copy `MemoryMarshal.Cast` between `ProGpuUiQuad`/`FerroHostUiQuad`

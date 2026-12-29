@@ -143,6 +143,11 @@ public static class ProGpuRenderingRegistry
             case "skia":
                 backend = ProGpuRenderBackendKind.FerroUISkia;
                 return true;
+            case "ferrouiskiagraphite":
+            case "skiagraphite":
+            case "graphite":
+                backend = ProGpuRenderBackendKind.FerroUISkiaGraphite;
+                return true;
             case "ferrouivellocpu":
             case "vellocpu":
                 backend = ProGpuRenderBackendKind.FerroUIVelloCpu;

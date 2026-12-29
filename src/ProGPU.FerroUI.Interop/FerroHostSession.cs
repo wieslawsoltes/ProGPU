@@ -89,6 +89,35 @@ public abstract unsafe class FerroHostHandleBase : IDisposable
             _api->ReleaseAny(unchecked((ulong)raw));
         }
     }
+
+    /// <summary>
+    /// Releases a contiguous batch of raw native host handles in a single C-ABI transition
+    /// (falling back to individual <c>release_any</c> calls on older native binaries).
+    /// </summary>
+    public static void ReleaseBatch(FerroHostApi* api, ReadOnlySpan<ulong> handles)
+    {
+        if (api == null || handles.IsEmpty)
+        {
+            return;
+        }
+
+        if (FerroHostLibraryLoader.HasSlot(api, 64) && api->DestroyBatch != null)
+        {
+            fixed (ulong* ptr = handles)
+            {
+                _ = api->DestroyBatch(ptr, (uint)handles.Length);
+            }
+            return;
+        }
+
+        for (int i = 0; i < handles.Length; i++)
+        {
+            if (handles[i] != FerroHostConstants.HandleNull)
+            {
+                api->ReleaseAny(handles[i]);
+            }
+        }
+    }
 }
 
 /// <summary>
@@ -328,66 +357,6 @@ public sealed unsafe class FerroEventLoop : FerroHostHandleBase
                 ArrayPool<byte>.Shared.Return(rented);
             }
         }
-    }
-
-    /// <summary>Loads raw TrueType/OpenType font bytes into a retained <see cref="FerroFont"/> handle.</summary>
-    public FerroFont LoadFontBytes(ReadOnlySpan<byte> fontBytes, uint faceIndex = 0u)
-    {
-        if (!FerroHostLibraryLoader.HasExtendedSlots(Api) || Api->FontLoadBytes == null)
-        {
-            throw new FerroHostException(FerroHostStatus.Unsupported, "font_load_bytes", "Loaded ferroui_host_capi predates font_load_bytes.");
-        }
-
-        ulong rendererHandle = Handle;
-        ulong fontHandle = 0;
-        fixed (byte* ptr = fontBytes)
-        {
-            var status = (FerroHostStatus)Api->FontLoadBytes(
-                rendererHandle, fontBytes.IsEmpty ? null : ptr, (uint)fontBytes.Length, faceIndex, &fontHandle);
-            FerroHostLibraryLoader.ThrowIfFailed(status, Api, "font_load_bytes");
-        }
-        return new FerroFont(Api, fontHandle);
-    }
-
-    /// <summary>
-    /// Creates a positioned <see cref="FerroGlyphRun"/> from explicit glyph IDs, advances, and optional (dx, dy) offsets.
-    /// </summary>
-    public FerroGlyphRun CreatePositionedGlyphRun(
-        FerroFont font,
-        float fontSize,
-        ReadOnlySpan<ushort> glyphIds,
-        ReadOnlySpan<float> advances = default,
-        ReadOnlySpan<float> offsetsXy = default,
-        float originX = 0f,
-        float originY = 0f)
-    {
-        ArgumentNullException.ThrowIfNull(font);
-        if (!FerroHostLibraryLoader.HasExtendedSlots(Api) || Api->GlyphRunCreatePositioned == null)
-        {
-            throw new FerroHostException(FerroHostStatus.Unsupported, "glyph_run_create_positioned", "Loaded ferroui_host_capi predates glyph_run_create_positioned.");
-        }
-
-        ulong rendererHandle = Handle;
-        ulong fontHandle = font.Handle;
-        ulong runHandle = 0;
-        fixed (ushort* gidPtr = glyphIds)
-        fixed (float* advPtr = advances)
-        fixed (float* offPtr = offsetsXy)
-        {
-            var status = (FerroHostStatus)Api->GlyphRunCreatePositioned(
-                rendererHandle,
-                fontHandle,
-                fontSize,
-                glyphIds.IsEmpty ? null : gidPtr,
-                advances.IsEmpty ? null : advPtr,
-                offsetsXy.IsEmpty ? null : offPtr,
-                (uint)glyphIds.Length,
-                originX,
-                originY,
-                &runHandle);
-            FerroHostLibraryLoader.ThrowIfFailed(status, Api, "glyph_run_create_positioned");
-        }
-        return new FerroGlyphRun(Api, runHandle);
     }
 }
 
@@ -845,7 +814,7 @@ public sealed unsafe class FerroRenderer : FerroHostHandleBase
     /// <summary>Loads raw TrueType/OpenType font bytes into a retained <see cref="FerroFont"/> handle.</summary>
     public FerroFont LoadFontBytes(ReadOnlySpan<byte> fontBytes, uint faceIndex = 0u)
     {
-        if (!FerroHostLibraryLoader.HasExtendedSlots(Api) || Api->FontLoadBytes == null)
+        if (!FerroHostLibraryLoader.HasSlot(Api, 60) || Api->FontLoadBytes == null)
         {
             throw new FerroHostException(FerroHostStatus.Unsupported, "font_load_bytes", "Loaded ferroui_host_capi predates font_load_bytes.");
         }
@@ -874,7 +843,7 @@ public sealed unsafe class FerroRenderer : FerroHostHandleBase
         float originY = 0f)
     {
         ArgumentNullException.ThrowIfNull(font);
-        if (!FerroHostLibraryLoader.HasExtendedSlots(Api) || Api->GlyphRunCreatePositioned == null)
+        if (!FerroHostLibraryLoader.HasSlot(Api, 61) || Api->GlyphRunCreatePositioned == null)
         {
             throw new FerroHostException(FerroHostStatus.Unsupported, "glyph_run_create_positioned", "Loaded ferroui_host_capi predates glyph_run_create_positioned.");
         }
@@ -929,6 +898,27 @@ public sealed unsafe class FerroCompositor : FerroHostHandleBase
         return new FerroRenderTarget(Api, targetHandle);
     }
 
+    /// <summary>
+    /// Creates a GPU-accelerated render target attached to an external OS/mobile/web raw surface handle
+    /// (e.g., Android <c>ANativeWindow*</c>, iOS <c>UIView*</c>/<c>CAMetalLayer*</c>, or HTML canvas).
+    /// </summary>
+    public FerroRenderTarget CreateRawHandleTarget(in FerroHostRawHandles rawHandles, uint width, uint height, float scale = 1f)
+    {
+        if (!FerroHostLibraryLoader.HasSlot(Api, 63) || Api->TargetCreateForRawHandle == null)
+        {
+            throw new FerroHostException(
+                FerroHostStatus.Unsupported,
+                "target_create_for_raw_handle",
+                "Loaded ferroui_host_capi predates target_create_for_raw_handle.");
+        }
+
+        FerroHostRawHandles copy = rawHandles;
+        ulong targetHandle = 0;
+        var status = (FerroHostStatus)Api->TargetCreateForRawHandle(Handle, &copy, width, height, scale, &targetHandle);
+        FerroHostLibraryLoader.ThrowIfFailed(status, Api, "target_create_for_raw_handle");
+        return new FerroRenderTarget(Api, targetHandle);
+    }
+
     public void SubmitRing(FerroRenderTarget target, ReadOnlySpan<byte> ringBytes)
     {
         ArgumentNullException.ThrowIfNull(target);
@@ -949,6 +939,39 @@ public sealed unsafe class FerroCompositor : FerroHostHandleBase
         var status = (FerroHostStatus)Api->CompositorRenderFrame(Handle, target.Handle, timestampSec, &stats);
         FerroHostLibraryLoader.ThrowIfFailed(status, Api, "compositor_render_frame");
         return stats;
+    }
+
+    /// <summary>
+    /// Submits an <c>'FHS1'</c> scene command ring and renders the frame in a single C-ABI call
+    /// when slot 62 is available, falling back seamlessly to <see cref="SubmitRing"/> + <see cref="RenderFrame"/>.
+    /// </summary>
+    public FerroHostFrameStats SubmitAndRenderRing(FerroRenderTarget target, ReadOnlySpan<byte> ringBytes, double timestampSec)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        if (FerroHostLibraryLoader.HasSlot(Api, 62) && Api->CompositorSubmitAndRenderRing != null)
+        {
+            ulong compHandle = Handle;
+            ulong targetHandle = target.Handle;
+            FerroHostFrameStats stats = default;
+            fixed (byte* ptr = ringBytes)
+            {
+                var status = (FerroHostStatus)Api->CompositorSubmitAndRenderRing(
+                    compHandle,
+                    targetHandle,
+                    ringBytes.IsEmpty ? null : ptr,
+                    (uint)ringBytes.Length,
+                    timestampSec,
+                    &stats);
+                FerroHostLibraryLoader.ThrowIfFailed(status, Api, "compositor_submit_and_render_ring");
+            }
+            return stats;
+        }
+
+        if (!ringBytes.IsEmpty)
+        {
+            SubmitRing(target, ringBytes);
+        }
+        return RenderFrame(target, timestampSec);
     }
 
     public void StartScalarAnimation(

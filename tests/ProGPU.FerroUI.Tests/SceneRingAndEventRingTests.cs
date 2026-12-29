@@ -69,6 +69,13 @@ public sealed unsafe class SceneRingAndEventRingTests
             ProGpuUiQuad.CreateSolidRect(0f, 0f, 32f, 32f, 1f, 0.5f, 0.25f, 1f),
         ];
         encoder.DrawUiQuads(quads);
+        Span<FerroHostUiQuad> reserved = encoder.NativeWriter.ReserveUiQuads(1);
+        reserved[0] = FerroHostUiQuad.CreateSolidRect(4f, 4f, 16f, 16f, 0.2f, 0.8f, 0.4f, 1f);
+        ReadOnlySpan<ushort> glyphIds = [10, 20, 30];
+        ReadOnlySpan<float> advances = [8f, 8.5f, 9f];
+        encoder.DrawPositionedGlyphs(0xBEEFUL, 14f, 10f, 24f, ProGpuRgbaColor.White, glyphIds, advances);
+        ReadOnlySpan<float> polyPts = [0f, 0f, 20f, 10f, 40f, 0f];
+        encoder.DrawPolyline(polyPts, ProGpuRgbaColor.FromRgba(255, 255, 0, 255), 2f, ProGpuLineCap.Round, ProGpuLineJoin.Bevel, closed: true);
         encoder.PushClipRect(0f, 0f, 50f, 50f);
         encoder.PushTransform(1f, 0f, 0f, 1f, 1f, 2f);
         encoder.PushOpacity(0.5f);
@@ -155,12 +162,19 @@ public sealed unsafe class SceneRingAndEventRingTests
             new() { Kind = FerroHostEventKind.Destroyed, Window = 10UL, TimestampMs = 116UL },
             new() { Kind = FerroHostEventKind.Resumed, Window = 10UL, TimestampMs = 117UL },
             new() { Kind = FerroHostEventKind.Exiting, Window = 0UL, TimestampMs = 118UL },
+            new() { Kind = FerroHostEventKind.PointerCancel, Flags = (uint)ProGpuModifiers.Shift, Window = 10UL, TimestampMs = 119UL, F32_0 = 12f, F32_1 = 34f, U64_0 = 7UL },
+            new() { Kind = FerroHostEventKind.Touch, Flags = 1u | ((uint)ProGpuModifiers.Control << 4), Window = 10UL, TimestampMs = 120UL, F32_0 = 50f, F32_1 = 60f, F32_2 = 0.75f, U64_0 = 9UL },
+            new() { Kind = FerroHostEventKind.PinchGesture, Flags = (uint)ProGpuModifiers.Alt, Window = 10UL, TimestampMs = 121UL, F32_0 = 100f, F32_1 = 120f, F32_2 = 1.25f, F32_3 = 0.5f, I32_0 = 1 },
+            new() { Kind = FerroHostEventKind.Suspended, Window = 10UL, TimestampMs = 122UL },
+            new() { Kind = FerroHostEventKind.MemoryWarning, Window = 0UL, TimestampMs = 123UL },
+            new() { Kind = FerroHostEventKind.ThemeChanged, Flags = 1u, Window = 10UL, TimestampMs = 124UL },
         };
 
         byte[] buffer = BuildEventRing(records);
         var reader = new FerroEventReader(buffer);
         Assert.True(reader.IsValid);
         Assert.Equal(records.Length, reader.EventCount);
+        Assert.Equal(records.Length, reader.AsSpan().Length);
         Assert.Equal(buffer.Length, reader.TotalBytes);
 
         var mapped = new List<ProGpuInputEvent>();
@@ -199,6 +213,16 @@ public sealed unsafe class SceneRingAndEventRingTests
         Assert.Equal(ProGpuEventKind.Destroyed, mapped[16].Kind);
         Assert.Equal(ProGpuEventKind.Resumed, mapped[17].Kind);
         Assert.Equal(ProGpuEventKind.Exiting, mapped[18].Kind);
+        Assert.Equal(ProGpuEventKind.PointerCancel, mapped[19].Kind);
+        Assert.Equal(ProGpuEventKind.Touch, mapped[20].Kind);
+        Assert.Equal(0.75f, mapped[20].Pressure);
+        Assert.Equal(1u, mapped[20].TouchPhase);
+        Assert.Equal(ProGpuEventKind.PinchGesture, mapped[21].Kind);
+        Assert.Equal(1.25f, mapped[21].DeltaX);
+        Assert.Equal(ProGpuEventKind.Suspended, mapped[22].Kind);
+        Assert.Equal(ProGpuEventKind.MemoryWarning, mapped[23].Kind);
+        Assert.Equal(ProGpuEventKind.ThemeChanged, mapped[24].Kind);
+        Assert.True(mapped[24].ThemeIsDark);
 
         // Reset + TryReadNext roundtrip
         reader.Reset();

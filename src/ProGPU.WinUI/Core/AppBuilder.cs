@@ -206,7 +206,9 @@ public class AppRunner<TApp> where TApp : Application, new()
         ProGpuRenderBackendKind effectiveRenderBackend =
             ProGpuRenderingRegistry.ResolveRequestedBackend(_renderingBackend);
         IProGpuRenderBackend? renderBackend = _renderBackend;
-        if (renderBackend is null && effectiveRenderBackend != ProGpuRenderBackendKind.Auto)
+        if (renderBackend is null &&
+            (effectiveRenderBackend != ProGpuRenderBackendKind.Auto ||
+             platform.BackendKind == ProGpuWindowBackendKind.FerroUI))
         {
             ProGpuRenderingRegistry.TryResolve(out renderBackend, effectiveRenderBackend, requireAvailable: true);
         }

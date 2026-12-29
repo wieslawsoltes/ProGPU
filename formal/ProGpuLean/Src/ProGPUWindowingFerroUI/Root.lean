@@ -18,10 +18,11 @@ theorem ferro_surface_handle_mapper_raw_kinds_distinct :
     pairwiseDisjointMasks [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048] = true := by
   decide
 
-/-- `FerroEventMapper.cs`: all 20 `FerroHostEventKind` tags `[0..19]` are pairwise distinct
-    and raw modifier masking to 6 bits stays bounded in `[0, 63]`. -/
+/-- `FerroEventMapper.cs`: all 26 `FerroHostEventKind` tags `[0..25]` (including mobile
+    touch/pinch/suspend/memory-warning/theme events) are pairwise distinct and raw modifier
+    masking to 6 bits stays bounded in `[0, 63]`. -/
 theorem ferro_event_mapper_event_kinds_and_modifiers_valid (raw : Nat) :
-    allDistinctNat [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19] = true ∧
+    allDistinctNat [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25] = true ∧
     (0 ≤ clampNat 0 63 raw ∧ clampNat 0 63 raw ≤ 63) ∧
     clampNat 0 63 (clampNat 0 63 raw) = clampNat 0 63 raw :=
   ⟨by decide, clamp_nat_bounds (by omega), clamp_nat_idempotent (by omega)⟩

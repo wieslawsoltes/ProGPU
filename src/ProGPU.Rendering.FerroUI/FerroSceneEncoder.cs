@@ -378,6 +378,32 @@ public sealed class FerroSceneEncoder : IProGpuSceneEncoder
             FerroRenderMapper.ToHostLineJoin(join),
             miterLimit, dashOffset, dashes);
 
+    public void DrawPositionedGlyphs(
+        ulong fontHandle,
+        float fontSize,
+        float baselineX,
+        float baselineY,
+        uint rgba8,
+        ReadOnlySpan<ushort> glyphIds,
+        ReadOnlySpan<float> advances = default,
+        ReadOnlySpan<float> offsetsXy = default)
+        => _writer.DrawPositionedGlyphs(fontHandle, fontSize, baselineX, baselineY, rgba8, glyphIds, advances, offsetsXy);
+
+    public void DrawPolyline(
+        ReadOnlySpan<float> pointsXy,
+        uint strokeRgba8,
+        float strokeWidth,
+        ProGpuLineCap cap = ProGpuLineCap.Flat,
+        ProGpuLineJoin join = ProGpuLineJoin.Miter,
+        bool closed = false)
+        => _writer.DrawPolyline(
+            pointsXy,
+            strokeRgba8,
+            strokeWidth,
+            FerroRenderMapper.ToHostLineCap(cap),
+            FerroRenderMapper.ToHostLineJoin(join),
+            closed);
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void PushClipRect(float x, float y, float width, float height, float rx = 0f, float ry = 0f)
         => _writer.PushClipRect(x, y, width, height, rx, ry);

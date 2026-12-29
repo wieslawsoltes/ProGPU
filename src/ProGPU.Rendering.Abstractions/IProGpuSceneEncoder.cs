@@ -222,6 +222,24 @@ public interface IProGpuSceneEncoder : IDisposable
         ReadOnlySpan<float> dashes = default)
         => DrawRect(x, y, width, height, topLeftRadius, topLeftRadius, fillRgba8, strokeRgba8, strokeWidth);
 
+    void DrawPositionedGlyphs(
+        ulong fontHandle,
+        float fontSize,
+        float baselineX,
+        float baselineY,
+        uint rgba8,
+        ReadOnlySpan<ushort> glyphIds,
+        ReadOnlySpan<float> advances = default,
+        ReadOnlySpan<float> offsetsXy = default) { }
+
+    void DrawPolyline(
+        ReadOnlySpan<float> pointsXy,
+        uint strokeRgba8,
+        float strokeWidth,
+        ProGpuLineCap cap = ProGpuLineCap.Flat,
+        ProGpuLineJoin join = ProGpuLineJoin.Miter,
+        bool closed = false) { }
+
     void PushClipRect(float x, float y, float width, float height, float rx = 0f, float ry = 0f);
     void PushClipGeometry(IProGpuGeometry geometry);
     void PushClipGeometryHandle(ulong geometryHandle);

@@ -20,6 +20,9 @@ public static class FerroRenderMapper
             case ProGpuRenderBackendKind.FerroUISkia:
                 hostBackend = FerroHostRenderBackend.Skia;
                 return true;
+            case ProGpuRenderBackendKind.FerroUISkiaGraphite:
+                hostBackend = FerroHostRenderBackend.SkiaGraphite;
+                return true;
             case ProGpuRenderBackendKind.FerroUIVelloCpu:
                 hostBackend = FerroHostRenderBackend.VelloCpu;
                 return true;
@@ -53,6 +56,7 @@ public static class FerroRenderMapper
     public static ProGpuRenderBackendKind FromHostRenderBackend(FerroHostRenderBackend backend) => backend switch
     {
         FerroHostRenderBackend.Skia => ProGpuRenderBackendKind.FerroUISkia,
+        FerroHostRenderBackend.SkiaGraphite => ProGpuRenderBackendKind.FerroUISkiaGraphite,
         FerroHostRenderBackend.VelloCpu => ProGpuRenderBackendKind.FerroUIVelloCpu,
         FerroHostRenderBackend.VelloHybrid => ProGpuRenderBackendKind.FerroUIVelloHybrid,
         FerroHostRenderBackend.VelloGpu => ProGpuRenderBackendKind.FerroUIVelloGpu,
@@ -68,6 +72,7 @@ public static class FerroRenderMapper
     {
         ProGpuRenderBackendKind.Auto => capabilities != FerroHostCapabilities.None,
         ProGpuRenderBackendKind.FerroUISkia => (capabilities & FerroHostCapabilities.RenSkia) != 0,
+        ProGpuRenderBackendKind.FerroUISkiaGraphite => (capabilities & FerroHostCapabilities.RenSkiaGraphite) != 0,
         ProGpuRenderBackendKind.FerroUIVelloCpu => (capabilities & FerroHostCapabilities.RenVelloCpu) != 0,
         ProGpuRenderBackendKind.FerroUIVelloHybrid => (capabilities & FerroHostCapabilities.RenVelloHybrid) != 0,
         ProGpuRenderBackendKind.FerroUIVelloGpu => (capabilities & FerroHostCapabilities.RenVelloGpu) != 0,

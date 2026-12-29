@@ -180,6 +180,11 @@ public static class ProGpuWindowingRegistry
             case "wasm":
                 backend = ProGpuWindowBackendKind.Browser;
                 return true;
+            case "linuxfb":
+            case "linuxframebuffer":
+            case "fbdev":
+                backend = ProGpuWindowBackendKind.LinuxFb;
+                return true;
             default:
                 backend = ProGpuWindowBackendKind.Auto;
                 return false;

@@ -37,6 +37,12 @@ public interface IProGpuCompositorBackend : IDisposable
     void SubmitRawRing(IProGpuRenderTarget target, ReadOnlySpan<byte> ringBytes);
     ProGpuFrameStats RenderFrame(IProGpuRenderTarget target, double timestampSec);
 
+    ProGpuFrameStats SubmitAndRenderScene(IProGpuRenderTarget target, IProGpuSceneEncoder encoder, double timestampSec)
+    {
+        SubmitScene(target, encoder);
+        return RenderFrame(target, timestampSec);
+    }
+
     void StartScalarAnimation(
         IProGpuRenderTarget target,
         uint visualId,
