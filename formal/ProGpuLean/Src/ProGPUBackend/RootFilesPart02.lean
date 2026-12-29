@@ -216,4 +216,19 @@ theorem native_desktop_screen_only_cocoa_lists_its_screens (isMacOS isCocoa : Bo
   · simp [nativeDesktopScreenAnswers]
   · simp [nativeDesktopScreenAnswers]
 
+/-- Whether `GlfwLibraryResolver.EnumerateCandidates` offers the file under one base directory. -/
+def glfwLibraryResolverOffers (hasPortableRid bareName fileExists : Bool) : Bool :=
+  hasPortableRid && bareName && fileExists
+
+/-- `src/ProGPU.Backend/GlfwLibraryResolver.cs` (L55-L80): GlfwLibraryResolver.cs (`EnumerateCandidates`): a file is offered only for an architecture with a portable Linux RID, a bare library name, and a file that exists under `runtimes/linux-<arch>/native`. -/
+theorem glfw_library_resolver_offers_only_existing_portable_files (hasPortableRid bareName fileExists : Bool) :
+    (glfwLibraryResolverOffers hasPortableRid bareName fileExists = true ↔
+      hasPortableRid = true ∧ bareName = true ∧ fileExists = true) ∧
+    glfwLibraryResolverOffers false bareName fileExists = false ∧
+    glfwLibraryResolverOffers hasPortableRid false fileExists = false := by
+  refine ⟨?_, ?_, ?_⟩
+  · simp [glfwLibraryResolverOffers, and_assoc]
+  · simp [glfwLibraryResolverOffers]
+  · simp [glfwLibraryResolverOffers]
+
 end ProGpuLean.Src.ProGPUBackend.RootFilesPart02
