@@ -121,4 +121,46 @@ theorem rhi_interop_custom_spi_vtable_fail_closed (cmdBuf target : Nat) :
   refine ⟨rfl, ?_⟩
   simp
 
+/-- Unique-tile area sum: each tile key is counted once when first seen, mirroring `counted_tiles`
+    in `progpu_native_path_execution.cpp` and `preflight_path_tile_table` in `progpu_native_path_atlas_cache.hpp`. -/
+def dedupTileArea (seen : List Nat) : List (Nat × Nat) → Nat
+  | [] => 0
+  | (k, a) :: rest => (if k ∈ seen then 0 else a) + dedupTileArea (k :: seen) rest
+
+def totalTileArea : List (Nat × Nat) → Nat
+  | [] => 0
+  | (_, a) :: rest => a + totalTileArea rest
+
+private theorem dedup_tile_area_le_total (seen : List Nat) (xs : List (Nat × Nat)) :
+    dedupTileArea seen xs ≤ totalTileArea xs := by
+  induction xs generalizing seen with
+  | nil => simp [dedupTileArea, totalTileArea]
+  | cons hd tl ih =>
+    rcases hd with ⟨k, a⟩
+    simp only [dedupTileArea, totalTileArea]
+    have htl := ih (k :: seen)
+    split <;> omega
+
+private theorem dedup_tile_area_replicate_seen (seen : List Nat) (k a n : Nat) (hk : k ∈ seen) :
+    dedupTileArea seen (List.replicate n (k, a)) = 0 := by
+  induction n generalizing seen with
+  | zero => simp [dedupTileArea]
+  | succ m ih =>
+    simp only [List.replicate_succ, dedupTileArea, hk, ↓reduceIte, Nat.zero_add]
+    exact ih (k :: seen) (List.mem_cons_of_mem k hk)
+
+/-- `progpu_native_path_atlas_cache.hpp` / `progpu_native_path_execution.cpp`: deduplicated tile
+    area never exceeds the naive sum, a previously seen tile contributes zero extra bytes, and
+    drawing the exact same path tile `n + 1` times under distinct scissor slices charges `a` once. -/
+theorem path_atlas_unique_tile_area_bounded (seen : List Nat) (xs : List (Nat × Nat)) (k a n : Nat) :
+    dedupTileArea seen xs ≤ totalTileArea xs ∧
+    (k ∈ seen → dedupTileArea seen ((k, a) :: xs) = dedupTileArea (k :: seen) xs) ∧
+    dedupTileArea [] (List.replicate (n + 1) (k, a)) = a := by
+  refine ⟨dedup_tile_area_le_total seen xs, ?_, ?_⟩
+  · intro hk
+    simp [dedupTileArea, hk]
+  · simp only [List.replicate_succ, dedupTileArea, List.not_mem_nil, ↓reduceIte]
+    have hzero := dedup_tile_area_replicate_seen [k] k a n (by simp)
+    omega
+
 end ProGpuLean.Src.ProGPUNative.Backend.Root

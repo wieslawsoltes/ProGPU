@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -27,6 +28,253 @@ struct path_atlas_tile {
 // raster scale and subpixel phases, the fill rule, the sample grid and how a
 // signed-winding program is staged. Compared bit for bit.
 using path_raster_bits = std::array<std::uint32_t, 10U>;
+
+// Quantize a path's physical raster scale identically between preflight budget
+// deduplication and render_paths atlas tile lookup.
+[[nodiscard]] inline float compute_path_raster_scale(
+    float raw_raster_scale,
+    bool physical,
+    bool browser_memory_profile) noexcept {
+    float raster_scale = raw_raster_scale;
+    if (!physical) {
+        const float nearest_16 =
+            std::round(raw_raster_scale * 16.0F) * (1.0F / 16.0F);
+        if (nearest_16 > 0.0F &&
+            std::fabs(raw_raster_scale - nearest_16) <= 1.0e-4F) {
+            raster_scale = nearest_16;
+        } else if (browser_memory_profile) {
+            const float step =
+                std::ceil(std::log2(raw_raster_scale) * 8.0F) * 0.125F;
+            const float quantized = std::exp2(step);
+            if (std::isfinite(quantized) && quantized >= raw_raster_scale) {
+                raster_scale = quantized;
+            }
+        }
+    }
+    return raster_scale;
+}
+
+template<typename Path>
+[[nodiscard]] inline path_raster_bits make_path_raster_bits(
+    const Path& path,
+    float raster_scale,
+    float subpixel_x,
+    float subpixel_y,
+    bool staged_signed_winding) noexcept {
+    return path_raster_bits{
+        std::bit_cast<std::uint32_t>(path.min_x),
+        std::bit_cast<std::uint32_t>(path.min_y),
+        std::bit_cast<std::uint32_t>(path.max_x),
+        std::bit_cast<std::uint32_t>(path.max_y),
+        std::bit_cast<std::uint32_t>(raster_scale),
+        std::bit_cast<std::uint32_t>(subpixel_x),
+        std::bit_cast<std::uint32_t>(subpixel_y),
+        path.fill_rule,
+        path.sample_grid,
+        staged_signed_winding ? 1U : 0U};
+}
+
+// Zero-copy exact tile deduplication table used during semantic preflight to
+// match the deduplication performed by path_atlas_cache. Slices point into the
+// immutable scene stream bytes alive for the duration of render_scene.
+class preflight_path_tile_table {
+public:
+    static std::uint64_t mix_word(std::uint64_t hash, std::uint64_t word) noexcept {
+        hash ^= word;
+        hash *= 0xBF58476D1CE4E5B9ULL;
+        hash ^= hash >> 31U;
+        return hash;
+    }
+
+    static std::uint64_t hash_bytes(std::uint64_t hash, const std::byte* data, std::size_t size) noexcept {
+        std::size_t offset = 0U;
+        for (; offset + 8U <= size; offset += 8U) {
+            std::uint64_t word = 0U;
+            std::memcpy(&word, data + offset, 8U);
+            hash = mix_word(hash, word);
+        }
+        if (offset != size) {
+            std::uint64_t word = 0U;
+            std::memcpy(&word, data + offset, size - offset);
+            hash = mix_word(hash, word);
+        }
+        return hash;
+    }
+
+    static std::uint64_t compute_geometry_hash(
+        const progpu_native_scene_path_fill& path,
+        const std::byte* resource_segments,
+        const std::byte* resource_boolean_nodes) noexcept {
+        std::uint64_t hash = 0x9E3779B97F4A7C15ULL;
+        const std::size_t seg_bytes =
+            static_cast<std::size_t>(path.segment_count) *
+            sizeof(progpu_native_path_segment);
+        hash = hash_bytes(
+            hash,
+            resource_segments +
+                static_cast<std::size_t>(path.segment_offset) *
+                    sizeof(progpu_native_path_segment),
+            seg_bytes);
+        hash = mix_word(hash, path.segment_count);
+        hash = mix_word(hash, path.boolean_node_count);
+        for (std::size_t index = 0U; index < path.boolean_node_count; ++index) {
+            progpu_native_scene_path_boolean_node node{};
+            std::memcpy(
+                &node,
+                resource_boolean_nodes +
+                    (static_cast<std::size_t>(path.boolean_node_offset) + index) *
+                        sizeof(node),
+                sizeof(node));
+            const std::array<std::uint32_t, 10U> fields{
+                static_cast<std::uint32_t>(node.segment_count),
+                static_cast<std::uint32_t>(
+                    static_cast<std::uint64_t>(node.segment_count) >> 32U),
+                std::bit_cast<std::uint32_t>(node.min_x),
+                std::bit_cast<std::uint32_t>(node.min_y),
+                std::bit_cast<std::uint32_t>(node.max_x),
+                std::bit_cast<std::uint32_t>(node.max_y),
+                node.fill_rule,
+                node.kind,
+                node.reserved0,
+                node.reserved1};
+            hash = hash_bytes(
+                hash,
+                reinterpret_cast<const std::byte*>(fields.data()),
+                sizeof(fields));
+            hash = hash_bytes(
+                hash,
+                resource_segments +
+                    static_cast<std::size_t>(node.segment_offset) *
+                        sizeof(progpu_native_path_segment),
+                static_cast<std::size_t>(node.segment_count) *
+                    sizeof(progpu_native_path_segment));
+        }
+        return hash == 0U ? 1U : hash;
+    }
+
+    // Returns true if this tile was not yet seen and was inserted; false if an
+    // identical tile was already recorded in this frame.
+    bool try_insert(
+        const path_raster_bits& bits,
+        const progpu_native_scene_path_fill& path,
+        const std::byte* resource_segments,
+        const std::byte* resource_boolean_nodes,
+        std::uint64_t* cached_geometry_hash = nullptr) {
+        std::uint64_t geom_hash = cached_geometry_hash != nullptr
+            ? *cached_geometry_hash
+            : 0U;
+        if (geom_hash == 0U) {
+            geom_hash = compute_geometry_hash(
+                path, resource_segments, resource_boolean_nodes);
+            if (cached_geometry_hash != nullptr) {
+                *cached_geometry_hash = geom_hash;
+            }
+        }
+        std::uint64_t hash = geom_hash;
+        for (std::size_t index = 0U; index < bits.size(); index += 2U) {
+            hash = mix_word(
+                hash,
+                static_cast<std::uint64_t>(bits[index]) |
+                    (static_cast<std::uint64_t>(bits[index + 1U]) << 32U));
+        }
+        const entry candidate{
+            bits,
+            resource_segments +
+                static_cast<std::size_t>(path.segment_offset) *
+                    sizeof(progpu_native_path_segment),
+            static_cast<std::size_t>(path.segment_count),
+            path.boolean_node_count == 0U
+                ? nullptr
+                : resource_boolean_nodes +
+                    static_cast<std::size_t>(path.boolean_node_offset) *
+                        sizeof(progpu_native_scene_path_boolean_node),
+            static_cast<std::size_t>(path.boolean_node_count),
+            resource_segments};
+        const auto range = entries_.equal_range(hash);
+        for (auto it = range.first; it != range.second; ++it) {
+            if (entries_equal(it->second, candidate)) {
+                return false;
+            }
+        }
+        entries_.emplace(hash, candidate);
+        return true;
+    }
+
+    std::size_t size() const noexcept { return entries_.size(); }
+
+private:
+    struct entry {
+        path_raster_bits bits{};
+        const std::byte* path_segments = nullptr;
+        std::size_t path_segment_count = 0U;
+        const std::byte* boolean_nodes = nullptr;
+        std::size_t boolean_node_count = 0U;
+        const std::byte* resource_segments = nullptr;
+    };
+
+    static bool entries_equal(const entry& a, const entry& b) noexcept {
+        if (a.bits != b.bits ||
+            a.path_segment_count != b.path_segment_count ||
+            a.boolean_node_count != b.boolean_node_count) {
+            return false;
+        }
+        if (a.path_segments == b.path_segments &&
+            a.boolean_nodes == b.boolean_nodes &&
+            a.resource_segments == b.resource_segments) {
+            return true;
+        }
+        const std::size_t seg_bytes =
+            a.path_segment_count * sizeof(progpu_native_path_segment);
+        if (seg_bytes != 0U &&
+            std::memcmp(a.path_segments, b.path_segments, seg_bytes) != 0) {
+            return false;
+        }
+        for (std::size_t index = 0U; index < a.boolean_node_count; ++index) {
+            progpu_native_scene_path_boolean_node na{};
+            progpu_native_scene_path_boolean_node nb{};
+            std::memcpy(
+                &na,
+                a.boolean_nodes + index * sizeof(na),
+                sizeof(na));
+            std::memcpy(
+                &nb,
+                b.boolean_nodes + index * sizeof(nb),
+                sizeof(nb));
+            if (na.segment_count != nb.segment_count ||
+                std::bit_cast<std::uint32_t>(na.min_x) !=
+                    std::bit_cast<std::uint32_t>(nb.min_x) ||
+                std::bit_cast<std::uint32_t>(na.min_y) !=
+                    std::bit_cast<std::uint32_t>(nb.min_y) ||
+                std::bit_cast<std::uint32_t>(na.max_x) !=
+                    std::bit_cast<std::uint32_t>(nb.max_x) ||
+                std::bit_cast<std::uint32_t>(na.max_y) !=
+                    std::bit_cast<std::uint32_t>(nb.max_y) ||
+                na.fill_rule != nb.fill_rule ||
+                na.kind != nb.kind ||
+                na.reserved0 != nb.reserved0 ||
+                na.reserved1 != nb.reserved1) {
+                return false;
+            }
+            const std::size_t node_seg_bytes =
+                static_cast<std::size_t>(na.segment_count) *
+                sizeof(progpu_native_path_segment);
+            if (node_seg_bytes != 0U &&
+                std::memcmp(
+                    a.resource_segments +
+                        static_cast<std::size_t>(na.segment_offset) *
+                            sizeof(progpu_native_path_segment),
+                    b.resource_segments +
+                        static_cast<std::size_t>(nb.segment_offset) *
+                            sizeof(progpu_native_path_segment),
+                    node_seg_bytes) != 0) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    std::unordered_multimap<std::uint64_t, entry> entries_;
+};
 
 // The content of a path as its coverage reads it: its segments and, for a
 // boolean program, each node with its segments. The offsets into the frame are

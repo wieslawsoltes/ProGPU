@@ -152,4 +152,31 @@ theorem execution_target_bounded_clamp_order_safe (lo hi x y : Int) (h : lo ≤ 
     ProGpuLean.Core.Models.FileInvariants.clampInt lo hi x ≤ ProGpuLean.Core.Models.FileInvariants.clampInt lo hi y :=
   ⟨ProGpuLean.Core.Models.FileInvariants.clamp_int_bounds h, ProGpuLean.Core.Models.FileInvariants.clamp_int_idempotent h, ProGpuLean.Core.Models.FileInvariants.clamp_int_mono h hxy⟩
 
+/-- Rust `PreflightPathTileTable` deduplicated coverage charge for a sequence of `(key, bytes)` draws. -/
+def rustPreflightCharge (seen : List Nat) : List (Nat × Nat) → Nat
+  | [] => 0
+  | (k, b) :: rest => (if k ∈ seen then 0 else b) + rustPreflightCharge (k :: seen) rest
+
+private theorem rust_preflight_charge_repeat_seen (seen : List Nat) (k b n : Nat) (hk : k ∈ seen) :
+    rustPreflightCharge seen (List.replicate n (k, b)) = 0 := by
+  induction n generalizing seen with
+  | zero => simp [rustPreflightCharge]
+  | succ m ih =>
+    simp only [List.replicate_succ, rustPreflightCharge, hk, ↓reduceIte, Nat.zero_add]
+    exact ih (k :: seen) (List.mem_cons_of_mem k hk)
+
+/-- `src/ProGPU.Rust/src/native_scene/execution/draw_plan/path.rs`: repeated draws of an identical
+    path raster tile across `n + 1` scissor slices charge `b` once, while two distinct tile keys
+    `k1 ≠ k2` charge `b1 + b2` so the bounded coverage capacity remains enforced. -/
+theorem execution_draw_plan_path_preflight_tile_dedup_invariant (k1 k2 b1 b2 n : Nat) (hne : k1 ≠ k2) :
+    rustPreflightCharge [] (List.replicate (n + 1) (k1, b1)) = b1 ∧
+    rustPreflightCharge [] [(k1, b1), (k2, b2)] = b1 + b2 := by
+  constructor
+  · simp only [List.replicate_succ, rustPreflightCharge, List.not_mem_nil, ↓reduceIte]
+    have hzero := rust_preflight_charge_repeat_seen [k1] k1 b1 n (by simp)
+    omega
+  · have hmem : k2 ∉ [k1] := by
+      simp [hne.symm]
+    simp [rustPreflightCharge, hmem]
+
 end ProGpuLean.Src.ProGPURust.NativeScene.ExecutionFiles

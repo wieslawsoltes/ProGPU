@@ -25182,6 +25182,30 @@
       "file": "bindings/rust/progpu-native-sys/src/progpu_native.rs",
       "pattern": "pub fn progpu_native_text_context_create_shared\\(",
       "law": "ProGpuLean.Src.ProGPUNative.Text.InteropFiles.interop_progpu_native_text_shared_font_release_once_and_never_on_failure"
+    },
+    {
+      "id": "src.pro_gpu_native.backend.preflight_path_tile_table",
+      "file": "src/ProGPU.Native/src/Backend/progpu_native_path_atlas_cache.hpp",
+      "pattern": "class preflight_path_tile_table",
+      "law": "ProGpuLean.Src.ProGPUNative.Backend.Root.path_atlas_unique_tile_area_bounded"
+    },
+    {
+      "id": "src.pro_gpu_native.backend.path_execution_unique_tile_area",
+      "file": "src/ProGPU.Native/src/Backend/progpu_native_path_execution.cpp",
+      "pattern": "if \\(counted_tiles\\.insert\\(tile_id\\)\\.second\\)",
+      "law": "ProGpuLean.Src.ProGPUNative.Backend.Root.path_atlas_unique_tile_area_bounded"
+    },
+    {
+      "id": "src.pro_gpu_native.scene.semantic_path_preflight_dedup",
+      "file": "src/ProGPU.Native/src/Scene/progpu_native_semantic_render_execution.cpp",
+      "pattern": "semantic_path_tiles_budgeted\\.try_insert\\(",
+      "law": "ProGpuLean.Src.ProGPUNative.Scene.Root.semantic_path_preflight_dedup_budget_invariant"
+    },
+    {
+      "id": "src.pro_gpu_rust.native_scene.preflight_path_tile_dedup",
+      "file": "src/ProGPU.Rust/src/native_scene/execution/draw_plan/path.rs",
+      "pattern": "path_tiles\\.try_insert\\(",
+      "law": "ProGpuLean.Src.ProGPURust.NativeScene.ExecutionFiles.execution_draw_plan_path_preflight_tile_dedup_invariant"
     }
   ]
 }

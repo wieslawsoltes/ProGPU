@@ -3,6 +3,8 @@
 #include "progpu_native_path_pixel_mapping.hpp"
 #include "progpu_native_path_dispatch.hpp"
 #include "progpu_native_glyph_coverage_transfer.hpp"
+#include <unordered_map>
+#include <unordered_set>
 
 namespace progpu::native::execution {
 
@@ -265,6 +267,33 @@ progpu_native_status render_paths(
                 atlas_cache.clear();
             }
             std::vector<std::byte> path_content;
+            struct local_tile_key {
+                std::uint64_t segment_offset = 0U;
+                std::uint64_t segment_count = 0U;
+                progpu::native::path_raster_bits bits{};
+                bool operator==(const local_tile_key&) const noexcept = default;
+            };
+            struct local_tile_key_hash {
+                std::size_t operator()(const local_tile_key& key) const noexcept {
+                    std::uint64_t h = 0x9E3779B97F4A7C15ULL;
+                    h = progpu::native::preflight_path_tile_table::mix_word(
+                        h, key.segment_offset);
+                    h = progpu::native::preflight_path_tile_table::mix_word(
+                        h, key.segment_count);
+                    for (std::size_t i = 0U; i < key.bits.size(); i += 2U) {
+                        h = progpu::native::preflight_path_tile_table::mix_word(
+                            h,
+                            static_cast<std::uint64_t>(key.bits[i]) |
+                                (static_cast<std::uint64_t>(key.bits[i + 1U]) << 32U));
+                    }
+                    return static_cast<std::size_t>(h);
+                }
+            };
+            std::unordered_map<
+                local_tile_key,
+                progpu::native::path_atlas_tile,
+                local_tile_key_hash> local_tiles;
+            std::unordered_set<std::uint64_t> counted_tiles;
             // A compile that starts a new epoch places its paths again from the
             // origin: at most once.
           for (std::uint32_t attempt = 0U;; ++attempt) {
@@ -327,36 +356,25 @@ progpu_native_status render_paths(
                     return engine->fail(PROGPU_NATIVE_STATUS_INVALID_ARGUMENT,
                         "A path physical raster scale is invalid.");
                 }
-                float raster_scale = raw_raster_scale;
-                if (!source_frame.physical) {
-                    const float nearest_16 = std::round(raw_raster_scale * 16.0F) * (1.0F / 16.0F);
-                    if (nearest_16 > 0.0F && std::fabs(raw_raster_scale - nearest_16) <= 1.0e-4F) {
-                        raster_scale = nearest_16;
-                    } else if ((engine->engine_flags & PROGPU_NATIVE_ENGINE_MEMORY_PROFILE_BROWSER) != 0U) {
-                        const float step = std::ceil(std::log2(raw_raster_scale) * 8.0F) * 0.125F;
-                        const float quantized = std::exp2(step);
-                        if (std::isfinite(quantized) && quantized >= raw_raster_scale) {
-                            raster_scale = quantized;
-                        }
-                    }
-                }
+                const float raster_scale =
+                    progpu::native::compute_path_raster_scale(
+                        raw_raster_scale,
+                        source_frame.physical,
+                        (engine->engine_flags &
+                            PROGPU_NATIVE_ENGINE_MEMORY_PROFILE_BROWSER) != 0U);
                 const float subpixel_x = source_frame.physical ? 0.F : quantize_subpixel_phase(
                     path.transform.m31 * frame->dpi_scale);
                 const float subpixel_y = source_frame.physical ? 0.F : quantize_subpixel_phase(
                     path.transform.m32 * frame->dpi_scale);
                 // A tile is found by the path's content, not by its place in
                 // the frame: the same path in another compile keeps its tile.
-                const progpu::native::path_raster_bits raster_bits{
-                    std::bit_cast<std::uint32_t>(path.min_x),
-                    std::bit_cast<std::uint32_t>(path.min_y),
-                    std::bit_cast<std::uint32_t>(path.max_x),
-                    std::bit_cast<std::uint32_t>(path.max_y),
-                    std::bit_cast<std::uint32_t>(raster_scale),
-                    std::bit_cast<std::uint32_t>(subpixel_x),
-                    std::bit_cast<std::uint32_t>(subpixel_y),
-                    path.fill_rule,
-                    path.sample_grid,
-                    staged_signed_winding ? 1U : 0U};
+                const progpu::native::path_raster_bits raster_bits =
+                    progpu::native::make_path_raster_bits(
+                        path,
+                        raster_scale,
+                        subpixel_x,
+                        subpixel_y,
+                        staged_signed_winding);
                 const float raster_min_x =
                     std::floor(path.min_x * raster_scale) - path_padding;
                 const float raster_min_y =
@@ -376,20 +394,36 @@ progpu_native_status render_paths(
                         PROGPU_NATIVE_STATUS_UNSUPPORTED,
                         "A transformed path exceeds the bounded native atlas tile size.");
                 }
-                progpu::native::write_path_content(
-                    path,
-                    boolean_nodes,
-                    std::span<const progpu_native_path_segment>(
-                        frame->segments,
-                        frame->segment_count),
-                    path_content);
-                const std::uint64_t content_hash =
-                    progpu::native::path_content_hash(raster_bits, path_content);
                 progpu::native::path_atlas_tile tile{};
-                if (const auto* found = atlas_cache.find(
-                        content_hash, raster_bits, path_content)) {
-                    tile = *found;
-                } else {
+                bool tile_resolved = false;
+                const local_tile_key local_key{
+                    path.segment_offset, path.segment_count, raster_bits};
+                if (path.boolean_node_count == 0U) {
+                    if (const auto it = local_tiles.find(local_key);
+                        it != local_tiles.end()) {
+                        tile = it->second;
+                        tile_resolved = true;
+                    }
+                }
+                if (!tile_resolved) {
+                    progpu::native::write_path_content(
+                        path,
+                        boolean_nodes,
+                        std::span<const progpu_native_path_segment>(
+                            frame->segments,
+                            frame->segment_count),
+                        path_content);
+                    const std::uint64_t content_hash =
+                        progpu::native::path_content_hash(
+                            raster_bits, path_content);
+                    if (const auto* found = atlas_cache.find(
+                            content_hash, raster_bits, path_content)) {
+                        tile = *found;
+                        tile_resolved = true;
+                        if (path.boolean_node_count == 0U) {
+                            local_tiles.emplace(local_key, tile);
+                        }
+                    } else {
                     const auto width =
                         static_cast<std::uint32_t>(raster_width);
                     const auto height =
@@ -397,10 +431,16 @@ progpu_native_status render_paths(
                     std::uint32_t atlas_x = atlas_cache.x();
                     std::uint32_t atlas_y = atlas_cache.y();
                     std::uint32_t row_height = atlas_cache.row_height();
+                    const bool browser_cap_active =
+                        attempt == 0U &&
+                        (engine->engine_flags &
+                            PROGPU_NATIVE_ENGINE_MEMORY_PROFILE_BROWSER) != 0U &&
+                        (preserve_atlas ||
+                            (width + 4U <= 2048U && height + 4U <= 2048U));
                     const std::uint32_t effective_max_path_atlas_size =
-                        (attempt == 0U &&
-                         (engine->engine_flags & PROGPU_NATIVE_ENGINE_MEMORY_PROFILE_BROWSER) != 0U)
-                            ? std::min<std::uint32_t>(native_max_path_atlas_size, 2048U)
+                        browser_cap_active
+                            ? std::min<std::uint32_t>(
+                                native_max_path_atlas_size, 2048U)
                             : native_max_path_atlas_size;
                     std::uint32_t atlas_size = required_atlas_size;
                     while (width + 4U > atlas_size &&
@@ -621,13 +661,22 @@ progpu_native_status render_paths(
                         }
                     }
                     atlas_cache.insert(content_hash, raster_bits, path_content, tile);
+                    if (path.boolean_node_count == 0U) {
+                        local_tiles.emplace(local_key, tile);
+                    }
                     atlas_guard.armed = true;
                     atlas_cache.set_cursor(
                         atlas_x + width + 2U,
                         atlas_y,
                         std::max(row_height, height));
+                    }
                 }
-                compile_area += progpu::native::path_atlas_cache::area(tile);
+                const std::uint64_t tile_id =
+                    (static_cast<std::uint64_t>(tile.atlas_x) << 32U) |
+                    tile.atlas_y;
+                if (counted_tiles.insert(tile_id).second) {
+                    compile_area += progpu::native::path_atlas_cache::area(tile);
+                }
 
                 const float local_min_x = raster_min_x / raster_scale;
                 const float local_min_y = raster_min_y / raster_scale;
@@ -713,6 +762,8 @@ progpu_native_status render_paths(
                 has_inline_signed_winding = false;
                 has_inline_path_operation = false;
                 compile_area = 0U;
+                local_tiles.clear();
+                counted_tiles.clear();
                 continue;
             }
             if (expected_boolean_node_offset != boolean_node_count) {

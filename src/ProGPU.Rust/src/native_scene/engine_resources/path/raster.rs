@@ -142,6 +142,7 @@ impl NativePathRasterPage {
         retained
             .try_reserve(source.paths.len())
             .map_err(|_| Error::Capacity)?;
+        let mut content_retained: HashMap<u64, Vec<(usize, [u32; 9], usize)>> = HashMap::new();
         let (mut only_lines, mut only_lines_or_cubics) = (true, true);
         for s in source.segments.iter() {
             if !values::segment(s, true) {
@@ -220,7 +221,28 @@ impl NativePathRasterPage {
                 return Err(Error::UnsupportedExecution);
             }
             let (width, height) = (size[0] as u32, size[1] as u32);
-            let raster_index = if let Some(&slot) = retained.get(&key) {
+            let content_hash = super::compile::content_hash_for_raster(
+                path,
+                key.bits,
+                &source.segments,
+                &source.nodes,
+            );
+            let existing_slot = retained.get(&key).copied().or_else(|| {
+                content_retained.get(&content_hash).and_then(|bucket| {
+                    bucket.iter().find_map(|&(prev_idx, prev_bits, slot)| {
+                        super::compile::path_content_eq(
+                            &source.paths[prev_idx],
+                            prev_bits,
+                            path,
+                            key.bits,
+                            &source.segments,
+                            &source.nodes,
+                        )
+                        .then_some(slot)
+                    })
+                })
+            });
+            let raster_index = if let Some(slot) = existing_slot {
                 slot
             } else {
                 while width + 4 > atlas_size && atlas_size < 8192 {
@@ -343,6 +365,11 @@ impl NativePathRasterPage {
                     output = next;
                 }
                 retained.insert(key, slot);
+                content_retained
+                    .try_reserve(1)
+                    .map_err(|_| Error::Capacity)?;
+                let content_bucket = content_retained.entry(content_hash).or_default();
+                push(content_bucket, (index, key.bits, slot))?;
                 x += width + 2;
                 row = row.max(height);
                 slot

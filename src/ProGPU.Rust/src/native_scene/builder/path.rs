@@ -27,6 +27,49 @@ impl NativeSceneBuilder {
             PathPayload::Ordinary(boolean_nodes),
         )
     }
+    /// Return the resource index of the most recently appended path batch.
+    pub fn last_path_resource(&self) -> Option<u32> {
+        let last = self.resources.last()?;
+        (last.record.kind == SCENE_RESOURCE_PATH_BATCH).then_some((self.resources.len() - 1) as u32)
+    }
+    /// Append a path draw command reusing an already-recorded path batch resource.
+    pub fn draw_path_resource(
+        &mut self,
+        resource_index: u32,
+        brush_indices: &[u32],
+        bounds: wire::ImageRect,
+        state_resource_index: u32,
+    ) -> BuildResult<()> {
+        let resource = self
+            .resources
+            .get(resource_index as usize)
+            .ok_or(B::InvalidArgument)?;
+        if resource.record.kind != SCENE_RESOURCE_PATH_BATCH
+            || !finite_rect(bounds)
+            || !self.valid_state_index(state_resource_index, true)
+            || self.commands.len() >= MAX_COMMANDS as usize
+        {
+            return Err(B::InvalidArgument);
+        }
+        let path_count = resource.payload.len() / wire::PathFill::WIRE_SIZE;
+        if (!brush_indices.is_empty() && brush_indices.len() != path_count)
+            || brush_indices
+                .iter()
+                .any(|&b| b as usize >= self.brushes.len())
+        {
+            return Err(B::InvalidArgument);
+        }
+        reserve_append(&mut self.commands, 1)?;
+        let mut command = self.new_command(
+            SCENE_COMMAND_DRAW_PATH,
+            bounds,
+            state_resource_index,
+            resource_index,
+        );
+        command.payload = self.brush_payload(brush_indices, false)?;
+        self.commands.push(command);
+        Ok(())
+    }
     /// Append explicit source path coverage preserving its source placement records.
     pub fn draw_source_paths(
         &mut self,
