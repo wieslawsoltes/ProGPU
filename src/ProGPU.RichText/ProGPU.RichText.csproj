@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <Description>Dependency-free framework-neutral rich-text span buffer, formatting model, and RTF 1.x interchange codec.</Description>
+    <PackageTags>progpu;richtext;rtf;text;editor</PackageTags>
+  </PropertyGroup>
+</Project>

@@ -192,6 +192,7 @@ pinned in `docs/WINUI_API_PARITY.md` and `docs/SKIASHARP_API_PARITY.md`.
 - `ProGPU.Layout`
 - `ProGPU.Virtualization`
 - `ProGPU.Win2D`
+- `ProGPU.RichText`
 - `ProGPU.WinUI`
 - `ProGPU.WinUI.Themes.Fluent`
 - `ProGPU.WinUI.Charts`

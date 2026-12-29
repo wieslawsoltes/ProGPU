@@ -295,6 +295,12 @@
       "primaryLaw": "ProGpuLean.Src.ProGPURenderingFerroUI.Root.ferro_render_backend_mapping_bijective"
     },
     {
+      "path": "src/ProGPU.RichText",
+      "domain": "winuiFramework",
+      "fileCount": 12,
+      "primaryLaw": "ProGpuLean.Src.ProGPURichText.Root.richtext_span_buffer_coalesce_and_clamp_safe"
+    },
+    {
       "path": "src/ProGPU.Rust/browser",
       "domain": "backendsRuntime",
       "fileCount": 7,
@@ -543,7 +549,7 @@
     {
       "path": "src/ProGPU.Tests",
       "domain": "samplesTestsBench",
-      "fileCount": 485,
+      "fileCount": 486,
       "primaryLaw": "ProGpuLean.Src.ProGPUTests.Root.binary_glyph_visit_trace_lane_bounds"
     },
     {

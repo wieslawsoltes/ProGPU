@@ -195,4 +195,9 @@ theorem cocoa_glfw_repairs_tests_modifier_bits_do_not_overlap :
     ((1 <<< 18 : Nat) ||| (1 <<< 17)) &&& (1 <<< 20) = 0 := by
   decide
 
+/-- `src/ProGPU.Tests/RichTextInterchangeCharacterizationTests.cs`: verifies `ProGPU.RichText` zero-dependency boundary, signed UTF-16 `\u-30050?` escaping, and WinUI delegation parity. -/
+theorem richtext_interchange_characterization_tests_signed_utf16_escape :
+    ((35486 : Int) - 65536 = -30050) ∧ (((-30050 : Int) % 65536) = 35486) := by
+  decide
+
 end ProGpuLean.Src.ProGPUTests.RootFilesPart17

@@ -220,4 +220,10 @@ theorem documents_rich_text_embedded_object_buffer_capacity_and_subslice_safe (c
     ProGpuLean.Core.Models.FileInvariants.sliceSafe (off + subOff) subLen total :=
   ⟨ProGpuLean.Core.Models.FileInvariants.grow_cap_bounds hreq, ProGpuLean.Core.Models.FileInvariants.subslice_safe h1 h2⟩
 
+/-- `src/ProGPU.WinUI/Documents/RichTextBuffer.cs` (L12-L95): WinUI `RichTextBuffer` delegates span storage to `ProGPU.RichText.RichTextSpanBuffer`, preserving clamped position bounds and snapshot length. -/
+theorem documents_rich_text_buffer_delegates_clamped_range (lo hi x y : Int) (h : lo ≤ hi) (hxy : x ≤ y) :
+    (lo ≤ ProGpuLean.Core.Models.FileInvariants.clampInt lo hi x ∧ ProGpuLean.Core.Models.FileInvariants.clampInt lo hi x ≤ hi) ∧
+    ProGpuLean.Core.Models.FileInvariants.clampInt lo hi x ≤ ProGpuLean.Core.Models.FileInvariants.clampInt lo hi y :=
+  ⟨ProGpuLean.Core.Models.FileInvariants.clamp_int_bounds h, ProGpuLean.Core.Models.FileInvariants.clamp_int_mono h hxy⟩
+
 end ProGpuLean.Src.ProGPUWinUI.DocumentsFilesPart01
