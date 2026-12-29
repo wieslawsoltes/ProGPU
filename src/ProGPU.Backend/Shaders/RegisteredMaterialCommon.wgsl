@@ -60,40 +60,20 @@ fn get_gradient_stop_offset(brush: Brush, index: u32) -> f32 {
     return gradientStops[brush.stopOffset + index].offset;
 }
 
-fn srgb_to_linear_component(value: f32) -> f32 {
-    if (value <= 0.04045) {
-        return value / 12.92;
-    }
-
-    return pow((value + 0.055) / 1.055, 2.4);
-}
-
-fn linear_to_srgb_component(value: f32) -> f32 {
-    // Preserve the exact normalized endpoints before the rounded pow formula.
-    // Near-endpoint and HDR values still use the original conversion below.
-    if (value == 0.0 || value == 1.0) {
-        return value;
-    }
-    let clamped = max(value, 0.0);
-    if (clamped <= 0.0031308) {
-        return clamped * 12.92;
-    }
-
-    return (1.055 * pow(clamped, 1.0 / 2.4)) - 0.055;
-}
-
 fn srgb_to_linear_color(color: vec4<f32>) -> vec3<f32> {
-    return vec3<f32>(
-        srgb_to_linear_component(color.r),
-        srgb_to_linear_component(color.g),
-        srgb_to_linear_component(color.b));
+    let rgb = color.rgb;
+    let safe = max((rgb + vec3<f32>(0.055)) / 1.055, vec3<f32>(0.0));
+    return select(pow(safe, vec3<f32>(2.4)), rgb / 12.92, rgb <= vec3<f32>(0.04045));
 }
 
 fn linear_to_srgb_color(color: vec3<f32>) -> vec3<f32> {
-    return vec3<f32>(
-        linear_to_srgb_component(color.r),
-        linear_to_srgb_component(color.g),
-        linear_to_srgb_component(color.b));
+    // Preserve the exact normalized endpoints before the rounded pow formula.
+    // Near-endpoint and HDR values still use the original conversion below.
+    let clamped = max(color, vec3<f32>(0.0));
+    let curved = (1.055 * pow(clamped, vec3<f32>(1.0 / 2.4))) - vec3<f32>(0.055);
+    let converted = select(curved, clamped * 12.92, clamped <= vec3<f32>(0.0031308));
+    let exactEndpoint = (color == vec3<f32>(0.0)) | (color == vec3<f32>(1.0));
+    return select(converted, color, exactEndpoint);
 }
 
 fn interpolate_gradient_color(brush: Brush, startColor: vec4<f32>, endColor: vec4<f32>, factor: f32) -> vec4<f32> {
@@ -122,6 +102,9 @@ fn sample_gradient_color(brush: Brush, t: f32) -> vec4<f32> {
 
     var previousColor = get_gradient_stop_color(brush, 0u);
     var previousOffset = get_gradient_stop_offset(brush, 0u);
+    var endColor = previousColor;
+    var factor = 0.0;
+    var found = false;
     var i = 1u;
     loop {
         if (i >= stopCount) {
@@ -134,8 +117,10 @@ fn sample_gradient_color(brush: Brush, t: f32) -> vec4<f32> {
         // matching Skia, this preserves hard transitions and ensures Pad
         // selects the final color when duplicate stops sit at t = 1.
         if (t < currentOffset) {
-            let factor = (t - previousOffset) / max(currentOffset - previousOffset, 0.0001);
-            return interpolate_gradient_color(brush, previousColor, currentColor, clamp(factor, 0.0, 1.0));
+            endColor = currentColor;
+            factor = clamp((t - previousOffset) / max(currentOffset - previousOffset, 0.0001), 0.0, 1.0);
+            found = true;
+            break;
         }
 
         previousColor = currentColor;
@@ -143,6 +128,9 @@ fn sample_gradient_color(brush: Brush, t: f32) -> vec4<f32> {
         i = i + 1u;
     }
 
+    if (found) {
+        return interpolate_gradient_color(brush, previousColor, endColor, factor);
+    }
     return previousColor;
 }
 

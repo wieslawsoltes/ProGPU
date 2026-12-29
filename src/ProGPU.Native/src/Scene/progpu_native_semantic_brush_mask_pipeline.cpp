@@ -4,9 +4,7 @@ bool create_analytic_brush_mask_pipeline(progpu_native_engine& engine) {
     if (engine.analytic_brush_mask_pipeline != nullptr) {
         return true;
     }
-    if ((engine.analytic_pipeline == nullptr &&
-            !create_analytic_pipeline(engine)) ||
-        !create_analytic_bind_group_layouts(engine)) {
+    if (!create_analytic_resources(engine)) {
         return false;
     }
 

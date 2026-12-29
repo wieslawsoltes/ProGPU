@@ -442,7 +442,8 @@ fn glyph_row_coverage_byte_params(
 
 fn glyph_row_coverage_byte(sample_xs: SampleRow, py: f32, record: GlyphRecord) -> u32 {
     var covered_samples = 0u;
-    for (var subY = 0u; subY < 8u; subY = subY + 1u) {
+    let subRowCount = select(0u, 8u, uniforms.width > 0u);
+    for (var subY = 0u; subY < subRowCount; subY = subY + 1u) {
         let dy = 0.0625 + f32(subY) * 0.125;
         let sample_y = -(py + dy) / uniforms.scale;
         let windings = accumulate_winding_row(
@@ -474,11 +475,10 @@ fn cs_main(@builtin(global_invocation_id) global_id: vec3<u32>) {
     }
 
     var coverageWord = 0u;
-    for (var lane = 0u; lane < 4u; lane = lane + 1u) {
+    let laneCount = min(4u, uniforms.width - firstX);
+    for (var lane = 0u; lane < laneCount; lane = lane + 1u) {
         let x = firstX + lane;
-        if (x < uniforms.width) {
-            coverageWord = coverageWord | (glyph_coverage_byte(x, y) << (lane * 8u));
-        }
+        coverageWord = coverageWord | (glyph_coverage_byte(x, y) << (lane * 8u));
     }
 
     coverageOutput[uniforms.outputOffsetWords + y * uniforms.outputRowWords + wordX] = coverageWord;

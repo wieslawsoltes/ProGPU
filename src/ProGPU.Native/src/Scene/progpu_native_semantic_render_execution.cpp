@@ -2559,18 +2559,10 @@ progpu_native_status render_scene(
     std::uint64_t semantic_color_glyph_upload_bytes = 0U;
     if (semantic_analytic_draw_count != 0U ||
         semantic_path_draw_count != 0U || semantic_glyph_paint_count != 0U) {
-        const bool has_vector_work = semantic_analytic_draw_count != 0U || semantic_path_draw_count != 0U;
-        if (has_vector_work ? engine->analytic_pipeline == nullptr && !create_analytic_pipeline(*engine)
-            : !create_analytic_resources(*engine)) {
+        if (!create_analytic_resources(*engine)) {
             return engine->fail(
                 PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
-                "The semantic retained-brush pipeline could not be created.");
-        }
-        if (has_vector_work && semantic_has_state_masks &&
-            !create_analytic_masked_pipeline(*engine)) {
-            return engine->fail(
-                PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
-                "The per-draw semantic mask pipeline could not be created.");
+                "The semantic retained-brush resources could not be created.");
         }
         if (!ensure_analytic_material_buffers(
                 *engine,
@@ -3202,9 +3194,11 @@ progpu_native_status render_scene(
                     const std::size_t primitive_count = resource.payload_size /
                         sizeof(progpu_native_analytic_primitive);
                     // The family of the draw: every primitive a solid-brush
-                    // fill of a box or circular rounded box (solid box), and
-                    // also an opaque pixel-aligned rectangle (opaque).
+                    // fill of a box or circular rounded box (solid box), an
+                    // opaque pixel-aligned rectangle (opaque), or a solid /
+                    // gradient fill of a box or circular rounded box (gradient_box).
                     bool solid_box = primitive_count != 0U;
+                    bool gradient_box = primitive_count != 0U;
                     bool fast_box = can_use_fast_instanced && primitive_count != 0U;
                     bool opaque = solid_box;
                     analytic_family_scratch.clear();
@@ -3257,6 +3251,15 @@ progpu_native_status render_scene(
                             primitive.kind != PROGPU_NATIVE_PRIMITIVE_ELLIPSE &&
                             primitive.kind != PROGPU_NATIVE_PRIMITIVE_SHADOW &&
                             primitive.stroke_thickness == 0.0F;
+                        const bool gradient_fill = material != nullptr &&
+                            (material->type == PROGPU_NATIVE_SCENE_BRUSH_SOLID ||
+                             material->type == PROGPU_NATIVE_SCENE_BRUSH_LINEAR_GRADIENT ||
+                             material->type == PROGPU_NATIVE_SCENE_BRUSH_RADIAL_GRADIENT ||
+                             material->type == PROGPU_NATIVE_SCENE_BRUSH_TWO_POINT_CONICAL_GRADIENT ||
+                             material->type == PROGPU_NATIVE_SCENE_BRUSH_SWEEP_GRADIENT) &&
+                            primitive.stroke_thickness == 0.0F &&
+                            (primitive.kind == PROGPU_NATIVE_PRIMITIVE_RECTANGLE ||
+                             primitive.kind == PROGPU_NATIVE_PRIMITIVE_ROUNDED_RECTANGLE);
                         analytic_family_rectangle bounds{};
                         bounds.primitive = primitive;
                         bounds.brush_index = brush_index;
@@ -3272,6 +3275,7 @@ progpu_native_status render_scene(
                                 bounds.right,
                                 bounds.bottom);
                         solid_box = solid_box && solid_fill;
+                        gradient_box = gradient_box && gradient_fill;
                         fast_box = fast_box && solid_box_shape;
                         opaque = opaque && bounds.aligned;
                         analytic_family_scratch.push_back(bounds);
@@ -3463,6 +3467,8 @@ progpu_native_status render_scene(
                         family = semantic_analytic_family::opaque;
                     } else if (solid_box) {
                         family = semantic_analytic_family::solid_box;
+                    } else if (gradient_box) {
+                        family = semantic_analytic_family::gradient_box;
                     }
                     for (std::size_t primitive_index = 0U;
                          primitive_index < primitive_count;
@@ -6590,15 +6596,11 @@ progpu_native_status render_scene(
         semantic_path_draw_count != 0U ||
         semantic_glyph_draw_count != 0U ||
         uses_inline_clip_table) {
-        const bool has_vector_work =
-            semantic_analytic_draw_count != 0U ||
-            (semantic_path_draw_count != 0U && !semantic_path_page.paths.empty());
-        if (has_vector_work ? engine->analytic_pipeline == nullptr && !create_analytic_pipeline(*engine)
-            : !create_analytic_resources(*engine)) {
+        if (!create_analytic_resources(*engine)) {
             discard_encoder();
             return engine->fail(
                 PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
-                "The semantic vector pipeline could not be created.");
+                "The semantic vector resources could not be created.");
         }
         // A retained group's compile draws nothing: the root pass of its tree
         // writes the frame uniforms it draws with.
@@ -8386,6 +8388,7 @@ progpu_native_status render_scene(
                 entry.analytic = draw;
                 entry.key = draw.family == semantic_analytic_family::general ? 0U
                     : draw.family == semantic_analytic_family::solid_box ? 3U
+                    : draw.family == semantic_analytic_family::gradient_box ? 7U
                                                                           : 4U;
             } else if constexpr (std::is_same_v<draw_type, semantic_solid_box_draw>) {
                 entry.solid_box = draw;

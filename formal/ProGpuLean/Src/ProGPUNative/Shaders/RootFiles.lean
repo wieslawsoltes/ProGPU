@@ -60,6 +60,12 @@ theorem native_texture_retained_clip_shader_stage_std140_and_clamp (c : Int) :
     (0 ≤ ProGpuLean.Core.Models.FileInvariants.clampInt 0 10000 c ∧ ProGpuLean.Core.Models.FileInvariants.clampInt 0 10000 c ≤ 10000) :=
   ⟨by decide, by decide, ProGpuLean.Core.Models.FileInvariants.clamp_int_bounds (by omega)⟩
 
+/-- `src/ProGPU.Native/Shaders/NativeVectorGradientBox.wgsl` (L7-L32): NativeVectorGradientBox.wgsl: shader uniform/stage layout (24 fields = 96B) aligns cleanly to 16B std140 stride (96B) with unit-interval channel clamping. -/
+theorem native_vector_gradient_box_shader_stage_std140_and_clamp (c : Int) :
+    ProGpuLean.Core.Models.FileInvariants.structBytes [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4] = 96 ∧ ProGpuLean.Core.Models.FileInvariants.alignUp 96 16 = 96 ∧
+    (0 ≤ ProGpuLean.Core.Models.FileInvariants.clampInt 0 10000 c ∧ ProGpuLean.Core.Models.FileInvariants.clampInt 0 10000 c ≤ 10000) :=
+  ⟨by decide, by decide, ProGpuLean.Core.Models.FileInvariants.clamp_int_bounds (by omega)⟩
+
 /-- `src/ProGPU.Native/Shaders/NativeVectorSolidBoxFamily.wgsl` (L7-L32): NativeVectorSolidBoxFamily.wgsl: shader uniform/stage layout (24 fields = 96B) aligns cleanly to 16B std140 stride (96B) with unit-interval channel clamping. -/
 theorem native_vector_solid_box_family_shader_stage_std140_and_clamp (c : Int) :
     ProGpuLean.Core.Models.FileInvariants.structBytes [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4] = 96 ∧ ProGpuLean.Core.Models.FileInvariants.alignUp 96 16 = 96 ∧

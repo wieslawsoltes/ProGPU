@@ -133,6 +133,7 @@ pub(crate) enum SpanDraw {
         bounds: Option<PixelBounds>,
         inline_clips: [u32; 4],
         inline_clip_count: u8,
+        gradient_box_eligible: bool,
     },
     Path {
         first_index: u32,
@@ -273,6 +274,7 @@ pub(crate) enum EncodedDraw {
         scissor: ScissorRect,
         inline_clips: [u32; 4],
         inline_clip_count: u8,
+        gradient_box_eligible: bool,
     },
     Path {
         first_index: u32,
@@ -2818,6 +2820,7 @@ impl CompilerScratch {
                     bounds: None,
                     inline_clips: [clip_idx, 0, 0, 0],
                     inline_clip_count: 1,
+                    gradient_box_eligible: false,
                 }];
                 let (draws_start, draws_end) =
                     self.flush_span_slice(&mut mask_draws, layer_w, layer_h);
@@ -3045,8 +3048,9 @@ impl CompilerScratch {
         }
         self.solid_boxes.truncate(first as usize);
 
-        // General Vector.wgsl path (gradients, shadows, etc.)
+        // General Vector.wgsl / lean NativeVectorGradientBox.wgsl path
         let first_index = self.vector_indices.len() as u32;
+        let mut all_gradient_box = state.inline_clip_count == 0;
         for i in 0..prim_count {
             let p =
                 wire::AnalyticPrimitive::read(&payload[i * wire::AnalyticPrimitive::WIRE_SIZE..])
@@ -3078,7 +3082,7 @@ impl CompilerScratch {
                     continue;
                 }
             }
-            let (brush_index, color) = if let Some(db) = draw_brushes
+            let (brush_index, color, brush_kind) = if let Some(db) = draw_brushes
                 && let Some(b_slice) = brush_payload.get(
                     wire::DrawBrushes::WIRE_SIZE + i * 4..wire::DrawBrushes::WIRE_SIZE + i * 4 + 4,
                 ) {
@@ -3100,13 +3104,28 @@ impl CompilerScratch {
                 } else {
                     [p.x + p.width * 0.5, p.y + p.height * 0.5, 0.0, 1.0]
                 };
-                (packed as f32, color)
+                (packed as f32, color, br.kind)
             } else {
                 (
                     0.0,
                     [p.color.r, p.color.g, p.color.b, p.color.a * state.opacity],
+                    SCENE_BRUSH_SOLID,
                 )
             };
+            let is_gradient_box_prim = (p.kind == PRIMITIVE_RECTANGLE
+                || p.kind == PRIMITIVE_ROUNDED_RECTANGLE)
+                && p.stroke_thickness == 0.0
+                && matches!(
+                    brush_kind,
+                    SCENE_BRUSH_SOLID
+                        | SCENE_BRUSH_LINEAR_GRADIENT
+                        | SCENE_BRUSH_RADIAL_GRADIENT
+                        | SCENE_BRUSH_TWO_POINT_CONICAL_GRADIENT
+                        | SCENE_BRUSH_SWEEP_GRADIENT
+                );
+            if !is_gradient_box_prim {
+                all_gradient_box = false;
+            }
             emit_general_analytic_quad(
                 &mut self.vector_vertices,
                 &mut self.vector_indices,
@@ -3132,6 +3151,7 @@ impl CompilerScratch {
                 bounds,
                 inline_clips: state.inline_clips,
                 inline_clip_count: state.inline_clip_count,
+                gradient_box_eligible: all_gradient_box,
             });
         }
         Ok(())
@@ -5062,6 +5082,7 @@ impl CompilerScratch {
                     scissor,
                     inline_clips,
                     inline_clip_count,
+                    gradient_box_eligible,
                     ..
                 } => {
                     let first_index = *first_index;
@@ -5069,6 +5090,7 @@ impl CompilerScratch {
                     let scissor = *scissor;
                     let inline_clips = *inline_clips;
                     let inline_clip_count = *inline_clip_count;
+                    let gradient_box_eligible = *gradient_box_eligible;
                     let dst_first = self.batched_vector_indices.len() as u32;
                     self.batched_vector_indices.extend_from_slice(
                         &self.vector_indices
@@ -5081,10 +5103,12 @@ impl CompilerScratch {
                             scissor: rs,
                             inline_clips: rcl,
                             inline_clip_count: rcc,
+                            gradient_box_eligible: rgb,
                         }) = self.encoded_draws.last_mut()
                         && *rs == scissor
                         && *rcc == inline_clip_count
                         && *rcl == inline_clips
+                        && *rgb == gradient_box_eligible
                         && *rf + *rc == dst_first
                     {
                         *rc += index_count;
@@ -5095,6 +5119,7 @@ impl CompilerScratch {
                             scissor,
                             inline_clips,
                             inline_clip_count,
+                            gradient_box_eligible,
                         });
                     }
                 }

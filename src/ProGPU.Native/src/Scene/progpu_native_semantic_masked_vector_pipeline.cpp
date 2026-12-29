@@ -1,4 +1,5 @@
 #include "progpu_native_frame_execution_common.hpp"
+#include "NativeVectorGradientBoxWgsl.generated.hpp"
 #include "NativeVectorSolidBoxFamilyWgsl.generated.hpp"
 
 bool create_analytic_bind_group_layouts(progpu_native_engine& engine) {
@@ -72,9 +73,7 @@ bool create_analytic_masked_pipeline(progpu_native_engine& engine) {
     if (engine.analytic_masked_pipeline != nullptr) {
         return true;
     }
-    if ((engine.analytic_pipeline == nullptr &&
-            !create_analytic_pipeline(engine)) ||
-        !create_analytic_bind_group_layouts(engine) ||
+    if (!create_analytic_resources(engine) ||
         !create_layer_mask_binding_resources(engine) ||
         !ensure_vector_shader(engine)) {
         return false;
@@ -176,6 +175,8 @@ namespace {
 // general straight-alpha source-over blend, otherwise the color is written as is.
 WGPURenderPipeline create_analytic_fragment_variant(
     progpu_native_engine& engine,
+    WGPUShaderModule shader_module,
+    const char* vertex_entry_point,
     const char* entry_point,
     bool blended,
     const char* label) {
@@ -220,9 +221,9 @@ WGPURenderPipeline create_analytic_fragment_variant(
     vertex_buffer_layout.attributes = attributes.data();
 
     WGPUVertexState vertex_state{};
-    vertex_state.module = engine.solid_box_family_shader;
+    vertex_state.module = shader_module;
     vertex_state.entryPoint =
-        progpu::native::webgpu::string_view("vs_solid_box_family");
+        progpu::native::webgpu::string_view(vertex_entry_point);
     vertex_state.bufferCount = 1U;
     vertex_state.buffers = &vertex_buffer_layout;
 
@@ -240,7 +241,7 @@ WGPURenderPipeline create_analytic_fragment_variant(
     color_target.writeMask = WGPUColorWriteMask_All;
 
     WGPUFragmentState fragment_state{};
-    fragment_state.module = engine.solid_box_family_shader;
+    fragment_state.module = shader_module;
     fragment_state.entryPoint =
         progpu::native::webgpu::string_view(entry_point);
     fragment_state.targetCount = 1U;
@@ -271,9 +272,7 @@ bool create_analytic_family_pipelines(progpu_native_engine& engine) {
         engine.analytic_opaque_pipeline != nullptr) {
         return true;
     }
-    if ((engine.analytic_pipeline == nullptr &&
-            !create_analytic_pipeline(engine)) ||
-        !create_analytic_bind_group_layouts(engine)) {
+    if (!create_analytic_resources(engine)) {
         return false;
     }
     if (engine.solid_box_family_shader == nullptr) {
@@ -294,6 +293,8 @@ bool create_analytic_family_pipelines(progpu_native_engine& engine) {
     if (engine.analytic_solid_box_pipeline == nullptr) {
         engine.analytic_solid_box_pipeline = create_analytic_fragment_variant(
             engine,
+            engine.solid_box_family_shader,
+            "vs_solid_box_family",
             "fs_solid_box_unmasked",
             true,
             "ProGPU native solid-box vector pipeline");
@@ -301,10 +302,44 @@ bool create_analytic_family_pipelines(progpu_native_engine& engine) {
     if (engine.analytic_opaque_pipeline == nullptr) {
         engine.analytic_opaque_pipeline = create_analytic_fragment_variant(
             engine,
+            engine.solid_box_family_shader,
+            "vs_solid_box_family",
             "fs_opaque_fill",
             false,
             "ProGPU native opaque fill vector pipeline");
     }
     return engine.analytic_solid_box_pipeline != nullptr &&
         engine.analytic_opaque_pipeline != nullptr;
+}
+
+bool create_analytic_gradient_box_pipeline(progpu_native_engine& engine) {
+    if (engine.analytic_gradient_box_pipeline != nullptr) {
+        return true;
+    }
+    if (!create_analytic_resources(engine)) {
+        return false;
+    }
+    if (engine.gradient_box_shader == nullptr) {
+        progpu::native::webgpu::wgsl_source wgsl(
+            progpu::native::generated::native_vector_gradient_box_wgsl,
+            progpu::native::generated::native_vector_gradient_box_wgsl_size);
+        WGPUShaderModuleDescriptor shader_descriptor{};
+        shader_descriptor.nextInChain = wgsl.chain();
+        shader_descriptor.label = progpu::native::webgpu::string_view(
+            "ProGPU NativeVectorGradientBox.wgsl");
+        engine.gradient_box_shader = wgpuDeviceCreateShaderModule(
+            engine.device,
+            &shader_descriptor);
+        if (engine.gradient_box_shader == nullptr) {
+            return false;
+        }
+    }
+    engine.analytic_gradient_box_pipeline = create_analytic_fragment_variant(
+        engine,
+        engine.gradient_box_shader,
+        "vs_gradient_box",
+        "fs_gradient_box_unmasked",
+        true,
+        "ProGPU native gradient-box vector pipeline");
+    return engine.analytic_gradient_box_pipeline != nullptr;
 }

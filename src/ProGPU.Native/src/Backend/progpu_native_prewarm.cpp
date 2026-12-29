@@ -37,7 +37,8 @@ bool prewarm_family(progpu_native_engine& engine, const pipeline_key& key) {
             return ensure_solid_pipeline(engine);
         case pipeline_family::analytic_primitive:
             return create_analytic_pipeline(engine) &&
-                create_analytic_family_pipelines(engine);
+                create_analytic_family_pipelines(engine) &&
+                create_analytic_gradient_box_pipeline(engine);
         case pipeline_family::native_fast_ui:
             if (recipe == 1U) {
                 return create_glyph_resources(engine, false) &&

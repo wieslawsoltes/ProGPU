@@ -18,6 +18,325 @@ use std::{
 pub type ShaderModuleFactory =
     Arc<dyn Fn(&wgpu::Device, &str, &str) -> Option<wgpu::ShaderModule> + Send + Sync>;
 
+/// Shader execution stage requested from a [`StageShaderModuleFactory`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ShaderStageKind {
+    /// Vertex stage (`vs_*`).
+    Vertex,
+    /// Fragment stage (`fs_*`).
+    Fragment,
+    /// Compute stage (`cs_*` / `main`).
+    Compute,
+}
+
+/// Identifies which fixed `ProGPU.Rust` [`wgpu::PipelineLayout`] a shader stage is compiled for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum EnginePipelineLayoutKind {
+    /// Fast instanced UI layout (`[fast_uniform]`).
+    Fast,
+    /// Inline-clipped text layout (`[text_clip_uniform, text_atlas]`).
+    TextClip,
+    /// Lean solid rect layout (`[frame_only]`).
+    VectorSolidRect,
+    /// Lean solid/gradient box family layout (`[vector_uniform]`).
+    VectorSolidBoxFamily,
+    /// General unmasked vector layout (`[vector_uniform, texture_binding]`).
+    VectorUnmasked,
+    /// Masked vector layout (`[vector_uniform, texture_binding, mask_binding]`).
+    VectorMasked,
+    /// Chained-mask vector layout (`[vector_uniform, texture_binding, mask_chain_binding]`).
+    VectorChain,
+    /// Unmasked legacy text layout (`[text_uniform, text_atlas]`).
+    TextUnmasked,
+    /// Masked legacy text layout (`[text_uniform, text_atlas, mask_binding]`).
+    TextMasked,
+    /// Chained-mask legacy text layout (`[text_uniform, text_atlas, mask_chain_binding]`).
+    TextChain,
+    /// Unmasked image layout (`[frame_only, texture_binding]`).
+    TextureUnmasked,
+    /// Inline-clipped retained image layout (`[fast_uniform, texture_binding]`).
+    TextureClip,
+    /// Masked image layout (`[frame_only, texture_binding, mask_binding]`).
+    TextureMasked,
+    /// Chained-mask image layout (`[frame_only, texture_binding, mask_chain_binding]`).
+    TextureChain,
+    /// Target clear layout (`[target_clear]`).
+    TargetClear,
+    /// Group blend layout (`[group_blend]`).
+    GroupBlend,
+    /// Advanced destination-aware blend layout (`[advanced_blend]`).
+    AdvancedBlend,
+    /// Path scatter layout (`[path_scatter]`).
+    PathScatter,
+    /// Tiled path raster compute layout (`[path_compute]`).
+    PathCompute,
+    /// Grayscale glyph raster compute layout (`[glyph_compute]`).
+    GlyphCompute,
+    /// Binary glyph scan compute layout (`[binary_glyph_compute]`).
+    BinaryGlyphCompute,
+    /// Gaussian blur compute layout (`[blur_compute]`).
+    BlurCompute,
+    /// Drop shadow compose compute layout (`[drop_shadow_compute]`).
+    DropShadowCompute,
+}
+
+impl EnginePipelineLayoutKind {
+    /// Returns the exact per-group [`wgpu::BindGroupLayoutEntry`] lists matching `EngineLayouts`.
+    ///
+    /// Downstream DX12 DXBC passthrough compilers use this to construct the exact deterministic
+    /// `naga::back::hlsl::Options` register binding map matching `wgpu-hal` DX12 root signatures.
+    #[must_use]
+    pub fn bind_group_entries(self) -> Vec<Vec<wgpu::BindGroupLayoutEntry>> {
+        let uniform_entry = |binding, vis, min_size: u64| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: vis,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: NonZeroU64::new(min_size),
+            },
+            count: None,
+        };
+        let uniform_entry_dynamic = |binding, vis, min_size: u64| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: vis,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: true,
+                min_binding_size: NonZeroU64::new(min_size),
+            },
+            count: None,
+        };
+        let storage_ro = |binding, vis, min_size: u64| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: vis,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only: true },
+                has_dynamic_offset: false,
+                min_binding_size: NonZeroU64::new(min_size),
+            },
+            count: None,
+        };
+        let storage_rw = |binding, vis, min_size: u64| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: vis,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only: false },
+                has_dynamic_offset: false,
+                min_binding_size: NonZeroU64::new(min_size),
+            },
+            count: None,
+        };
+        let sampler_entry = |binding, vis| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: vis,
+            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+            count: None,
+        };
+        let tex_entry = |binding, vis, filterable| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: vis,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        };
+        let vf = wgpu::ShaderStages::VERTEX_FRAGMENT;
+        let f = wgpu::ShaderStages::FRAGMENT;
+        let v = wgpu::ShaderStages::VERTEX;
+        let c = wgpu::ShaderStages::COMPUTE;
+
+        let fast_uniform = || {
+            vec![
+                uniform_entry(0, vf, size_of::<GpuUniforms>() as u64),
+                storage_ro(1, f, size_of::<GpuMaskSamplingUniforms>() as u64),
+            ]
+        };
+        let text_clip_uniform = || {
+            vec![
+                uniform_entry(0, vf, size_of::<GpuUniforms>() as u64),
+                storage_ro(1, v, size_of::<GpuTextStyle>() as u64),
+                storage_ro(2, f, size_of::<GpuMaskSamplingUniforms>() as u64),
+            ]
+        };
+        let text_atlas = || {
+            vec![
+                sampler_entry(0, f),
+                tex_entry(1, f, true),
+                tex_entry(2, f, true),
+            ]
+        };
+        let frame_only = || vec![uniform_entry(0, vf, size_of::<GpuUniforms>() as u64)];
+        let vector_uniform = || {
+            vec![
+                uniform_entry(0, vf, size_of::<GpuUniforms>() as u64),
+                storage_ro(1, vf, 256),
+                storage_ro(2, f, 32),
+            ]
+        };
+        let texture_binding = || vec![sampler_entry(0, f), tex_entry(1, f, true)];
+        let mask_binding = || {
+            vec![
+                sampler_entry(0, f),
+                tex_entry(1, f, true),
+                uniform_entry_dynamic(2, f, size_of::<GpuMaskSamplingUniforms>() as u64),
+            ]
+        };
+        let mask_chain_binding = || {
+            vec![
+                sampler_entry(0, f),
+                tex_entry(1, f, true),
+                uniform_entry_dynamic(2, f, size_of::<GpuMaskSamplingUniforms>() as u64),
+                uniform_entry_dynamic(3, f, size_of::<GpuMaskChainUniforms>() as u64),
+            ]
+        };
+        let text_uniform = || {
+            vec![
+                uniform_entry(0, vf, size_of::<GpuUniforms>() as u64),
+                storage_ro(1, v, size_of::<GpuTextStyle>() as u64),
+            ]
+        };
+
+        match self {
+            Self::Fast => vec![fast_uniform()],
+            Self::TextClip => vec![text_clip_uniform(), text_atlas()],
+            Self::VectorSolidRect => vec![frame_only()],
+            Self::VectorSolidBoxFamily => vec![vector_uniform()],
+            Self::VectorUnmasked => vec![vector_uniform(), texture_binding()],
+            Self::VectorMasked => vec![vector_uniform(), texture_binding(), mask_binding()],
+            Self::VectorChain => vec![vector_uniform(), texture_binding(), mask_chain_binding()],
+            Self::TextUnmasked => vec![text_uniform(), text_atlas()],
+            Self::TextMasked => vec![text_uniform(), text_atlas(), mask_binding()],
+            Self::TextChain => vec![text_uniform(), text_atlas(), mask_chain_binding()],
+            Self::TextureUnmasked => vec![frame_only(), texture_binding()],
+            Self::TextureClip => vec![fast_uniform(), texture_binding()],
+            Self::TextureMasked => vec![frame_only(), texture_binding(), mask_binding()],
+            Self::TextureChain => vec![frame_only(), texture_binding(), mask_chain_binding()],
+            Self::TargetClear => vec![vec![uniform_entry(0, f, 16)]],
+            Self::GroupBlend => vec![vec![
+                tex_entry(0, f, false),
+                uniform_entry(1, f, size_of::<GpuGroupBlendUniforms>() as u64),
+            ]],
+            Self::AdvancedBlend => vec![vec![
+                tex_entry(0, f, false),
+                tex_entry(1, f, false),
+                tex_entry(2, f, false),
+                uniform_entry(3, f, size_of::<GpuAdvancedBlendUniforms>() as u64),
+            ]],
+            Self::PathScatter => vec![vec![
+                storage_ro(0, f, 4),
+                storage_ro(1, vf, size_of::<GpuScatterRaster>() as u64),
+            ]],
+            Self::PathCompute => vec![vec![
+                storage_ro(0, c, size_of::<GpuPathUniforms>() as u64),
+                storage_ro(1, c, size_of::<GpuPathRecord>() as u64),
+                storage_ro(2, c, size_of::<GpuSegment>() as u64),
+                storage_rw(3, c, 4),
+                storage_ro(4, c, 40),
+            ]],
+            Self::GlyphCompute => vec![vec![
+                uniform_entry_dynamic(0, c, size_of::<GpuGlyphUniforms>() as u64),
+                storage_ro(1, c, size_of::<GpuGlyphRecord>() as u64),
+                storage_ro(2, c, size_of::<GpuSegment>() as u64),
+                storage_rw(3, c, 4),
+            ]],
+            Self::BinaryGlyphCompute => vec![vec![
+                uniform_entry_dynamic(0, c, size_of::<GpuGlyphUniforms>() as u64),
+                storage_ro(1, c, size_of::<GpuGlyphRecord>() as u64),
+                storage_ro(2, c, size_of::<GpuSegment>() as u64),
+                storage_rw(3, c, 4),
+                storage_rw(4, c, 4),
+            ]],
+            Self::BlurCompute => vec![vec![
+                tex_entry(0, c, false),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: c,
+                    ty: wgpu::BindingType::StorageTexture {
+                        access: wgpu::StorageTextureAccess::WriteOnly,
+                        format: wgpu::TextureFormat::Rgba8Unorm,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                    },
+                    count: None,
+                },
+                uniform_entry(2, c, size_of::<GpuGaussianBlurParams>() as u64),
+            ]],
+            Self::DropShadowCompute => vec![vec![
+                tex_entry(0, c, false),
+                tex_entry(1, c, false),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: c,
+                    ty: wgpu::BindingType::StorageTexture {
+                        access: wgpu::StorageTextureAccess::WriteOnly,
+                        format: wgpu::TextureFormat::Rgba8Unorm,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                    },
+                    count: None,
+                },
+                uniform_entry(3, c, size_of::<GpuDropShadowParams>() as u64),
+            ]],
+        }
+    }
+
+    /// Stable numeric identifier for cache keys and AOT shader tables.
+    #[must_use]
+    pub const fn id(self) -> u16 {
+        match self {
+            Self::Fast => 1,
+            Self::TextClip => 2,
+            Self::VectorSolidRect => 3,
+            Self::VectorSolidBoxFamily => 4,
+            Self::VectorUnmasked => 5,
+            Self::VectorMasked => 6,
+            Self::VectorChain => 7,
+            Self::TextUnmasked => 8,
+            Self::TextMasked => 9,
+            Self::TextChain => 10,
+            Self::TextureUnmasked => 11,
+            Self::TextureClip => 12,
+            Self::TextureMasked => 13,
+            Self::TextureChain => 14,
+            Self::TargetClear => 15,
+            Self::GroupBlend => 16,
+            Self::AdvancedBlend => 17,
+            Self::PathScatter => 18,
+            Self::PathCompute => 19,
+            Self::GlyphCompute => 20,
+            Self::BinaryGlyphCompute => 21,
+            Self::BlurCompute => 22,
+            Self::DropShadowCompute => 23,
+        }
+    }
+}
+
+/// Metadata passed to a [`StageShaderModuleFactory`] when building a single pipeline stage.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct StageShaderRequest<'a> {
+    /// Human-readable shader module label.
+    pub label: &'a str,
+    /// Canonical WGSL shader source.
+    pub wgsl_source: &'a str,
+    /// Pipeline stage being compiled.
+    pub stage: ShaderStageKind,
+    /// Entry point name within `wgsl_source`.
+    pub entry_point: &'a str,
+    /// Paired fragment entry point name when compiling a vertex stage (needed by Naga HLSL
+    /// vertex-to-fragment I/O matching), or `None` for fragment and compute stages.
+    pub fragment_entry_point: Option<&'a str>,
+    /// Pipeline layout that this stage will be bound against.
+    pub layout_kind: EnginePipelineLayoutKind,
+    /// Whether workgroup memory zero-initialization is enabled for this stage.
+    pub zero_initialize_workgroup_memory: bool,
+}
+
+/// Optional host-supplied per-stage shader module factory (e.g., DX12 SM 5.1 DXBC passthrough
+/// disk cache or AOT table). Returning `None` falls back to standard WGSL compilation.
+pub type StageShaderModuleFactory =
+    Arc<dyn Fn(&wgpu::Device, &StageShaderRequest<'_>) -> Option<wgpu::ShaderModule> + Send + Sync>;
+
 /// Decoded header metadata of a `PGPR` pipeline record.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativePipelineRecordInfo {
@@ -116,6 +435,7 @@ pub(crate) enum PipelineKey {
     // Lean split Vector & Texture pipelines
     VectorSolidRect(wgpu::TextureFormat),
     VectorSolidBoxFamily(wgpu::TextureFormat),
+    VectorGradientBox(wgpu::TextureFormat),
     VectorOpaqueFill(wgpu::TextureFormat),
     TextureRetainedUnmasked(wgpu::TextureFormat),
     TextureRetainedClip(wgpu::TextureFormat),
@@ -151,7 +471,8 @@ pub(crate) enum PipelineKey {
     PathTiledLinear,
     PathTiledCubic,
     GlyphRaster,
-    BinaryGlyphRaster,
+    BinaryGlyphHorizontal,
+    BinaryGlyphVertical,
     BlurHorizontal,
     BlurVertical,
     DropShadowCompose,
@@ -167,6 +488,7 @@ enum ShaderKey {
     NativeTextClip,
     NativeVectorSolidRect,
     NativeVectorSolidBoxFamily,
+    NativeVectorGradientBox,
     NativeTextureRetainedUnmasked,
     NativeTextureRetainedClip,
     NativePathScatter,
@@ -222,6 +544,8 @@ pub(crate) struct EngineLayouts {
     pub path_compute_pipeline: wgpu::PipelineLayout,
     pub glyph_compute: wgpu::BindGroupLayout,
     pub glyph_compute_pipeline: wgpu::PipelineLayout,
+    pub binary_glyph_compute: wgpu::BindGroupLayout,
+    pub binary_glyph_compute_pipeline: wgpu::PipelineLayout,
     pub blur_compute: wgpu::BindGroupLayout,
     pub blur_compute_pipeline: wgpu::PipelineLayout,
     pub drop_shadow_compute: wgpu::BindGroupLayout,
@@ -498,6 +822,22 @@ impl EngineLayouts {
         });
         let glyph_compute_pipeline = pl("ProGPU glyph compute", &[Some(&glyph_compute)]);
 
+        let binary_glyph_compute =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("ProGPU binary glyph compute"),
+                entries: &[
+                    uniform_entry_dynamic(0, c, size_of::<GpuGlyphUniforms>() as u64),
+                    storage_ro(1, c, size_of::<GpuGlyphRecord>() as u64),
+                    storage_ro(2, c, size_of::<GpuSegment>() as u64),
+                    storage_rw(3, c, 4),
+                    storage_rw(4, c, 4),
+                ],
+            });
+        let binary_glyph_compute_pipeline = pl(
+            "ProGPU binary glyph compute",
+            &[Some(&binary_glyph_compute)],
+        );
+
         let blur_compute = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("ProGPU blur compute"),
             entries: &[
@@ -575,6 +915,8 @@ impl EngineLayouts {
             path_compute_pipeline,
             glyph_compute,
             glyph_compute_pipeline,
+            binary_glyph_compute,
+            binary_glyph_compute_pipeline,
             blur_compute,
             blur_compute_pipeline,
             drop_shadow_compute,
@@ -583,8 +925,18 @@ impl EngineLayouts {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct StageShaderKey {
+    shader: ShaderKey,
+    layout: EnginePipelineLayoutKind,
+    stage: ShaderStageKind,
+    entry_point: &'static str,
+    fragment_entry_point: Option<&'static str>,
+}
+
 struct SharedPipelineInner {
     shaders: HashMap<ShaderKey, Arc<wgpu::ShaderModule>>,
+    stage_shaders: HashMap<StageShaderKey, Arc<wgpu::ShaderModule>>,
     render_pipelines: HashMap<PipelineKey, wgpu::RenderPipeline>,
     compute_pipelines: HashMap<PipelineKey, wgpu::ComputePipeline>,
     in_flight_shaders: HashSet<ShaderKey>,
@@ -594,6 +946,7 @@ struct SharedPipelineInner {
     prewarm_status: NativePrewarmStatus,
     pipeline_cache: Option<Arc<wgpu::PipelineCache>>,
     shader_module_factory: Option<ShaderModuleFactory>,
+    stage_shader_module_factory: Option<StageShaderModuleFactory>,
 }
 
 /// Device-wide shared shader module and pipeline cache, safe to share across multi-band workers
@@ -644,6 +997,7 @@ impl SharedPipelineCache {
             layouts: EngineLayouts::new(device),
             inner: Mutex::new(SharedPipelineInner {
                 shaders: HashMap::new(),
+                stage_shaders: HashMap::new(),
                 render_pipelines: HashMap::new(),
                 compute_pipelines: HashMap::new(),
                 in_flight_shaders: HashSet::new(),
@@ -653,6 +1007,7 @@ impl SharedPipelineCache {
                 prewarm_status: NativePrewarmStatus::default(),
                 pipeline_cache,
                 shader_module_factory: None,
+                stage_shader_module_factory: None,
             }),
             changed: Condvar::new(),
             stop: Arc::new(AtomicBool::new(false)),
@@ -681,6 +1036,251 @@ impl SharedPipelineCache {
     pub fn set_shader_module_factory(&self, factory: Option<ShaderModuleFactory>) {
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         g.shader_module_factory = factory;
+    }
+
+    /// Attaches an optional host per-stage shader-module factory (e.g., DX12 SM 5.1 DXBC
+    /// passthrough disk cache or bundled AOT table). Returning `None` for any stage falls back
+    /// to standard WGSL compilation.
+    pub fn set_stage_shader_module_factory(&self, factory: Option<StageShaderModuleFactory>) {
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        g.stage_shader_module_factory = factory;
+    }
+
+    /// Enumerates the ordinary UI shader stages (vertex, fragment, and compute) used by common
+    /// frames, for offline AOT DXBC/SPIR-V/MetalLib table generators.
+    #[must_use]
+    pub fn enumerate_ordinary_stage_requests() -> Vec<StageShaderRequest<'static>> {
+        let mut out = Vec::new();
+        let push_render = |out: &mut Vec<StageShaderRequest<'static>>,
+                           shader: ShaderKey,
+                           layout_kind: EnginePipelineLayoutKind,
+                           vs: &'static str,
+                           fs: &'static str| {
+            let (label, wgsl_source) = shader_source(shader);
+            out.push(StageShaderRequest {
+                label,
+                wgsl_source,
+                stage: ShaderStageKind::Vertex,
+                entry_point: vs,
+                fragment_entry_point: Some(fs),
+                layout_kind,
+                zero_initialize_workgroup_memory: true,
+            });
+            out.push(StageShaderRequest {
+                label,
+                wgsl_source,
+                stage: ShaderStageKind::Fragment,
+                entry_point: fs,
+                fragment_entry_point: None,
+                layout_kind,
+                zero_initialize_workgroup_memory: true,
+            });
+        };
+        let push_compute = |out: &mut Vec<StageShaderRequest<'static>>,
+                            shader: ShaderKey,
+                            layout_kind: EnginePipelineLayoutKind,
+                            entry_point: &'static str| {
+            let (label, wgsl_source) = shader_source(shader);
+            out.push(StageShaderRequest {
+                label,
+                wgsl_source,
+                stage: ShaderStageKind::Compute,
+                entry_point,
+                fragment_entry_point: None,
+                layout_kind,
+                zero_initialize_workgroup_memory: false,
+            });
+        };
+        push_render(
+            &mut out,
+            ShaderKey::NativeSolidBox,
+            EnginePipelineLayoutKind::Fast,
+            "vs_main",
+            "fs_main",
+        );
+        push_render(
+            &mut out,
+            ShaderKey::NativeSolidBox,
+            EnginePipelineLayoutKind::Fast,
+            "vs_main",
+            "fs_opaque",
+        );
+        push_render(
+            &mut out,
+            ShaderKey::NativeStroke,
+            EnginePipelineLayoutKind::Fast,
+            "vs_main",
+            "fs_main",
+        );
+        push_render(
+            &mut out,
+            ShaderKey::NativeMonotoneArea,
+            EnginePipelineLayoutKind::Fast,
+            "vs_main",
+            "fs_main",
+        );
+        push_render(
+            &mut out,
+            ShaderKey::NativeTextUpright,
+            EnginePipelineLayoutKind::TextClip,
+            "vs_main",
+            "fs_main",
+        );
+        push_render(
+            &mut out,
+            ShaderKey::NativeTextClip,
+            EnginePipelineLayoutKind::TextClip,
+            "vs_main",
+            "fs_main",
+        );
+        push_render(
+            &mut out,
+            ShaderKey::NativeVectorSolidRect,
+            EnginePipelineLayoutKind::VectorSolidRect,
+            "vs_solid_rect",
+            "fs_solid_rect_main_unmasked",
+        );
+        push_render(
+            &mut out,
+            ShaderKey::NativeVectorSolidBoxFamily,
+            EnginePipelineLayoutKind::VectorSolidBoxFamily,
+            "vs_solid_box_family",
+            "fs_solid_box_unmasked",
+        );
+        push_render(
+            &mut out,
+            ShaderKey::NativeVectorSolidBoxFamily,
+            EnginePipelineLayoutKind::VectorSolidBoxFamily,
+            "vs_solid_box_family",
+            "fs_opaque_fill",
+        );
+        push_render(
+            &mut out,
+            ShaderKey::NativeVectorGradientBox,
+            EnginePipelineLayoutKind::VectorSolidBoxFamily,
+            "vs_gradient_box",
+            "fs_gradient_box_unmasked",
+        );
+        push_render(
+            &mut out,
+            ShaderKey::NativeTextureRetainedUnmasked,
+            EnginePipelineLayoutKind::TextureUnmasked,
+            "vs_main",
+            "fs_retained_image_unmasked",
+        );
+        push_render(
+            &mut out,
+            ShaderKey::NativeTextureRetainedClip,
+            EnginePipelineLayoutKind::TextureClip,
+            "vs_main",
+            "fs_retained_image_inline_clipped",
+        );
+        push_render(
+            &mut out,
+            ShaderKey::TargetClear,
+            EnginePipelineLayoutKind::TargetClear,
+            "vs_target_clear",
+            "fs_target_clear",
+        );
+        push_render(
+            &mut out,
+            ShaderKey::Texture,
+            EnginePipelineLayoutKind::TextureUnmasked,
+            "vs_main",
+            "fs_retained_image_unmasked",
+        );
+        push_render(
+            &mut out,
+            ShaderKey::Texture,
+            EnginePipelineLayoutKind::TextureMasked,
+            "vs_main",
+            "fs_retained_image",
+        );
+        push_render(
+            &mut out,
+            ShaderKey::Texture,
+            EnginePipelineLayoutKind::TextureChain,
+            "vs_main",
+            "fs_retained_image_chain",
+        );
+        push_render(
+            &mut out,
+            ShaderKey::Vector,
+            EnginePipelineLayoutKind::VectorUnmasked,
+            "vs_main",
+            "fs_main_unmasked",
+        );
+        push_render(
+            &mut out,
+            ShaderKey::Vector,
+            EnginePipelineLayoutKind::VectorMasked,
+            "vs_main",
+            "fs_main",
+        );
+        push_render(
+            &mut out,
+            ShaderKey::Vector,
+            EnginePipelineLayoutKind::VectorChain,
+            "vs_main",
+            "fs_main_chain",
+        );
+        push_render(
+            &mut out,
+            ShaderKey::AdvancedBlend,
+            EnginePipelineLayoutKind::AdvancedBlend,
+            "vs_main",
+            "fs_main",
+        );
+        push_render(
+            &mut out,
+            ShaderKey::NativePathScatter,
+            EnginePipelineLayoutKind::PathScatter,
+            "vs_scatter",
+            "fs_scatter",
+        );
+        push_compute(
+            &mut out,
+            ShaderKey::GlyphRaster,
+            EnginePipelineLayoutKind::GlyphCompute,
+            "cs_main",
+        );
+        push_compute(
+            &mut out,
+            ShaderKey::PathRaster,
+            EnginePipelineLayoutKind::PathCompute,
+            "cs_tiled_linear_path",
+        );
+        push_compute(
+            &mut out,
+            ShaderKey::PathRaster,
+            EnginePipelineLayoutKind::PathCompute,
+            "cs_tiled_cubic_path",
+        );
+        push_compute(
+            &mut out,
+            ShaderKey::PathRaster,
+            EnginePipelineLayoutKind::PathCompute,
+            "cs_tiled_single_path",
+        );
+        push_compute(
+            &mut out,
+            ShaderKey::BlurHorizontal,
+            EnginePipelineLayoutKind::BlurCompute,
+            "main",
+        );
+        push_compute(
+            &mut out,
+            ShaderKey::BlurVertical,
+            EnginePipelineLayoutKind::BlurCompute,
+            "main",
+        );
+        push_compute(
+            &mut out,
+            ShaderKey::DropShadowCompose,
+            EnginePipelineLayoutKind::DropShadowCompute,
+            "main",
+        );
+        out
     }
 
     /// Creates a shader module using the optional host factory or standard WGSL compilation.
@@ -715,6 +1315,7 @@ impl SharedPipelineCache {
             PipelineKey::GlyphRaster,
             PipelineKey::VectorSolidRect(format),
             PipelineKey::VectorSolidBoxFamily(format),
+            PipelineKey::VectorGradientBox(format),
             PipelineKey::TextureRetainedUnmasked(format),
             PipelineKey::TextureRetainedClip(format),
             PipelineKey::VectorUnmasked(format),
@@ -990,7 +1591,7 @@ impl SharedPipelineCache {
     /// Computes a deterministic hash of all embedded Rust engine WGSL shader sources and the
     /// key layout version (matching C++ `pipeline_record::build_identity()`).
     pub fn build_identity() -> u64 {
-        let sources: [&str; 28] = [
+        let sources: [&str; 29] = [
             shaders::NATIVE_SOLID_BOX,
             shaders::NATIVE_STROKE,
             shaders::NATIVE_MONOTONE_AREA,
@@ -998,6 +1599,7 @@ impl SharedPipelineCache {
             shaders::NATIVE_TEXT_CLIP,
             shaders::NATIVE_VECTOR_SOLID_RECT,
             shaders::NATIVE_VECTOR_SOLID_BOX_FAMILY,
+            shaders::NATIVE_VECTOR_GRADIENT_BOX,
             shaders::NATIVE_TEXTURE_RETAINED_UNMASKED,
             shaders::NATIVE_TEXTURE_RETAINED_CLIP,
             shaders::NATIVE_PATH_SCATTER,
@@ -1201,6 +1803,49 @@ impl SharedPipelineCache {
         module
     }
 
+    fn get_stage_shader(
+        &self,
+        stage_key: StageShaderKey,
+        zero_initialize_workgroup_memory: bool,
+        counters: &mut NativeFrameCounters,
+    ) -> Arc<wgpu::ShaderModule> {
+        let factory = {
+            let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(m) = g.stage_shaders.get(&stage_key) {
+                return m.clone();
+            }
+            g.stage_shader_module_factory.clone()
+        };
+        if let Some(factory) = factory {
+            let (label, wgsl_source) = shader_source(stage_key.shader);
+            let request = StageShaderRequest {
+                label,
+                wgsl_source,
+                stage: stage_key.stage,
+                entry_point: stage_key.entry_point,
+                fragment_entry_point: stage_key.fragment_entry_point,
+                layout_kind: stage_key.layout,
+                zero_initialize_workgroup_memory,
+            };
+            let t0 = Instant::now();
+            if let Some(module) = factory(&self.device, &request) {
+                let elapsed = t0.elapsed().as_nanos() as u64;
+                let module = Arc::new(module);
+                let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                let cached = g
+                    .stage_shaders
+                    .entry(stage_key)
+                    .or_insert_with(|| module.clone())
+                    .clone();
+                counters.shader_modules_created += 1;
+                counters.shader_modules_total += 1;
+                counters.shader_module_create_nanoseconds += elapsed;
+                return cached;
+            }
+        }
+        self.get_shader(stage_key.shader, counters)
+    }
+
     pub(crate) fn get_render(
         &self,
         key: PipelineKey,
@@ -1352,58 +1997,83 @@ impl SharedPipelineCache {
         key: PipelineKey,
         counters: &mut NativeFrameCounters,
     ) -> wgpu::ComputePipeline {
-        let (shader_key, layout, entry, label) = match key {
+        let (shader_key, layout_kind, layout, entry, label) = match key {
             PipelineKey::PathTiledSingle => (
                 ShaderKey::PathRaster,
+                EnginePipelineLayoutKind::PathCompute,
                 &self.layouts.path_compute_pipeline,
                 "cs_tiled_single_path",
                 "ProGPU path tiled single",
             ),
             PipelineKey::PathTiledLinear => (
                 ShaderKey::PathRaster,
+                EnginePipelineLayoutKind::PathCompute,
                 &self.layouts.path_compute_pipeline,
                 "cs_tiled_linear_path",
                 "ProGPU path tiled linear",
             ),
             PipelineKey::PathTiledCubic => (
                 ShaderKey::PathRaster,
+                EnginePipelineLayoutKind::PathCompute,
                 &self.layouts.path_compute_pipeline,
                 "cs_tiled_cubic_path",
                 "ProGPU path tiled cubic",
             ),
             PipelineKey::GlyphRaster => (
                 ShaderKey::GlyphRaster,
+                EnginePipelineLayoutKind::GlyphCompute,
                 &self.layouts.glyph_compute_pipeline,
                 "cs_main",
                 "ProGPU glyph raster",
             ),
-            PipelineKey::BinaryGlyphRaster => (
+            PipelineKey::BinaryGlyphHorizontal => (
                 ShaderKey::BinaryGlyphRaster,
-                &self.layouts.glyph_compute_pipeline,
-                "cs_main",
-                "ProGPU binary glyph raster",
+                EnginePipelineLayoutKind::BinaryGlyphCompute,
+                &self.layouts.binary_glyph_compute_pipeline,
+                "cs_binary_horizontal",
+                "ProGPU binary glyph horizontal",
+            ),
+            PipelineKey::BinaryGlyphVertical => (
+                ShaderKey::BinaryGlyphRaster,
+                EnginePipelineLayoutKind::BinaryGlyphCompute,
+                &self.layouts.binary_glyph_compute_pipeline,
+                "cs_binary_vertical",
+                "ProGPU binary glyph vertical",
             ),
             PipelineKey::BlurHorizontal => (
                 ShaderKey::BlurHorizontal,
+                EnginePipelineLayoutKind::BlurCompute,
                 &self.layouts.blur_compute_pipeline,
                 "main",
                 "ProGPU blur horizontal",
             ),
             PipelineKey::BlurVertical => (
                 ShaderKey::BlurVertical,
+                EnginePipelineLayoutKind::BlurCompute,
                 &self.layouts.blur_compute_pipeline,
                 "main",
                 "ProGPU blur vertical",
             ),
             PipelineKey::DropShadowCompose => (
                 ShaderKey::DropShadowCompose,
+                EnginePipelineLayoutKind::DropShadowCompute,
                 &self.layouts.drop_shadow_compute_pipeline,
                 "main",
                 "ProGPU drop shadow compose",
             ),
             _ => unreachable!("non-compute key"),
         };
-        let module = self.get_shader(shader_key, counters);
+        let module = self.get_stage_shader(
+            StageShaderKey {
+                shader: shader_key,
+                layout: layout_kind,
+                stage: ShaderStageKind::Compute,
+                entry_point: entry,
+                fragment_entry_point: None,
+            },
+            false,
+            counters,
+        );
         let pipeline_cache = self.pipeline_cache();
         self.device
             .create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
@@ -1663,13 +2333,35 @@ impl SharedPipelineCache {
 
         let mut make = |label: &str,
                         shader_key: ShaderKey,
+                        layout_kind: EnginePipelineLayoutKind,
                         layout: &wgpu::PipelineLayout,
-                        vs: &str,
-                        fs: &str,
+                        vs: &'static str,
+                        fs: &'static str,
                         buffers: &[wgpu::VertexBufferLayout<'_>],
                         format: wgpu::TextureFormat,
                         blend: Option<wgpu::BlendState>| {
-            let module = self.get_shader(shader_key, counters);
+            let vs_module = self.get_stage_shader(
+                StageShaderKey {
+                    shader: shader_key,
+                    layout: layout_kind,
+                    stage: ShaderStageKind::Vertex,
+                    entry_point: vs,
+                    fragment_entry_point: Some(fs),
+                },
+                true,
+                counters,
+            );
+            let fs_module = self.get_stage_shader(
+                StageShaderKey {
+                    shader: shader_key,
+                    layout: layout_kind,
+                    stage: ShaderStageKind::Fragment,
+                    entry_point: fs,
+                    fragment_entry_point: None,
+                },
+                true,
+                counters,
+            );
             let opt_buffers: [Option<wgpu::VertexBufferLayout<'_>>; 1] = match buffers.first() {
                 Some(b) => [Some(b.clone())],
                 None => [None],
@@ -1684,7 +2376,7 @@ impl SharedPipelineCache {
                     label: Some(label),
                     layout: Some(layout),
                     vertex: wgpu::VertexState {
-                        module: &module,
+                        module: &vs_module,
                         entry_point: Some(vs),
                         compilation_options: Default::default(),
                         buffers: buf_slice,
@@ -1698,7 +2390,7 @@ impl SharedPipelineCache {
                     depth_stencil: None,
                     multisample: wgpu::MultisampleState::default(),
                     fragment: Some(wgpu::FragmentState {
-                        module: &module,
+                        module: &fs_module,
                         entry_point: Some(fs),
                         compilation_options: Default::default(),
                         targets: &[Some(wgpu::ColorTargetState {
@@ -1716,6 +2408,7 @@ impl SharedPipelineCache {
             PipelineKey::SolidBoxAlpha(fmt) => make(
                 "ProGPU solid box alpha",
                 ShaderKey::NativeSolidBox,
+                EnginePipelineLayoutKind::Fast,
                 &self.layouts.fast_pipeline,
                 "vs_main",
                 "fs_main",
@@ -1726,6 +2419,7 @@ impl SharedPipelineCache {
             PipelineKey::SolidBoxOpaque(fmt) => make(
                 "ProGPU solid box opaque",
                 ShaderKey::NativeSolidBox,
+                EnginePipelineLayoutKind::Fast,
                 &self.layouts.fast_pipeline,
                 "vs_main",
                 "fs_opaque",
@@ -1736,6 +2430,7 @@ impl SharedPipelineCache {
             PipelineKey::Stroke(fmt) => make(
                 "ProGPU stroke",
                 ShaderKey::NativeStroke,
+                EnginePipelineLayoutKind::Fast,
                 &self.layouts.fast_pipeline,
                 "vs_main",
                 "fs_main",
@@ -1746,6 +2441,7 @@ impl SharedPipelineCache {
             PipelineKey::MonotoneArea(fmt) => make(
                 "ProGPU monotone area",
                 ShaderKey::NativeMonotoneArea,
+                EnginePipelineLayoutKind::Fast,
                 &self.layouts.fast_pipeline,
                 "vs_main",
                 "fs_main",
@@ -1756,6 +2452,7 @@ impl SharedPipelineCache {
             PipelineKey::TextUpright(fmt) => make(
                 "ProGPU upright text",
                 ShaderKey::NativeTextUpright,
+                EnginePipelineLayoutKind::TextClip,
                 &self.layouts.text_clip_pipeline,
                 "vs_main",
                 "fs_main",
@@ -1766,6 +2463,7 @@ impl SharedPipelineCache {
             PipelineKey::TextClip(fmt) => make(
                 "ProGPU clipped text",
                 ShaderKey::NativeTextClip,
+                EnginePipelineLayoutKind::TextClip,
                 &self.layouts.text_clip_pipeline,
                 "vs_main",
                 "fs_main",
@@ -1776,6 +2474,7 @@ impl SharedPipelineCache {
             PipelineKey::VectorSolidRect(fmt) => make(
                 "ProGPU vector solid rect",
                 ShaderKey::NativeVectorSolidRect,
+                EnginePipelineLayoutKind::VectorSolidRect,
                 &self.layouts.vector_solid_rect_pipeline,
                 "vs_solid_rect",
                 "fs_solid_rect_main_unmasked",
@@ -1786,6 +2485,7 @@ impl SharedPipelineCache {
             PipelineKey::VectorSolidBoxFamily(fmt) => make(
                 "ProGPU vector solid box family",
                 ShaderKey::NativeVectorSolidBoxFamily,
+                EnginePipelineLayoutKind::VectorSolidBoxFamily,
                 &self.layouts.vector_solid_box_family_pipeline,
                 "vs_solid_box_family",
                 "fs_solid_box_unmasked",
@@ -1793,9 +2493,21 @@ impl SharedPipelineCache {
                 fmt,
                 Some(alpha_blend),
             ),
+            PipelineKey::VectorGradientBox(fmt) => make(
+                "ProGPU vector gradient box",
+                ShaderKey::NativeVectorGradientBox,
+                EnginePipelineLayoutKind::VectorSolidBoxFamily,
+                &self.layouts.vector_solid_box_family_pipeline,
+                "vs_gradient_box",
+                "fs_gradient_box_unmasked",
+                &[vector_buf_layout],
+                fmt,
+                Some(alpha_blend),
+            ),
             PipelineKey::VectorOpaqueFill(fmt) => make(
                 "ProGPU vector opaque fill",
                 ShaderKey::NativeVectorSolidBoxFamily,
+                EnginePipelineLayoutKind::VectorSolidBoxFamily,
                 &self.layouts.vector_solid_box_family_pipeline,
                 "vs_solid_box_family",
                 "fs_opaque_fill",
@@ -1806,6 +2518,7 @@ impl SharedPipelineCache {
             PipelineKey::TextureRetainedUnmasked(fmt) => make(
                 "ProGPU texture retained unmasked",
                 ShaderKey::NativeTextureRetainedUnmasked,
+                EnginePipelineLayoutKind::TextureUnmasked,
                 &self.layouts.texture_unmasked_pipeline,
                 "vs_main",
                 "fs_retained_image_unmasked",
@@ -1816,6 +2529,7 @@ impl SharedPipelineCache {
             PipelineKey::TextureRetainedClip(fmt) => make(
                 "ProGPU texture retained inline clipped",
                 ShaderKey::NativeTextureRetainedClip,
+                EnginePipelineLayoutKind::TextureClip,
                 &self.layouts.texture_clip_pipeline,
                 "vs_main",
                 "fs_retained_image_inline_clipped",
@@ -1826,6 +2540,7 @@ impl SharedPipelineCache {
             PipelineKey::VectorUnmasked(fmt) => make(
                 "ProGPU vector unmasked",
                 ShaderKey::Vector,
+                EnginePipelineLayoutKind::VectorUnmasked,
                 &self.layouts.vector_unmasked_pipeline,
                 "vs_main",
                 "fs_main_unmasked",
@@ -1836,6 +2551,7 @@ impl SharedPipelineCache {
             PipelineKey::VectorMasked(fmt) => make(
                 "ProGPU vector masked",
                 ShaderKey::Vector,
+                EnginePipelineLayoutKind::VectorMasked,
                 &self.layouts.vector_masked_pipeline,
                 "vs_main",
                 "fs_main",
@@ -1846,6 +2562,7 @@ impl SharedPipelineCache {
             PipelineKey::VectorChain(fmt) => make(
                 "ProGPU vector chain",
                 ShaderKey::Vector,
+                EnginePipelineLayoutKind::VectorChain,
                 &self.layouts.vector_chain_pipeline,
                 "vs_main",
                 "fs_main_chain",
@@ -1856,6 +2573,7 @@ impl SharedPipelineCache {
             PipelineKey::TextUnmasked(fmt) => make(
                 "ProGPU text unmasked",
                 ShaderKey::Text,
+                EnginePipelineLayoutKind::TextUnmasked,
                 &self.layouts.text_unmasked_pipeline,
                 "vs_main",
                 "fs_main_unmasked",
@@ -1866,6 +2584,7 @@ impl SharedPipelineCache {
             PipelineKey::TextMasked(fmt) => make(
                 "ProGPU text masked",
                 ShaderKey::Text,
+                EnginePipelineLayoutKind::TextMasked,
                 &self.layouts.text_masked_pipeline,
                 "vs_main",
                 "fs_main",
@@ -1876,6 +2595,7 @@ impl SharedPipelineCache {
             PipelineKey::TextChain(fmt) => make(
                 "ProGPU text chain",
                 ShaderKey::Text,
+                EnginePipelineLayoutKind::TextChain,
                 &self.layouts.text_chain_pipeline,
                 "vs_main",
                 "fs_main_chain",
@@ -1886,6 +2606,7 @@ impl SharedPipelineCache {
             PipelineKey::TextureUnmasked(fmt) => make(
                 "ProGPU texture unmasked",
                 ShaderKey::Texture,
+                EnginePipelineLayoutKind::TextureUnmasked,
                 &self.layouts.texture_unmasked_pipeline,
                 "vs_main",
                 "fs_retained_image_unmasked",
@@ -1896,6 +2617,7 @@ impl SharedPipelineCache {
             PipelineKey::TexturePremulUnmasked(fmt) => make(
                 "ProGPU texture premul unmasked",
                 ShaderKey::Texture,
+                EnginePipelineLayoutKind::TextureUnmasked,
                 &self.layouts.texture_unmasked_pipeline,
                 "vs_main",
                 "fs_retained_image_unmasked",
@@ -1906,6 +2628,7 @@ impl SharedPipelineCache {
             PipelineKey::TexturePremulMasked(fmt) => make(
                 "ProGPU texture premul masked",
                 ShaderKey::Texture,
+                EnginePipelineLayoutKind::TextureMasked,
                 &self.layouts.texture_masked_pipeline,
                 "vs_main",
                 "fs_retained_image",
@@ -1916,6 +2639,7 @@ impl SharedPipelineCache {
             PipelineKey::TexturePremulChain(fmt) => make(
                 "ProGPU texture premul chain",
                 ShaderKey::Texture,
+                EnginePipelineLayoutKind::TextureChain,
                 &self.layouts.texture_chain_pipeline,
                 "vs_main",
                 "fs_retained_image_chain",
@@ -1926,6 +2650,7 @@ impl SharedPipelineCache {
             PipelineKey::TextureStraightMasked(fmt) => make(
                 "ProGPU texture straight masked",
                 ShaderKey::Texture,
+                EnginePipelineLayoutKind::TextureMasked,
                 &self.layouts.texture_masked_pipeline,
                 "vs_main",
                 "fs_retained_image",
@@ -1936,6 +2661,7 @@ impl SharedPipelineCache {
             PipelineKey::TexturePerspectiveUnmasked(fmt) => make(
                 "ProGPU texture perspective unmasked",
                 ShaderKey::Texture,
+                EnginePipelineLayoutKind::TextureUnmasked,
                 &self.layouts.texture_unmasked_pipeline,
                 "vs_main",
                 "fs_retained_image_unmasked",
@@ -1946,6 +2672,7 @@ impl SharedPipelineCache {
             PipelineKey::TexturePerspectiveMasked(fmt) => make(
                 "ProGPU texture perspective masked",
                 ShaderKey::Texture,
+                EnginePipelineLayoutKind::TextureMasked,
                 &self.layouts.texture_masked_pipeline,
                 "vs_main",
                 "fs_retained_image",
@@ -1956,6 +2683,7 @@ impl SharedPipelineCache {
             PipelineKey::TargetClear(fmt) => make(
                 "ProGPU target clear",
                 ShaderKey::TargetClear,
+                EnginePipelineLayoutKind::TargetClear,
                 &self.layouts.target_clear_pipeline,
                 "vs_target_clear",
                 "fs_target_clear",
@@ -1969,10 +2697,15 @@ impl SharedPipelineCache {
                 masked,
             } => {
                 let blend = porter_duff_blend_state(blend_mode);
-                let (layout, fs) = if masked {
-                    (&self.layouts.texture_masked_pipeline, "fs_retained_image")
+                let (layout_kind, layout, fs) = if masked {
+                    (
+                        EnginePipelineLayoutKind::TextureMasked,
+                        &self.layouts.texture_masked_pipeline,
+                        "fs_retained_image",
+                    )
                 } else {
                     (
+                        EnginePipelineLayoutKind::TextureUnmasked,
                         &self.layouts.texture_unmasked_pipeline,
                         "fs_retained_image_unmasked",
                     )
@@ -1980,6 +2713,7 @@ impl SharedPipelineCache {
                 make(
                     "ProGPU group blend",
                     ShaderKey::Texture,
+                    layout_kind,
                     layout,
                     "vs_main",
                     fs,
@@ -1993,6 +2727,7 @@ impl SharedPipelineCache {
                 make(
                     "ProGPU group blend chain",
                     ShaderKey::Texture,
+                    EnginePipelineLayoutKind::TextureChain,
                     &self.layouts.texture_chain_pipeline,
                     "vs_main",
                     "fs_retained_image_chain",
@@ -2004,6 +2739,7 @@ impl SharedPipelineCache {
             PipelineKey::AdvancedBlend(fmt) => make(
                 "ProGPU advanced blend",
                 ShaderKey::AdvancedBlend,
+                EnginePipelineLayoutKind::AdvancedBlend,
                 &self.layouts.advanced_blend_pipeline,
                 "vs_main",
                 "fs_main",
@@ -2014,6 +2750,7 @@ impl SharedPipelineCache {
             PipelineKey::PathScatter => make(
                 "ProGPU path scatter",
                 ShaderKey::NativePathScatter,
+                EnginePipelineLayoutKind::PathScatter,
                 &self.layouts.path_scatter_pipeline,
                 "vs_scatter",
                 "fs_scatter",
@@ -2033,7 +2770,8 @@ fn is_compute_key(key: PipelineKey) -> bool {
             | PipelineKey::PathTiledLinear
             | PipelineKey::PathTiledCubic
             | PipelineKey::GlyphRaster
-            | PipelineKey::BinaryGlyphRaster
+            | PipelineKey::BinaryGlyphHorizontal
+            | PipelineKey::BinaryGlyphVertical
             | PipelineKey::BlurHorizontal
             | PipelineKey::BlurVertical
             | PipelineKey::DropShadowCompose
@@ -2057,6 +2795,10 @@ fn shader_source(key: ShaderKey) -> (&'static str, &'static str) {
         ShaderKey::NativeVectorSolidBoxFamily => (
             "ProGPU NativeVectorSolidBoxFamily.wgsl",
             shaders::NATIVE_VECTOR_SOLID_BOX_FAMILY,
+        ),
+        ShaderKey::NativeVectorGradientBox => (
+            "ProGPU NativeVectorGradientBox.wgsl",
+            shaders::NATIVE_VECTOR_GRADIENT_BOX,
         ),
         ShaderKey::NativeTextureRetainedUnmasked => (
             "ProGPU NativeTextureRetainedUnmasked.wgsl",
@@ -2283,6 +3025,7 @@ fn key_matches_format(key: PipelineKey, format: wgpu::TextureFormat) -> bool {
         | PipelineKey::TextClip(f)
         | PipelineKey::VectorSolidRect(f)
         | PipelineKey::VectorSolidBoxFamily(f)
+        | PipelineKey::VectorGradientBox(f)
         | PipelineKey::VectorOpaqueFill(f)
         | PipelineKey::TextureRetainedUnmasked(f)
         | PipelineKey::TextureRetainedClip(f)
@@ -2308,7 +3051,8 @@ fn key_matches_format(key: PipelineKey, format: wgpu::TextureFormat) -> bool {
         | PipelineKey::PathTiledLinear
         | PipelineKey::PathTiledCubic
         | PipelineKey::GlyphRaster
-        | PipelineKey::BinaryGlyphRaster
+        | PipelineKey::BinaryGlyphHorizontal
+        | PipelineKey::BinaryGlyphVertical
         | PipelineKey::BlurHorizontal
         | PipelineKey::BlurVertical
         | PipelineKey::DropShadowCompose => true,
@@ -2361,10 +3105,12 @@ fn encode_pipeline_key(key: PipelineKey) -> [u8; PIPELINE_RECORD_KEY_BYTES] {
         PipelineKey::PathTiledLinear => (31, 0, 0),
         PipelineKey::PathTiledCubic => (32, 0, 0),
         PipelineKey::GlyphRaster => (33, 0, 0),
-        PipelineKey::BinaryGlyphRaster => (34, 0, 0),
+        PipelineKey::BinaryGlyphHorizontal => (34, 0, 0),
         PipelineKey::BlurHorizontal => (35, 0, 0),
         PipelineKey::BlurVertical => (36, 0, 0),
         PipelineKey::DropShadowCompose => (37, 0, 0),
+        PipelineKey::VectorGradientBox(f) => (38, encode_texture_format(f), 0),
+        PipelineKey::BinaryGlyphVertical => (39, 0, 0),
     };
     let mut out = [0u8; PIPELINE_RECORD_KEY_BYTES];
     out[0..2].copy_from_slice(&tag.to_le_bytes());
@@ -2419,10 +3165,61 @@ fn decode_pipeline_key(bytes: &[u8; PIPELINE_RECORD_KEY_BYTES]) -> Option<Pipeli
         31 => Some(PipelineKey::PathTiledLinear),
         32 => Some(PipelineKey::PathTiledCubic),
         33 => Some(PipelineKey::GlyphRaster),
-        34 => Some(PipelineKey::BinaryGlyphRaster),
+        34 => Some(PipelineKey::BinaryGlyphHorizontal),
         35 => Some(PipelineKey::BlurHorizontal),
         36 => Some(PipelineKey::BlurVertical),
         37 => Some(PipelineKey::DropShadowCompose),
+        38 => Some(PipelineKey::VectorGradientBox(fmt()?)),
+        39 => Some(PipelineKey::BinaryGlyphVertical),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pipeline_key_round_trips_gradient_box_and_binary_glyph_passes() {
+        for key in [
+            PipelineKey::VectorGradientBox(wgpu::TextureFormat::Rgba8Unorm),
+            PipelineKey::VectorGradientBox(wgpu::TextureFormat::Bgra8Unorm),
+            PipelineKey::BinaryGlyphHorizontal,
+            PipelineKey::BinaryGlyphVertical,
+        ] {
+            let encoded = encode_pipeline_key(key);
+            assert_eq!(decode_pipeline_key(&encoded), Some(key));
+        }
+    }
+
+    #[test]
+    #[ignore = "requires an actual GPU device"]
+    fn all_compute_pipelines_including_binary_glyph_compile_without_error() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter =
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+                .expect("adapter");
+        let (device, _queue) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+                required_limits: adapter.limits(),
+                ..Default::default()
+            }))
+            .expect("device");
+        let cache = SharedPipelineCache::new(&device);
+        let mut counters = NativeFrameCounters::default();
+        for key in [
+            PipelineKey::PathTiledSingle,
+            PipelineKey::PathTiledLinear,
+            PipelineKey::PathTiledCubic,
+            PipelineKey::GlyphRaster,
+            PipelineKey::BinaryGlyphHorizontal,
+            PipelineKey::BinaryGlyphVertical,
+            PipelineKey::BlurHorizontal,
+            PipelineKey::BlurVertical,
+            PipelineKey::DropShadowCompose,
+        ] {
+            let _ = cache.get_compute(key, &mut counters);
+        }
+        assert_eq!(counters.compute_pipelines_total, 9);
     }
 }

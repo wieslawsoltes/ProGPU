@@ -223,6 +223,8 @@ pub const NATIVE_TEXT_UPRIGHT: &str = concat!(
 pub const NATIVE_VECTOR_SOLID_RECT: &str = native_shader!("NativeVectorSolidRect");
 /// Lean split native solid-box family vector shader (unmasked solid box & opaque fill).
 pub const NATIVE_VECTOR_SOLID_BOX_FAMILY: &str = native_shader!("NativeVectorSolidBoxFamily");
+/// Lean split native gradient-box vector shader (unmasked solid/linear/radial/conical/sweep boxes).
+pub const NATIVE_VECTOR_GRADIENT_BOX: &str = native_shader!("NativeVectorGradientBox");
 /// Lean split native unmasked retained texture shader.
 pub const NATIVE_TEXTURE_RETAINED_UNMASKED: &str = concat!(
     shader!("TextureImageSamplingCommon"),
@@ -297,6 +299,7 @@ pub const MODULES: &[(&str, &str)] = &[
         "native_vector_solid_box_family",
         NATIVE_VECTOR_SOLID_BOX_FAMILY,
     ),
+    ("native_vector_gradient_box", NATIVE_VECTOR_GRADIENT_BOX),
     (
         "native_texture_retained_unmasked",
         NATIVE_TEXTURE_RETAINED_UNMASKED,
