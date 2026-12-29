@@ -340,6 +340,26 @@ bool semantic_image_sampling_payload_is_exact_and_bounded() {
     float patch_kind = 0.0F;
     float blend_mode = 0.0F;
     float patch_opacity = 0.0F;
+    // A texture patch carries the address modes of its image: clamped unless the image repeats.
+    for (std::uint32_t address_u = 0U; address_u <= 2U; ++address_u) {
+        for (std::uint32_t address_v = 0U; address_v <= 2U; ++address_v) {
+            auto addressed = image;
+            addressed.flags |= (address_u << PROGPU_NATIVE_SCENE_IMAGE_ADDRESS_U_SHIFT) |
+                (address_v << PROGPU_NATIVE_SCENE_IMAGE_ADDRESS_V_SHIFT);
+            semantic::resolve_image_patch_vertex_attributes(
+                addressed,
+                patches[0],
+                false,
+                color,
+                patch_kind,
+                blend_mode,
+                patch_opacity);
+            if (patch_kind != 0.0F || blend_mode != static_cast<float>(address_u) ||
+                patch_opacity != static_cast<float>(address_v)) {
+                return false;
+            }
+        }
+    }
     semantic::resolve_image_patch_vertex_attributes(
         image,
         patches[1],

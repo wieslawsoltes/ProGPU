@@ -176,4 +176,36 @@ theorem compositor_changed_area_tile_grid_and_union_bounded
   unfold changedAreaTileCount at hmax ⊢
   omega
 
+/-- The texel that an image `texels` wide is sampled at for the texel index `i` of one axis: address
+    mode 1 repeats the image, mode 0 clamps to it. -/
+def imageAddressedTexel (mode texels : Nat) (i : Int) : Int :=
+  if mode = 1 then i % texels else if i < 0 then 0 else if i < texels then i else texels - 1
+
+/-- The address modes `Texture.wgsl` takes from the two attributes of a vertex: those of an ordinary
+    image or texture patch, and clamping for the patches that use the attributes for a blend mode. -/
+def imageVertexAddressModes (ordinary : Bool) (first second : Nat) : Nat × Nat :=
+  if ordinary then (first, second) else (0, 0)
+
+/-- `src/ProGPU.Scene/Compositor.cs` (L15707-L15708): an ordinary image or patch passes its own
+    address modes, so a clamped one takes its nearest edge texel on both axes for every fragment outside
+    it. The constant 1 that was passed for the second axis repeats: one texel before the first is the
+    opposite edge. -/
+theorem compositor_image_quad_keeps_address_modes (u v texels : Nat) (i : Int) (h : 0 < texels) :
+    imageVertexAddressModes true u v = (u, v) ∧
+    imageVertexAddressModes false u v = (0, 0) ∧
+    (i < 0 → imageAddressedTexel 0 texels i = 0) ∧
+    ((texels : Int) ≤ i → imageAddressedTexel 0 texels i = texels - 1) ∧
+    imageAddressedTexel 1 texels (-1) = texels - 1 := by
+  refine ⟨rfl, rfl, ?_, ?_, ?_⟩
+  · intro hi
+    simp [imageAddressedTexel, hi]
+  · intro hi
+    have h0 : ¬ i < 0 := by omega
+    have h1 : ¬ i < (texels : Int) := by omega
+    simp [imageAddressedTexel, h0, h1]
+  · have hwrap : (-1 : Int) % texels = (-1 + texels) % texels := (Int.add_emod_right (-1) texels).symm
+    simp only [imageAddressedTexel, ite_true]
+    rw [hwrap, Int.emod_eq_of_lt (by omega) (by omega)]
+    omega
+
 end ProGpuLean.Src.ProGPUScene.RootFilesPart03
