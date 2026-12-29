@@ -153,7 +153,15 @@ sealed class SfntFontFace
 
     private static SfntFontFace LoadCore(ReadOnlyMemory<byte> fontData, int faceIndex)
     {
-        uint[] faceOffsets = ReadFaceOffsets(fontData.Span);
+        ReadOnlySpan<byte> data = fontData.Span;
+        uint[] faceOffsets = ReadFaceOffsets(data);
+        // Preserve whole-collection directory validation parity without
+        // allocating table dictionaries or SfntFontFace instances for unselected faces.
+        for (int i = 0; i < faceOffsets.Length; i++)
+        {
+            ValidateFaceDirectory(data, faceOffsets[i]);
+        }
+
         if ((uint)faceIndex >= (uint)faceOffsets.Length)
         {
             throw new ArgumentOutOfRangeException(nameof(faceIndex));
@@ -660,9 +668,8 @@ sealed class SfntFontFace
         return offsets;
     }
 
-    private static SfntFontFace ParseFace(ReadOnlyMemory<byte> memory, int faceIndex, uint baseOffset)
+    private static ushort ValidateFaceDirectory(ReadOnlySpan<byte> data, uint baseOffset)
     {
-        ReadOnlySpan<byte> data = memory.Span;
         if (baseOffset > data.Length || data.Length - baseOffset < 12)
         {
             throw new FormatException("SFNT face header is outside the font data.");
@@ -675,6 +682,15 @@ sealed class SfntFontFace
         {
             throw new FormatException("SFNT table directory is truncated.");
         }
+
+        return tableCount;
+    }
+
+    private static SfntFontFace ParseFace(ReadOnlyMemory<byte> memory, int faceIndex, uint baseOffset)
+    {
+        ReadOnlySpan<byte> data = memory.Span;
+        ushort tableCount = ValidateFaceDirectory(data, baseOffset);
+        int directoryOffset = checked((int)baseOffset + 12);
 
         var tables = new Dictionary<string, SfntTableRecord>(StringComparer.Ordinal);
         for (int i = 0; i < tableCount; i++)
