@@ -17,6 +17,7 @@ public enum ProGpuWindowBackendKind : uint
     Android = 9,
     IOS = 10,
     Browser = 11,
+    LinuxFb = 12,
 }
 
 public enum ProGpuWindowState : uint

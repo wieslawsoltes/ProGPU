@@ -19,20 +19,21 @@ theorem progpu_surface_kind_discriminants_and_dimensions_valid (w h raw : Nat) :
     (0 ≤ clampNat 0 10 raw ∧ clampNat 0 10 raw ≤ 10) :=
   ⟨by decide, by omega, by omega, clamp_nat_bounds (by omega)⟩
 
-/-- `ProGpuWindowTypes.cs`: all 12 `ProGpuWindowBackendKind` discriminants `[0..11]` and
-    3 `ProGpuZOrderMode` discriminants `[0..2]` are pairwise distinct, and raw backend
-    clamping is bounded and idempotent. -/
+/-- `ProGpuWindowTypes.cs`: all 13 `ProGpuWindowBackendKind` discriminants `[0..12]` (including
+    `LinuxFb = 12`) and 3 `ProGpuZOrderMode` discriminants `[0..2]` are pairwise distinct, and raw
+    backend clamping is bounded and idempotent. -/
 theorem progpu_window_backend_kind_discriminants_valid (raw : Nat) :
-    allDistinctNat [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] = true ∧
+    allDistinctNat [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] = true ∧
     allDistinctNat [0, 1, 2] = true ∧
-    (0 ≤ clampNat 0 11 raw ∧ clampNat 0 11 raw ≤ 11) ∧
-    clampNat 0 11 (clampNat 0 11 raw) = clampNat 0 11 raw :=
+    (0 ≤ clampNat 0 12 raw ∧ clampNat 0 12 raw ≤ 12) ∧
+    clampNat 0 12 (clampNat 0 12 raw) = clampNat 0 12 raw :=
   ⟨by decide, by decide, clamp_nat_bounds (by omega), clamp_nat_idempotent (by omega)⟩
 
-/-- `ProGpuInputTypes.cs`: all 25 `ProGpuEventKind` discriminants `[0..24]` are pairwise
-    distinct and all 6 `ProGpuModifiers` bitflags `[1, 2, 4, 8, 16, 32]` are pairwise disjoint. -/
+/-- `ProGpuInputTypes.cs`: all 31 `ProGpuEventKind` discriminants `[0..30]` (including mobile
+    touch/pinch/suspend/memory-warning/theme events) are pairwise distinct and all 6
+    `ProGpuModifiers` bitflags `[1, 2, 4, 8, 16, 32]` are pairwise disjoint. -/
 theorem progpu_input_event_kind_discriminants_valid :
-    allDistinctNat [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24] = true ∧
+    allDistinctNat [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30] = true ∧
     pairwiseDisjointMasks [1, 2, 4, 8, 16, 32] = true := by
   decide
 

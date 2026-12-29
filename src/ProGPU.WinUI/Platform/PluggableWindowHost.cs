@@ -101,10 +101,22 @@ public sealed class PluggableWindowHost : IWindowHost, IWindowActivationHost, ID
                 platformWindow.Activate();
             }
             ProGpuSurfaceHandle surfaceHandle = platformWindow.GetSurfaceHandle();
+            bool preferPluggableCompositor =
+                _wgpuSurfaceContextFactory is null &&
+                _renderBackend is not null &&
+                _renderBackendKind != ProGpuRenderBackendKind.Auto &&
+                _renderBackendKind != ProGpuRenderBackendKind.ProGpuWebGpu &&
+                _renderBackend.IsBackendAvailable(_renderBackendKind);
+
             if (_wgpuSurfaceContextFactory is not null)
             {
                 wgpuContext = _wgpuSurfaceContextFactory(surfaceHandle);
                 window.InitializeExternalRenderer(wgpuContext, surfaceHandle.EffectiveScaleFactor);
+            }
+            else if (preferPluggableCompositor)
+            {
+                _compositor ??= _renderBackend!.CreateCompositor(_renderBackendKind);
+                compositorTarget = _compositor.CreateWindowTarget(platformWindow);
             }
             else if (surfaceHandle.IsPresentable && WgpuContext.IsSurfaceHandleSupported(in surfaceHandle))
             {

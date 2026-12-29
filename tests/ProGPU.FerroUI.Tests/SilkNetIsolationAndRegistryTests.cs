@@ -127,6 +127,8 @@ public sealed class SilkNetIsolationAndRegistryTests : IDisposable
     [InlineData("android", ProGpuWindowBackendKind.Android)]
     [InlineData("ios", ProGpuWindowBackendKind.IOS)]
     [InlineData("browser", ProGpuWindowBackendKind.Browser)]
+    [InlineData("linuxfb", ProGpuWindowBackendKind.LinuxFb)]
+    [InlineData("linux-framebuffer", ProGpuWindowBackendKind.LinuxFb)]
     public void WindowingRegistry_ParsesAllBackendNames(string raw, ProGpuWindowBackendKind expected)
     {
         Assert.True(ProGpuWindowingRegistry.TryParseBackendKind(raw, out ProGpuWindowBackendKind parsed));
@@ -157,6 +159,7 @@ public sealed class SilkNetIsolationAndRegistryTests : IDisposable
         // Real FerroRenderBackend registration supports all FerroUI backends
         FerroRenderBackend.Register();
         Assert.True(FerroRenderBackend.Instance.SupportsBackend(ProGpuRenderBackendKind.FerroUISkia));
+        Assert.True(FerroRenderBackend.Instance.SupportsBackend(ProGpuRenderBackendKind.FerroUISkiaGraphite));
         Assert.True(FerroRenderBackend.Instance.SupportsBackend(ProGpuRenderBackendKind.FerroUIVelloCpu));
         Assert.True(FerroRenderBackend.Instance.SupportsBackend(ProGpuRenderBackendKind.FerroUIVelloHybrid));
         Assert.True(FerroRenderBackend.Instance.SupportsBackend(ProGpuRenderBackendKind.FerroUIVelloGpu));
@@ -172,6 +175,8 @@ public sealed class SilkNetIsolationAndRegistryTests : IDisposable
     [InlineData("auto", ProGpuRenderBackendKind.Auto)]
     [InlineData("ferroui-skia", ProGpuRenderBackendKind.FerroUISkia)]
     [InlineData("skia", ProGpuRenderBackendKind.FerroUISkia)]
+    [InlineData("skia-graphite", ProGpuRenderBackendKind.FerroUISkiaGraphite)]
+    [InlineData("graphite", ProGpuRenderBackendKind.FerroUISkiaGraphite)]
     [InlineData("vello-cpu", ProGpuRenderBackendKind.FerroUIVelloCpu)]
     [InlineData("vello-hybrid", ProGpuRenderBackendKind.FerroUIVelloHybrid)]
     [InlineData("vello-gpu", ProGpuRenderBackendKind.FerroUIVelloGpu)]

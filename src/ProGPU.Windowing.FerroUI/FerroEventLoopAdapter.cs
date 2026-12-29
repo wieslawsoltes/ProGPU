@@ -189,6 +189,9 @@ public sealed unsafe class FerroEventLoopAdapter : IProGpuEventLoop
     public FerroEventReader PumpRawEvents(uint timeoutMs, out int bytesWritten)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        _pendingRingBytes = 0;
+        _pendingEventOffset = 0;
+        _pendingEventsRemaining = 0;
         return PumpIntoRing(timeoutMs, out bytesWritten);
     }
 

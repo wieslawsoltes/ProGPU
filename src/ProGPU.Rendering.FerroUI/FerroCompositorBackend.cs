@@ -110,6 +110,31 @@ public sealed class FerroCompositorBackend : IProGpuCompositorBackend
         return FerroRenderMapper.ToFrameStats(in stats);
     }
 
+    public ProGpuFrameStats SubmitAndRenderScene(IProGpuRenderTarget target, IProGpuSceneEncoder encoder, double timestampSec)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        ArgumentNullException.ThrowIfNull(encoder);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        FerroRenderTargetAdapter ferroTarget = UnwrapTarget(target);
+        if (encoder is FerroSceneEncoder ferroEncoder)
+        {
+            FerroHostFrameStats fused = ferroEncoder.NativeWriter.FlushAndRender(
+                _compositor,
+                ferroTarget.NativeTarget,
+                timestampSec);
+            return FerroRenderMapper.ToFrameStats(in fused);
+        }
+
+        ReadOnlySpan<byte> encoded = encoder.GetEncodedBytes();
+        FerroHostFrameStats stats = _compositor.SubmitAndRenderRing(ferroTarget.NativeTarget, encoded, timestampSec);
+        if (!encoded.IsEmpty)
+        {
+            encoder.Reset();
+        }
+        return FerroRenderMapper.ToFrameStats(in stats);
+    }
+
     public void StartScalarAnimation(
         IProGpuRenderTarget target,
         uint visualId,

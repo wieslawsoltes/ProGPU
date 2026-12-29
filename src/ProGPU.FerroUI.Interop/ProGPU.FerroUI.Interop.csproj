@@ -4,6 +4,8 @@
     <ImplicitUsings>disable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <DisableRuntimeMarshalling>true</DisableRuntimeMarshalling>
+    <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>FerroUI.Host.Interop</RootNamespace>
     <Description>Canonical zero-dependency .NET 10 interop bindings for the FerroUI Host C ABI (ferroui_host_capi, ABI v1, FHE1 event ring, FHS1 scene command ring).</Description>
     <PackageTags>progpu;ferroui;interop;cabi;windowing;compositor</PackageTags>

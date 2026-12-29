@@ -19,6 +19,7 @@ public enum ProGpuRenderBackendKind : uint
     FerroUIProGpuRust = 8,
     ProGpuWebGpu = 9,
     Headless = 10,
+    FerroUISkiaGraphite = 11,
 }
 
 public enum ProGpuVisualKind : uint

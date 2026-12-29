@@ -103,6 +103,7 @@ public sealed class SurfaceHandleAndWinUiSeamTests : IDisposable
         [
             ProGpuRenderBackendKind.Auto,
             ProGpuRenderBackendKind.FerroUISkia,
+            ProGpuRenderBackendKind.FerroUISkiaGraphite,
             ProGpuRenderBackendKind.FerroUIVelloCpu,
             ProGpuRenderBackendKind.FerroUIVelloHybrid,
             ProGpuRenderBackendKind.FerroUIVelloGpu,
@@ -137,6 +138,17 @@ public sealed class SurfaceHandleAndWinUiSeamTests : IDisposable
         Assert.Equal(850UL, stats.FrameTimeUs);
         Assert.Equal(2u, stats.ActiveAnimations);
         Assert.True(stats.FullRedraw);
+
+        Assert.False(FerroRenderMapper.HasCapabilityForBackend(FerroHostCapabilities.RenSkia, ProGpuRenderBackendKind.FerroUISkiaGraphite));
+        Assert.True(FerroRenderMapper.HasCapabilityForBackend(FerroHostCapabilities.RenSkiaGraphite, ProGpuRenderBackendKind.FerroUISkiaGraphite));
+        Assert.False(FerroSurfaceHandleMapper.HasCapabilityForBackend(FerroHostCapabilities.WinHeadless, ProGpuWindowBackendKind.Android));
+        Assert.True(FerroSurfaceHandleMapper.HasCapabilityForBackend(FerroHostCapabilities.WinAndroid, ProGpuWindowBackendKind.Android));
+        Assert.False(FerroSurfaceHandleMapper.HasCapabilityForBackend(FerroHostCapabilities.WinHeadless, ProGpuWindowBackendKind.IOS));
+        Assert.True(FerroSurfaceHandleMapper.HasCapabilityForBackend(FerroHostCapabilities.WinIOS, ProGpuWindowBackendKind.IOS));
+        Assert.False(FerroSurfaceHandleMapper.HasCapabilityForBackend(FerroHostCapabilities.WinHeadless, ProGpuWindowBackendKind.Browser));
+        Assert.True(FerroSurfaceHandleMapper.HasCapabilityForBackend(FerroHostCapabilities.WinBrowser, ProGpuWindowBackendKind.Browser));
+        Assert.False(FerroSurfaceHandleMapper.HasCapabilityForBackend(FerroHostCapabilities.WinHeadless, ProGpuWindowBackendKind.LinuxFb));
+        Assert.True(FerroSurfaceHandleMapper.HasCapabilityForBackend(FerroHostCapabilities.WinLinuxFb, ProGpuWindowBackendKind.LinuxFb));
     }
 
     [Fact]

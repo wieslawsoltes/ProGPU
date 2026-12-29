@@ -44,6 +44,9 @@ public static class FerroSurfaceHandleMapper
             case ProGpuWindowBackendKind.Browser:
                 hostBackend = FerroHostWindowBackend.Browser;
                 return true;
+            case ProGpuWindowBackendKind.LinuxFb:
+                hostBackend = FerroHostWindowBackend.LinuxFb;
+                return true;
             default:
                 hostBackend = FerroHostWindowBackend.Auto;
                 return false;
@@ -61,6 +64,7 @@ public static class FerroSurfaceHandleMapper
         FerroHostWindowBackend.IOS => ProGpuWindowBackendKind.IOS,
         FerroHostWindowBackend.Android => ProGpuWindowBackendKind.Android,
         FerroHostWindowBackend.Browser => ProGpuWindowBackendKind.Browser,
+        FerroHostWindowBackend.LinuxFb => ProGpuWindowBackendKind.LinuxFb,
         _ => ProGpuWindowBackendKind.FerroUI,
     };
 
@@ -256,7 +260,10 @@ public static class FerroSurfaceHandleMapper
         ProGpuWindowBackendKind.Wayland => (capabilities & FerroHostCapabilities.WinWayland) != 0,
         ProGpuWindowBackendKind.X11 => (capabilities & FerroHostCapabilities.WinX11) != 0,
         ProGpuWindowBackendKind.Vnc => (capabilities & FerroHostCapabilities.WinVnc) != 0,
-        ProGpuWindowBackendKind.Android or ProGpuWindowBackendKind.IOS or ProGpuWindowBackendKind.Browser => true,
+        ProGpuWindowBackendKind.LinuxFb => (capabilities & FerroHostCapabilities.WinLinuxFb) != 0,
+        ProGpuWindowBackendKind.IOS => (capabilities & FerroHostCapabilities.WinIOS) != 0,
+        ProGpuWindowBackendKind.Android => (capabilities & FerroHostCapabilities.WinAndroid) != 0,
+        ProGpuWindowBackendKind.Browser => (capabilities & FerroHostCapabilities.WinBrowser) != 0,
         _ => false,
     };
 }

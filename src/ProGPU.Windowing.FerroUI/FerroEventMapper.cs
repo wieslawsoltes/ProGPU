@@ -277,6 +277,88 @@ public static class FerroEventMapper
                     TimestampMs = record.TimestampMs,
                 };
 
+            case FerroHostEventKind.PointerCancel:
+                return new ProGpuInputEvent
+                {
+                    Kind = ProGpuEventKind.PointerCancel,
+                    WindowId = record.Window,
+                    TimestampMs = record.TimestampMs,
+                    X = record.F32_0,
+                    Y = record.F32_1,
+                    Modifiers = MapModifiers(record.Flags),
+                    PointerId = record.U64_0,
+                };
+
+            case FerroHostEventKind.Touch:
+                FerroEventReader.UnpackTouch(
+                    in record,
+                    out float tx,
+                    out float ty,
+                    out float pressure,
+                    out uint touchPhase,
+                    out uint touchMods,
+                    out ulong touchId);
+                return new ProGpuInputEvent
+                {
+                    Kind = ProGpuEventKind.Touch,
+                    WindowId = record.Window,
+                    TimestampMs = record.TimestampMs,
+                    X = tx,
+                    Y = ty,
+                    Pressure = pressure,
+                    TouchPhase = touchPhase,
+                    Modifiers = MapModifiers(touchMods),
+                    PointerId = touchId,
+                    PointerDeviceKind = ProGpuPointerDeviceKind.Touch,
+                };
+
+            case FerroHostEventKind.PinchGesture:
+                FerroEventReader.UnpackPinchGesture(
+                    in record,
+                    out float gx,
+                    out float gy,
+                    out float gdx,
+                    out float gdy,
+                    out int gkind,
+                    out uint gmods);
+                return new ProGpuInputEvent
+                {
+                    Kind = ProGpuEventKind.PinchGesture,
+                    WindowId = record.Window,
+                    TimestampMs = record.TimestampMs,
+                    X = gx,
+                    Y = gy,
+                    DeltaX = gdx,
+                    DeltaY = gdy,
+                    Reason = unchecked((uint)gkind),
+                    Modifiers = MapModifiers(gmods),
+                };
+
+            case FerroHostEventKind.Suspended:
+                return new ProGpuInputEvent
+                {
+                    Kind = ProGpuEventKind.Suspended,
+                    WindowId = record.Window,
+                    TimestampMs = record.TimestampMs,
+                };
+
+            case FerroHostEventKind.MemoryWarning:
+                return new ProGpuInputEvent
+                {
+                    Kind = ProGpuEventKind.MemoryWarning,
+                    WindowId = record.Window,
+                    TimestampMs = record.TimestampMs,
+                };
+
+            case FerroHostEventKind.ThemeChanged:
+                return new ProGpuInputEvent
+                {
+                    Kind = ProGpuEventKind.ThemeChanged,
+                    WindowId = record.Window,
+                    TimestampMs = record.TimestampMs,
+                    ThemeIsDark = FerroEventReader.UnpackThemeIsDark(in record),
+                };
+
             default:
                 return new ProGpuInputEvent
                 {

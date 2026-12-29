@@ -153,6 +153,12 @@ public enum ProGpuEventKind : uint
     Destroyed = 22,
     Resumed = 23,
     Exiting = 24,
+    PointerCancel = 25,
+    Touch = 26,
+    PinchGesture = 27,
+    Suspended = 28,
+    MemoryWarning = 29,
+    ThemeChanged = 30,
 }
 
 /// <summary>
@@ -193,6 +199,9 @@ public readonly record struct ProGpuInputEvent
 
     public ulong UserTag { get; init; }
     public ulong UserPayload { get; init; }
+    public float Pressure { get; init; }
+    public uint TouchPhase { get; init; }
+    public bool ThemeIsDark { get; init; }
 
     public string? Text { get; init; }
 }

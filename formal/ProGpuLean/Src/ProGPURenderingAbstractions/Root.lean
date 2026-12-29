@@ -10,14 +10,15 @@ import ProGpuLean.Core.Models.FileInvariants
 namespace ProGpuLean.Src.ProGPURenderingAbstractions.Root
 open ProGpuLean.Core.Models.FileInvariants
 
-/-- `ProGpuRenderBackendKind` has 11 pairwise-distinct discriminants `[0..10]`,
-    `ProGpuUiQuad` is 120B, `ProGpuGradientStop` is 8B, and raw tag clamping is bounded & idempotent. -/
+/-- `ProGpuRenderBackendKind` has 12 pairwise-distinct discriminants `[0..11]` (including
+    `FerroUISkiaGraphite = 11`), `ProGpuUiQuad` is 120B, `ProGpuGradientStop` is 8B, and raw tag
+    clamping is bounded & idempotent. -/
 theorem progpu_render_backend_kind_discriminants_valid (raw : Nat) :
-    allDistinctNat [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10] = true ∧
+    allDistinctNat [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] = true ∧
     structBytes [16, 16, 16, 16, 16, 24, 16] = 120 ∧
     structBytes [4, 4] = 8 ∧
-    (0 ≤ clampNat 0 10 raw ∧ clampNat 0 10 raw ≤ 10) ∧
-    clampNat 0 10 (clampNat 0 10 raw) = clampNat 0 10 raw :=
+    (0 ≤ clampNat 0 11 raw ∧ clampNat 0 11 raw ≤ 11) ∧
+    clampNat 0 11 (clampNat 0 11 raw) = clampNat 0 11 raw :=
   ⟨by decide, by decide, by decide, clamp_nat_bounds (by omega), clamp_nat_idempotent (by omega)⟩
 
 /-- `IProGpuSceneEncoder.cs`: 5 distinct rendering resource and encoder interfaces
