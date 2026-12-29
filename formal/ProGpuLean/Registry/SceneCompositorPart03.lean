@@ -196,7 +196,8 @@ def laws : List LawEntry := [
   LawEntry.mk "ProGpuLean.Src.ProGPUBackendNative.Root.backend_native_gaming_capabilities_disjoint" "Backend/NativeCSharp" "src/ProGPU.Backend.Native/NativeRendererTypes.cs" "L20-L50" "C# NativeGamingCapabilities bits 55..60 and NativeProfilerBackend 0..4 match native C ABI.",
   LawEntry.mk "ProGpuLean.Src.ProGPURust.NativeScene.EngineFiles.engine_asd_closed_pso_matrix_and_archive_bounds" "NativeScene/Asd" "src/ProGPU.Rust/src/native_scene/engine/asd.rs" "L1-L224" "Pure-Rust ASD SODB closed 32-family PSO matrix and 24-byte SCPK/SODB/DPLB archive header invariants.",
   LawEntry.mk "ProGpuLean.Src.ProGPURust.NativeScene.EngineFiles.engine_hdr_fsr_color_vision_discriminants_valid" "NativeScene/Hdr" "src/ProGPU.Rust/src/native_scene/engine/hdr.rs" "L1-L290" "Pure-Rust HDR, AMD FSR 4.1.2/Lite, and color-vision accessibility discriminants and luminance clamp bounds.",
-  LawEntry.mk "ProGpuLean.Src.ProGPURust.NativeScene.EngineFiles.engine_video_nv12_p010_discriminants_valid" "NativeScene/Video" "src/ProGPU.Rust/src/native_scene/engine/video.rs" "L1-L220" "Pure-Rust NV12/P010 zero-copy video pixel format, color matrix, and transfer discriminants."
+  LawEntry.mk "ProGpuLean.Src.ProGPURust.NativeScene.EngineFiles.engine_video_nv12_p010_discriminants_valid" "NativeScene/Video" "src/ProGPU.Rust/src/native_scene/engine/video.rs" "L1-L220" "Pure-Rust NV12/P010 zero-copy video pixel format, color matrix, and transfer discriminants.",
+  LawEntry.mk "ProGpuLean.Src.ProGPUScene.RootFilesPart03.compositor_changed_area_tile_grid_and_union_bounded" "sceneCompositor" "src/ProGPU.Scene/Compositor.ChangedArea.cs" "L1-L290" "Compositor.ChangedArea.cs: 32px tile hashing grid covers the viewport and clamps dirty tile unions strictly within viewport bounds."
 ]
 
 end ProGpuLean.Registry.SceneCompositorPart03

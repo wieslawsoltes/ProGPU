@@ -151,7 +151,8 @@ def laws : List LawEntry := [
   LawEntry.mk "ProGpuLean.Src.ProGPUDirectX.Root.dx_dxbc_token_cursor_progress" "Runtime/DirectX" "src/ProGPU.DirectX/ProGpuDirectXBytecodeTranslator.cs" "L180-L210" "Validated DXBC instruction tokens (instLen >= 1, cursor + instLen <= total) strictly advance cursor within bounds.",
   LawEntry.mk "ProGpuLean.Src.ProGPUDirectX.Root.dx12_fence_signal_monotonic" "Runtime/DirectX" "src/ProGPU.DirectX/ProGpuDirectX12.cs" "L315-L345" "Direct3D 12 fence Signal monotonically advances completed value and preserves wait satisfaction.",
   LawEntry.mk "ProGpuLean.Src.ProGPUDirectX.RootFiles.pro_gpu_direct_xbytecode_translator_buffer_capacity_and_subslice_safe" "backendsRuntime" "src/ProGPU.DirectX/ProGpuDirectXBytecodeTranslator.cs" "L6-L30" "ProGpuDirectXBytecodeTranslator.cs: DXBC instruction token decoding preserves cursor progress and buffer bounds.",
-  LawEntry.mk "ProGpuLean.Src.ProGPUDirectX.RootFiles.pro_gpu_direct_x12_lifecycle_close_fail_closed" "backendsRuntime" "src/ProGPU.DirectX/ProGpuDirectX12.cs" "L5-L30" "ProGpuDirectX12.cs: D3D12 objects close fail-closed, strictly advance generation, and keep repeated close closed."
+  LawEntry.mk "ProGpuLean.Src.ProGPUDirectX.RootFiles.pro_gpu_direct_x12_lifecycle_close_fail_closed" "backendsRuntime" "src/ProGPU.DirectX/ProGpuDirectX12.cs" "L5-L30" "ProGpuDirectX12.cs: D3D12 objects close fail-closed, strictly advance generation, and keep repeated close closed.",
+  LawEntry.mk "ProGpuLean.Src.ProGPUBackend.RootFilesPart03.wgpu_context_surface_copy_dst_policy_admits_only_supported_silk_backends" "backendsRuntime" "src/ProGPU.Backend/WgpuContext.cs" "L850-L905" "WgpuContext.cs: RequestSurfaceCopies admits CopyDst strictly on SilkNative Metal/Vulkan/D3D12 and fails closed elsewhere."
 ]
 
 end ProGpuLean.Registry.BackendsRuntimePart02

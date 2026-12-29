@@ -531,7 +531,7 @@
     {
       "path": "src/ProGPU.Scene",
       "domain": "sceneCompositor",
-      "fileCount": 111,
+      "fileCount": 112,
       "primaryLaw": "ProGpuLean.Src.ProGPUScene.Root.path_atlas_exact_f32_bound"
     },
     {
@@ -543,7 +543,7 @@
     {
       "path": "src/ProGPU.Tests",
       "domain": "samplesTestsBench",
-      "fileCount": 485,
+      "fileCount": 486,
       "primaryLaw": "ProGpuLean.Src.ProGPUTests.Root.binary_glyph_visit_trace_lane_bounds"
     },
     {

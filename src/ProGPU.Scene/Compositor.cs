@@ -3462,6 +3462,7 @@ public unsafe partial class Compositor : IDisposable
                 }
                 catch (WavefrontFrameFallbackException)
                 {
+                    InvalidateChangedArea();
                     if (retriedWithAtlas)
                     {
                         throw;
@@ -3476,15 +3477,18 @@ public unsafe partial class Compositor : IDisposable
                 }
                 catch (RasterOperationPresentationFallbackException)
                 {
+                    InvalidateChangedArea();
                     RenderRasterOperationPresentation(
                         root,
                         width,
                         height,
                         targetView);
+                    _lastChangedArea = new Rect(0f, 0f, width, height);
                     return;
                 }
                 catch (PathAtlasCapacityExceededException)
                 {
+                    InvalidateChangedArea();
                     if (retriedAfterPathAtlasReset)
                     {
                         throw CreatePathAtlasTerminalException(_pathAtlas);
@@ -3498,7 +3502,7 @@ public unsafe partial class Compositor : IDisposable
                         "[Compositor] Retrying frame compilation after recoverable PathAtlas capacity exhaustion.");
                 }
             }
-            catch (Exception failure) { frameFailure = failure; throw; }
+            catch (Exception failure) { InvalidateChangedArea(); frameFailure = failure; throw; }
             finally
             {
                 _wavefrontFrameEnabled = false;
@@ -3735,6 +3739,8 @@ public unsafe partial class Compositor : IDisposable
         CommandEncoder* encoder = null;
         int preparedExtensionDrawCallRestoreStart = -1;
         bool renderBundleRecorded = false;
+        ChangedAreaFramePlan changedAreaPlan = default;
+        bool keepPrimaryMsaa = false;
         double compileTimeMs;
         double uploadTimeMs;
         long uploadStarted;
@@ -4338,6 +4344,18 @@ SceneStateUploadComplete:
         preparedExtensionDrawCallRestoreStart =
             PrepareExtensionDrawCalls(isOffscreen: false);
 
+        changedAreaPlan = BeginChangedAreaFrame(
+            width,
+            height,
+            renderWidth,
+            renderHeight,
+            targetView,
+            wavefrontEnabled);
+        if (changedAreaPlan.Mode == ChangedAreaMode.Partial)
+        {
+            PrepareChangedAreaClearQuad(width, height, ClearColor);
+        }
+
         // 5. WebGPU Command Encoder and Render Pass Execution
         encoder = CreateCommandEncoder("Compositor Command Encoder\0"u8);
         EncodePendingSceneUploads(encoder);
@@ -4345,22 +4363,22 @@ SceneStateUploadComplete:
         // Run mask render passes first!
         ExecuteMaskRenderPasses(encoder);
 
-        bool canLoadPrimaryMsaa = _retainPrimaryMsaaTarget &&
+        bool loadForChangedArea = changedAreaPlan.Mode == ChangedAreaMode.Partial;
+        keepPrimaryMsaa = (_retainPrimaryMsaaTarget || changedAreaPlan.TrackHistory) &&
+            Options.PrimarySampleCount > 1 &&
+            _msaaTextureView != null &&
+            !(wavefrontEnabled && _wavefrontColorTexture != null);
+        bool canLoadPrimaryMsaa = keepPrimaryMsaa &&
             _retainedMsaaValid &&
-            PreserveTarget &&
-            Options.PrimarySampleCount > 1 &&
-            _msaaTextureView != null &&
-            !(wavefrontEnabled && _wavefrontColorTexture != null);
-        bool keepPrimaryMsaa = _retainPrimaryMsaaTarget &&
-            Options.PrimarySampleCount > 1 &&
-            _msaaTextureView != null &&
-            !(wavefrontEnabled && _wavefrontColorTexture != null);
+            (PreserveTarget || loadForChangedArea);
         if (!keepPrimaryMsaa)
         {
             _retainedMsaaValid = false;
         }
 
         var bgColor = ClearColor;
+        if (changedAreaPlan.Mode != ChangedAreaMode.Unchanged)
+        {
         var colorAttachment = new RenderPassColorAttachment
         {
             View = Options.PrimarySampleCount > 1
@@ -4374,7 +4392,7 @@ SceneStateUploadComplete:
                     : targetView
                 : null,
             LoadOp = (canLoadPrimaryMsaa ||
-                (PreserveTarget && Options.PrimarySampleCount <= 1 && !(wavefrontEnabled && _wavefrontColorTexture != null)))
+                ((PreserveTarget || loadForChangedArea) && Options.PrimarySampleCount <= 1 && !(wavefrontEnabled && _wavefrontColorTexture != null)))
                 ? LoadOp.Load
                 : LoadOp.Clear,
             StoreOp = Options.PrimarySampleCount > 1 && !keepPrimaryMsaa ? StoreOp.Discard : StoreOp.Store,
@@ -4391,6 +4409,11 @@ SceneStateUploadComplete:
         var pass = _context.Api.CommandEncoderBeginRenderPass(encoder, &passDesc);
         ApplyRenderPassViewport(pass, renderWidth, renderHeight, useRenderTargetViewport: true);
 
+        if (loadForChangedArea)
+        {
+            EncodeChangedAreaClearQuad(pass, in changedAreaPlan);
+        }
+
         DrawCallType? currentType = null;
         GpuBlendMode? currentBlendMode = null;
         BindGroup* currentMaskBindGroup = null;
@@ -4399,7 +4422,8 @@ SceneStateUploadComplete:
         RenderPipeline* currentTexturePipeline = null;
 
         var drawCallCount = _drawCalls.Count;
-        if (_compiledRenderBundle != null && !DamageRect.HasValue)
+        Rect? changedAreaClipOverride = loadForChangedArea ? changedAreaPlan.LogicalRect : null;
+        if (_compiledRenderBundle != null && !DamageRect.HasValue && !loadForChangedArea)
         {
             _context.Api.RenderPassEncoderSetScissorRect(
                 pass,
@@ -4415,8 +4439,13 @@ SceneStateUploadComplete:
         {
             for (var drawCallIndex = 0; drawCallIndex < drawCallCount; drawCallIndex++)
             {
+                if (loadForChangedArea && !ShouldDrawCallForChangedArea(drawCallIndex, in changedAreaPlan))
+                {
+                    continue;
+                }
+
                 var dc = _drawCalls[drawCallIndex];
-                if (!ApplyDrawCallScissor(pass, dc, useRenderTargetViewport: true))
+                if (!ApplyDrawCallScissor(pass, dc, useRenderTargetViewport: true, changedAreaClipOverride))
                 {
                     continue;
                 }
@@ -4660,6 +4689,7 @@ SceneStateUploadComplete:
 
         _context.Api.RenderPassEncoderEnd(pass);
         _context.Api.RenderPassEncoderRelease(pass);
+        }
 
         if (wavefrontEnabled &&
             _wavefrontEngine != null &&
@@ -4731,6 +4761,11 @@ SceneStateUploadComplete:
             "Compositor Command Buffer\0"u8);
 
         _context.Submit(1, &cmdBuffer);
+        if (keepPrimaryMsaa && !_context.IsDeviceLost)
+        {
+            _retainedMsaaValid = true;
+        }
+        CommitChangedAreaFrame(in changedAreaPlan);
         RecallSubmittedSceneUpload();
 
         _context.Api.CommandBufferRelease(cmdBuffer);
@@ -16532,6 +16567,7 @@ CompilePathStroke:
             DisposeRetainedPresentationResources();
             DisposeAutoLayerCache();
             DisposeParallelBanding();
+            DisposeChangedAreaResources();
 
             _uniformBuffer.Dispose();
             _brushesStorageBuffer.Dispose();
@@ -17735,7 +17771,8 @@ CompilePathStroke:
     private unsafe bool ApplyDrawCallScissor(
         RenderPassEncoder* pass,
         CompositorDrawCall dc,
-        bool useRenderTargetViewport)
+        bool useRenderTargetViewport,
+        Rect? extraClipRect = null)
     {
         uint viewportX = useRenderTargetViewport ? CurrentCanvasPixelXUInt : 0u;
         uint viewportY = useRenderTargetViewport ? CurrentCanvasPixelYUInt : 0u;
@@ -17743,6 +17780,28 @@ CompilePathStroke:
         uint targetHeight = CurrentCanvasPixelHeightUInt;
 
         Rect? effectiveClip = dc.ClipRect;
+        if (useRenderTargetViewport && extraClipRect.HasValue)
+        {
+            Rect extra = extraClipRect.Value;
+            if (effectiveClip.HasValue)
+            {
+                Rect clip = effectiveClip.Value;
+                float x1 = MathF.Max(clip.X, extra.X);
+                float y1 = MathF.Max(clip.Y, extra.Y);
+                float x2 = MathF.Min(clip.X + clip.Width, extra.X + extra.Width);
+                float y2 = MathF.Min(clip.Y + clip.Height, extra.Y + extra.Height);
+                if (x2 <= x1 || y2 <= y1)
+                {
+                    return false;
+                }
+                effectiveClip = new Rect(x1, y1, x2 - x1, y2 - y1);
+            }
+            else
+            {
+                effectiveClip = extra;
+            }
+        }
+
         if (useRenderTargetViewport && DamageRect.HasValue)
         {
             Rect damage = DamageRect.Value;

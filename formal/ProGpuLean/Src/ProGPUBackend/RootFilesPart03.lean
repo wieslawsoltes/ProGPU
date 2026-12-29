@@ -229,4 +229,21 @@ theorem wgpu_context_desktop_webgpu_fallback_paths_ordered_and_dedup
     (1 ∈ xs ↔ isLinux = true ∧ hasPortableArch = true ∧ portableDistinct = true ∧ portableExists = true) := by
   cases isLinux <;> cases hasPortableArch <;> cases portableDistinct <;> cases portableExists <;> decide
 
+/-- `WgpuContext.CanConfigureSurfaceCopyDst`: admits `TextureUsage.CopyDst` on window surfaces
+    exclusively for `SilkNative` with `Metal` (1), `Vulkan` (2), or `D3D12` (3), failing closed
+    for OpenGL/GLES/D3D11/Browser/Dawn backends. -/
+def canConfigureSurfaceCopyDst (isSilkNative : Bool) (adapterKind : Nat) : Bool :=
+  isSilkNative && (adapterKind == 1 || adapterKind == 2 || adapterKind == 3)
+
+/-- `src/ProGPU.Backend/WgpuContext.cs`: `RequestSurfaceCopies` / `CanConfigureSurfaceCopyDst`
+    admits only supported native swapchain backends and rejects external/OpenGL/undefined ones. -/
+theorem wgpu_context_surface_copy_dst_policy_admits_only_supported_silk_backends
+    (isSilkNative : Bool) (adapterKind : Nat) :
+    (canConfigureSurfaceCopyDst isSilkNative adapterKind = true ↔
+      isSilkNative = true ∧ (adapterKind = 1 ∨ adapterKind = 2 ∨ adapterKind = 3)) ∧
+    canConfigureSurfaceCopyDst false adapterKind = false ∧
+    canConfigureSurfaceCopyDst true 0 = false := by
+  unfold canConfigureSurfaceCopyDst
+  cases isSilkNative <;> simp [or_assoc]
+
 end ProGpuLean.Src.ProGPUBackend.RootFilesPart03
