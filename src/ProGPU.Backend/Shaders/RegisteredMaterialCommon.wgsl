@@ -60,6 +60,28 @@ fn get_gradient_stop_offset(brush: Brush, index: u32) -> f32 {
     return gradientStops[brush.stopOffset + index].offset;
 }
 
+fn srgb_to_linear_component(value: f32) -> f32 {
+    if (value <= 0.04045) {
+        return value / 12.92;
+    }
+
+    return pow((value + 0.055) / 1.055, 2.4);
+}
+
+fn linear_to_srgb_component(value: f32) -> f32 {
+    // Preserve the exact normalized endpoints before the rounded pow formula.
+    // Near-endpoint and HDR values still use the original conversion below.
+    if (value == 0.0 || value == 1.0) {
+        return value;
+    }
+    let clamped = max(value, 0.0);
+    if (clamped <= 0.0031308) {
+        return clamped * 12.92;
+    }
+
+    return (1.055 * pow(clamped, 1.0 / 2.4)) - 0.055;
+}
+
 fn srgb_to_linear_color(color: vec4<f32>) -> vec3<f32> {
     let rgb = color.rgb;
     let safe = max((rgb + vec3<f32>(0.055)) / 1.055, vec3<f32>(0.0));
