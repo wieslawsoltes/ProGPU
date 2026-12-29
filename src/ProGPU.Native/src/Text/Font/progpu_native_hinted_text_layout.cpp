@@ -48,7 +48,8 @@ bool aliases_run(void* output, std::size_t bytes, const hinted_shaped_run& run) 
     if (hinted_batch_output_aliases(batch, std::span(static_cast<std::byte*>(output), bytes)) ||
         aliases_vector(output, bytes, batch.glyphs)) return true;
     if (batch.identity != nullptr && (aliases_vector(output, bytes, batch.identity->variation_coordinates_16_16) ||
-        (batch.identity->source != nullptr && aliases_vector(output, bytes, batch.identity->source->bytes)))) return true;
+        (batch.identity->source != nullptr &&
+         overlaps(output, bytes, batch.identity->source->bytes.data(), batch.identity->source->storage_capacity())))) return true;
     for (const auto& glyph : batch.glyphs)
         if (aliases_vector(output, bytes, glyph.points) || aliases_vector(output, bytes, glyph.tags) ||
             aliases_vector(output, bytes, glyph.contour_ends)) return true;

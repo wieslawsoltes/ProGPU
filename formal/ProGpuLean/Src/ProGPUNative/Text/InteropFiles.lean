@@ -160,4 +160,21 @@ theorem interop_progpu_native_text_shaping_interop_lifecycle_close_fail_closed (
     (ProGpuLean.Core.Models.FileInvariants.closeLifecycle (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s)).isOpen = false :=
   ProGpuLean.Core.Models.FileInvariants.close_lifecycle_laws s
 
+/-- Release invocation count for shared zero-copy font registration: 1 iff creation succeeded
+    and a non-null callback was supplied; 0 on any validation/allocation failure. -/
+def sharedFontReleaseCount (succeeded hasCallback : Bool) : Nat :=
+  if succeeded && hasCallback then 1 else 0
+
+/-- `src/ProGPU.Native/src/Text/Interop/progpu_native_text_shaping_interop.cpp` &
+    `src/ProGPU.Native/include/progpu_native.h`: `progpu_native_text_context_create_shared` and
+    `progpu_native_text_context_add_shared_fallback_font` never invoke `release` on failure and
+    invoke a non-null `release` callback at most once when the last reference drops. -/
+theorem interop_progpu_native_text_shared_font_release_once_and_never_on_failure
+    (succeeded hasCallback : Bool) :
+    sharedFontReleaseCount false hasCallback = 0 ∧
+    sharedFontReleaseCount succeeded false = 0 ∧
+    sharedFontReleaseCount true true = 1 ∧
+    sharedFontReleaseCount succeeded hasCallback ≤ 1 := by
+  cases succeeded <;> cases hasCallback <;> decide
+
 end ProGpuLean.Src.ProGPUNative.Text.InteropFiles

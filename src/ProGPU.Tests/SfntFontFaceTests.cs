@@ -1938,4 +1938,50 @@ public partial class SfntFontFaceTests
                       (data[offset + 2] << 8) |
                        data[offset + 3]);
     }
+
+    [Fact]
+    public void LoadSingleFaceFromCollectionDoesNotParseOtherFaces()
+    {
+        byte[] singleFace = BuildSfnt("ProGPU Sans", "ProGPU Sans Regular");
+        // Build a 2-face TTC where face 0 points to a valid SFNT face (with
+        // adjusted table offsets) and face 1 points to an invalid out-of-range
+        // offset. Loading face 0 must succeed without parsing face 1, whereas
+        // loading face 1 or all faces must fail.
+        const uint headerSize = 20u; // "ttcf" (4) + version (4) + count (4) + 2*offset (8)
+        byte[] ttc = new byte[headerSize + singleFace.Length];
+        ttc[0] = (byte)'t'; ttc[1] = (byte)'t'; ttc[2] = (byte)'c'; ttc[3] = (byte)'f';
+        ttc[4] = 0; ttc[5] = 1; ttc[6] = 0; ttc[7] = 0; // version 1.0
+        ttc[8] = 0; ttc[9] = 0; ttc[10] = 0; ttc[11] = 2; // 2 faces
+        // Face 0 at offset 20
+        ttc[12] = 0; ttc[13] = 0; ttc[14] = 0; ttc[15] = (byte)headerSize;
+        // Face 1 at deliberately invalid out-of-range offset
+        ttc[16] = 0x7F; ttc[17] = 0xFF; ttc[18] = 0xFF; ttc[19] = 0xF0;
+
+        Buffer.BlockCopy(singleFace, 0, ttc, (int)headerSize, singleFace.Length);
+        ushort tableCount = ReadUShort(ttc, (int)headerSize + 4);
+        for (int i = 0; i < tableCount; i++)
+        {
+            int entryOffset = (int)headerSize + 12 + i * 16 + 8;
+            uint oldOffset = ReadUInt(ttc, entryOffset);
+            uint newOffset = oldOffset + headerSize;
+            ttc[entryOffset] = (byte)(newOffset >> 24);
+            ttc[entryOffset + 1] = (byte)(newOffset >> 16);
+            ttc[entryOffset + 2] = (byte)(newOffset >> 8);
+            ttc[entryOffset + 3] = (byte)newOffset;
+        }
+
+        SfntFontFace face0 = SfntFontFace.Load(ttc, faceIndex: 0);
+        Assert.Equal(0, face0.FaceIndex);
+        Assert.Equal(headerSize, face0.BaseOffset);
+        Assert.True(face0.TryGetName(SfntNameIds.FamilyName, out string familyName));
+        Assert.Equal("ProGPU Sans", familyName);
+
+        SfntFontFace face0FromMemory = SfntFontFace.Load((ReadOnlyMemory<byte>)ttc, faceIndex: 0);
+        Assert.Equal(0, face0FromMemory.FaceIndex);
+        Assert.Equal(headerSize, face0FromMemory.BaseOffset);
+
+        Assert.Throws<FormatException>(() => SfntFontFace.Load(ttc, faceIndex: 1));
+        Assert.Throws<FormatException>(() => SfntFontFace.LoadFaces(ttc));
+        Assert.Throws<ArgumentOutOfRangeException>(() => SfntFontFace.Load(ttc, faceIndex: 2));
+    }
 }

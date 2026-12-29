@@ -144,24 +144,22 @@ sealed class SfntFontFace
     public static SfntFontFace Load(byte[] fontData, int faceIndex = 0)
     {
         ArgumentNullException.ThrowIfNull(fontData);
-        IReadOnlyList<SfntFontFace> faces = LoadFaces(fontData);
-        if ((uint)faceIndex >= (uint)faces.Count)
-        {
-            throw new ArgumentOutOfRangeException(nameof(faceIndex));
-        }
-
-        return faces[faceIndex];
+        fontData = SfntFontContainer.Normalize(fontData);
+        return LoadCore(fontData, faceIndex);
     }
 
-    internal static SfntFontFace Load(ReadOnlyMemory<byte> fontData, int faceIndex = 0)
+    internal static SfntFontFace Load(ReadOnlyMemory<byte> fontData, int faceIndex = 0) =>
+        LoadCore(fontData, faceIndex);
+
+    private static SfntFontFace LoadCore(ReadOnlyMemory<byte> fontData, int faceIndex)
     {
-        IReadOnlyList<SfntFontFace> faces = LoadFacesCore(fontData);
-        if ((uint)faceIndex >= (uint)faces.Count)
+        uint[] faceOffsets = ReadFaceOffsets(fontData.Span);
+        if ((uint)faceIndex >= (uint)faceOffsets.Length)
         {
             throw new ArgumentOutOfRangeException(nameof(faceIndex));
         }
 
-        return faces[faceIndex];
+        return ParseFace(fontData, faceIndex, faceOffsets[faceIndex]);
     }
 
     public static IReadOnlyList<SfntFontFace> LoadFaces(string filePath)

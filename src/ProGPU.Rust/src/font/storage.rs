@@ -7,7 +7,10 @@ use std::{
     io::{Read, Seek, SeekFrom},
     ops::{Deref, Range},
     path::Path,
-    sync::Arc,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 /// Stable immutable source lease. Implementations must return the same complete
 /// byte inventory for their lifetime. Shared handles keep the actual owner alive.
@@ -18,6 +21,28 @@ pub trait FontDataLease: Send + Sync {
 impl<T: AsRef<[u8]> + Send + Sync> FontDataLease for T {
     fn bytes(&self) -> &[u8] {
         self.as_ref()
+    }
+}
+struct ReleasingFontLease<L: FontDataLease, F: FnOnce() + Send> {
+    owner: L,
+    release: Mutex<Option<F>>,
+    armed: AtomicBool,
+}
+impl<L: FontDataLease, F: FnOnce() + Send> FontDataLease for ReleasingFontLease<L, F> {
+    fn bytes(&self) -> &[u8] {
+        self.owner.bytes()
+    }
+}
+impl<L: FontDataLease, F: FnOnce() + Send> Drop for ReleasingFontLease<L, F> {
+    fn drop(&mut self) {
+        if !self.armed.load(Ordering::Acquire) {
+            return;
+        }
+        if let Ok(mut guard) = self.release.lock()
+            && let Some(callback) = guard.take()
+        {
+            callback();
+        }
     }
 }
 #[derive(Clone)]
@@ -143,6 +168,44 @@ impl FontData {
             backing: Backing::Shared(owner),
             range: 0..length,
         }
+    }
+    /// Retain a caller-selected immutable lease without copying its bytes and
+    /// run `on_release` once when the last clone derived from this `FontData`
+    /// drops.
+    pub fn shared_with_release<L, F>(owner: L, on_release: F) -> Self
+    where
+        L: FontDataLease + 'static,
+        F: FnOnce() + Send + 'static,
+    {
+        let lease = Arc::new(ReleasingFontLease {
+            owner,
+            release: Mutex::new(Some(on_release)),
+            armed: AtomicBool::new(true),
+        });
+        Self::shared(lease)
+    }
+    /// Validate caller-owned immutable font bytes without copying them; arms
+    /// `on_release` only when `validate` returns `Ok`, guaranteeing that failed
+    /// creation never invokes the release callback and successful creation
+    /// invokes it exactly once when the last retained reference drops.
+    pub fn try_shared_with_release<L, F, T, E>(
+        owner: L,
+        on_release: F,
+        validate: impl FnOnce(Self) -> Result<T, E>,
+    ) -> Result<T, E>
+    where
+        L: FontDataLease + 'static,
+        F: FnOnce() + Send + 'static,
+    {
+        let lease = Arc::new(ReleasingFontLease {
+            owner,
+            release: Mutex::new(Some(on_release)),
+            armed: AtomicBool::new(false),
+        });
+        let data = Self::shared(lease.clone());
+        let output = validate(data)?;
+        lease.armed.store(true, Ordering::Release);
+        Ok(output)
     }
     /// Report the actual storage route for this view.
     pub fn kind(&self) -> FontStorageKind {
@@ -324,5 +387,49 @@ impl From<&[u8]> for FontData {
 impl<const N: usize> From<&[u8; N]> for FontData {
     fn from(value: &[u8; N]) -> Self {
         Self::owned(value.as_slice())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+
+    #[test]
+    fn try_shared_with_release_skips_callback_on_failure_and_fires_once_on_last_drop() {
+        let releases = Arc::new(AtomicUsize::new(0));
+        let counter = releases.clone();
+        let failed: Result<FontData, &'static str> = FontData::try_shared_with_release(
+            vec![1u8, 2, 3, 4],
+            move || {
+                counter.fetch_add(1, Ordering::SeqCst);
+            },
+            |_data| Err("invalid font"),
+        );
+        assert!(failed.is_err());
+        assert_eq!(releases.load(Ordering::SeqCst), 0);
+
+        let counter = releases.clone();
+        let source = vec![10u8, 20, 30, 40];
+        let source_ptr = source.as_ptr();
+        let shared = FontData::try_shared_with_release(
+            source,
+            move || {
+                counter.fetch_add(1, Ordering::SeqCst);
+            },
+            |data| -> Result<FontData, ()> {
+                assert_eq!(data.kind(), FontStorageKind::SharedLease);
+                assert_eq!(data.as_ptr(), source_ptr);
+                Ok(data)
+            },
+        )
+        .expect("validation succeeded");
+
+        let sub = shared.slice(1..3).expect("valid subslice");
+        assert_eq!(&*sub, &[20u8, 30]);
+        drop(shared);
+        assert_eq!(releases.load(Ordering::SeqCst), 0);
+        drop(sub);
+        assert_eq!(releases.load(Ordering::SeqCst), 1);
     }
 }

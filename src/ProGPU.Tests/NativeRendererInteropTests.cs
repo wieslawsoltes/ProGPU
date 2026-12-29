@@ -262,6 +262,31 @@ public class NativeRendererInteropTests
         Assert.DoesNotContain("GetHandle()", context, StringComparison.Ordinal);
         Assert.DoesNotContain("Volatile.Read(ref _handle)", context, StringComparison.Ordinal);
         Assert.Contains("_owner?.Dispose();", context, StringComparison.Ordinal);
+        Assert.Contains("public static NativeTextShapingContext CreateShared(", context, StringComparison.Ordinal);
+        Assert.Contains("public NativeRendererStatus AddSharedFallbackFont(", context, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void SharedNativeTextContextExportsAndMonoWasmAddressBindingAreAligned()
+    {
+        string nativeMethods = File.ReadAllText(FindRepoFile(
+            "src", "ProGPU.Backend.Native", "NativeMethods.cs"));
+        string interop = File.ReadAllText(FindRepoFile(
+            "src", "ProGPU.Backend.Native", "NativeTextShapingInterop.cs"));
+        string exports = File.ReadAllText(FindRepoFile("eng", "progpu-native-exports.txt"));
+        string dawnExports = File.ReadAllText(FindRepoFile("eng", "progpu-native-dawn-exports.txt"));
+
+        Assert.Contains("progpu_native_text_context_create_shared", exports, StringComparison.Ordinal);
+        Assert.Contains("progpu_native_text_context_add_shared_fallback_font", exports, StringComparison.Ordinal);
+        Assert.Contains("progpu_native_text_context_create_shared", dawnExports, StringComparison.Ordinal);
+        Assert.Contains("progpu_native_text_context_add_shared_fallback_font", dawnExports, StringComparison.Ordinal);
+
+        // Mono's WebAssembly interpreter rejects function-pointer parameters on native imports.
+        Assert.Contains("EntryPoint = \"progpu_native_text_context_create_shared\"", nativeMethods, StringComparison.Ordinal);
+        Assert.Contains("EntryPoint = \"progpu_native_text_context_add_shared_fallback_font\"", nativeMethods, StringComparison.Ordinal);
+        Assert.Contains("nint release,", nativeMethods, StringComparison.Ordinal);
+        Assert.Contains("[UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]", interop, StringComparison.Ordinal);
+        Assert.Contains("s_releaseSharedFontPinAddress", interop, StringComparison.Ordinal);
     }
 
     [Fact]

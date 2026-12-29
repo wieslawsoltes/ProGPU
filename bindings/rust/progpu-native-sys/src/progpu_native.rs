@@ -6816,6 +6816,8 @@ const _: () = {
     ["Offset of field: progpu_native_dawn_engine_options::flags"]
         [::core::mem::offset_of!(progpu_native_dawn_engine_options, flags) - 64usize];
 };
+pub type progpu_native_text_font_release =
+    ::core::option::Option<unsafe extern "C" fn(font_owner: *mut ::core::ffi::c_void)>;
 unsafe extern "C" {
     pub fn progpu_native_geometry_compare_fill(
         first: *const progpu_native_path_segment,
@@ -7217,6 +7219,17 @@ unsafe extern "C" {
         normalization_data_size: usize,
         context: *mut *mut progpu_native_text_context,
     ) -> progpu_native_status;
+    pub fn progpu_native_text_context_create_shared(
+        abi_version: u32,
+        font_data: *const u8,
+        font_size: usize,
+        face_index: u32,
+        normalization_data: *const u8,
+        normalization_data_size: usize,
+        font_owner: *mut ::core::ffi::c_void,
+        release: progpu_native_text_font_release,
+        context: *mut *mut progpu_native_text_context,
+    ) -> progpu_native_status;
     pub fn progpu_native_text_context_destroy(context: *mut progpu_native_text_context);
     pub fn progpu_native_text_context_get_device_advances(
         context: *mut progpu_native_text_context,
@@ -7234,6 +7247,16 @@ unsafe extern "C" {
         font_size: usize,
         face_index: u32,
         identity: u64,
+        font_index: *mut u32,
+    ) -> progpu_native_status;
+    pub fn progpu_native_text_context_add_shared_fallback_font(
+        context: *mut progpu_native_text_context,
+        font_data: *const u8,
+        font_size: usize,
+        face_index: u32,
+        identity: u64,
+        font_owner: *mut ::core::ffi::c_void,
+        release: progpu_native_text_font_release,
         font_index: *mut u32,
     ) -> progpu_native_status;
     pub fn progpu_native_text_context_get_shape_requirements(
