@@ -5274,6 +5274,117 @@ int main(int argc, char** argv) {
     api.release_external(provider, &semantic_external);
     api.destroy_canvas(provider, canvas);
 
+    // Repeated clipped slices of a large 3320x2060 (~6.9 MB) filled path
+    // (100 slices = ~690 MB naive > 256 MiB) must deduplicate in preflight and
+    // render with a single path tile, both for distinct resources with
+    // identical bytes and for a shared path resource.
+    {
+        auto* clipped_canvas = api.create_canvas(
+            provider, &canvas_configuration, 64U, 48U);
+        require(clipped_canvas != nullptr, "clipped path canvas creation failed");
+        std::uintptr_t clipped_tex_handle = 0U;
+        require(api.acquire(provider, clipped_canvas, &clipped_tex_handle) ==
+                WEBSCENE_GPU_STATUS_SUCCESS && clipped_tex_handle != 0U,
+            "clipped path canvas texture acquisition failed");
+        auto* clipped_tex = reinterpret_cast<WGPUTexture>(clipped_tex_handle);
+        auto* clipped_view = resolve<WGPUProcTextureCreateView>(
+            api, provider, "wgpuTextureCreateView")(
+            clipped_tex, &view_descriptor);
+        require(clipped_view != nullptr, "clipped path target view creation failed");
+        for (int mode = 0; mode < 2; ++mode) {
+            progpu::native::semantic_scene_builder clipped_builder(
+                static_cast<std::uint64_t>(920 + mode), 1U);
+            std::uint32_t clipped_brush = PROGPU_NATIVE_SCENE_NO_INDEX;
+            require(clipped_builder.add_solid_brush(
+                {0.92F, 0.94F, 0.96F, 1.0F}, 1.0F, clipped_brush),
+                "clipped path test brush");
+            const auto mk_line = [](float x0, float y0, float x1, float y1) {
+                return progpu_native_path_segment{
+                    {x0, y0}, {x1, y1}, {}, {}, PROGPU_NATIVE_PATH_SEGMENT_LINE, 0U, 0U, 0U};
+            };
+            const std::array<progpu_native_path_segment, 4U> clipped_segs{{
+                mk_line(0.0F, 0.0F, 1660.0F, 0.0F),
+                mk_line(1660.0F, 0.0F, 1660.0F, 1030.0F),
+                mk_line(1660.0F, 1030.0F, 0.0F, 1030.0F),
+                mk_line(0.0F, 1030.0F, 0.0F, 0.0F),
+            }};
+            const progpu_native_scene_path_fill clipped_path{
+                0U, clipped_segs.size(), 0U, 0U, 0.0F, 0.0F, 1660.0F, 1030.0F,
+                {1.0F, 1.0F, 1.0F, 1.0F}, {1.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F},
+                PROGPU_NATIVE_FILL_RULE_NON_ZERO, 4U};
+            const progpu_native_image_rect clipped_bounds{0.0F, 0.0F, 3320.0F, 2060.0F};
+            std::uint32_t shared_path_res = PROGPU_NATIVE_SCENE_NO_INDEX;
+            for (std::uint32_t s = 0U; s < 100U; ++s) {
+                progpu_native_scene_state slice_state{};
+                slice_state.struct_size = sizeof(slice_state);
+                slice_state.flags = PROGPU_NATIVE_SCENE_STATE_CLIP_RECT;
+                slice_state.opacity = 1.0F;
+                slice_state.clip_rect = {0.0F, static_cast<float>(s) * 0.4F, 64.0F, 0.4F};
+                slice_state.transform = {2.0F, 0.0F, 0.0F, 2.0F, 0.0F, 0.0F};
+                slice_state.mask_resource_index = PROGPU_NATIVE_SCENE_NO_INDEX;
+                slice_state.guideline_resource_index = PROGPU_NATIVE_SCENE_NO_INDEX;
+                std::uint32_t state_index = PROGPU_NATIVE_SCENE_NO_INDEX;
+                require(clipped_builder.add_state(slice_state, state_index),
+                    "clipped path slice state");
+                if (mode == 1 && shared_path_res != PROGPU_NATIVE_SCENE_NO_INDEX) {
+                    require(clipped_builder.draw_path_resource(
+                        shared_path_res, {&clipped_brush, 1U}, clipped_bounds, state_index),
+                        "clipped shared path draw");
+                } else {
+                    require(clipped_builder.draw_paths(
+                        {&clipped_path, 1U}, clipped_segs, {&clipped_brush, 1U},
+                        clipped_bounds, state_index),
+                        "clipped distinct path draw");
+                    if (mode == 1) {
+                        require(clipped_builder.last_path_resource(shared_path_res),
+                            "clipped shared path resource");
+                    }
+                }
+            }
+            std::vector<std::byte> clipped_stream;
+            require(clipped_builder.build(clipped_stream), "clipped path stream build");
+            scene_metrics = {};
+            scene_metrics.struct_size = sizeof(scene_metrics);
+            require(progpu_native_engine_update_scene(
+                engine, clipped_stream.data(), clipped_stream.size(),
+                &scene_metrics) == PROGPU_NATIVE_STATUS_SUCCESS,
+                "clipped repeated path scene update failed");
+            progpu_native_scene_frame clipped_frame = semantic_frame;
+            clipped_frame.target_view = reinterpret_cast<std::uintptr_t>(clipped_view);
+            clipped_frame.scene_id = static_cast<std::uint64_t>(920 + mode);
+            clipped_frame.generation = 1U;
+            semantic_metrics = {};
+            semantic_metrics.struct_size = sizeof(semantic_metrics);
+            require(progpu_native_engine_render_scene(
+                engine, &clipped_frame, &semantic_metrics) == PROGPU_NATIVE_STATUS_SUCCESS,
+                "100 clipped slices of a 3320x2060 path exceeded preflight coverage budget");
+            constexpr std::uint64_t single_large_tile_bytes =
+                static_cast<std::uint64_t>((3328U + 255U) & ~255U) * 2068U;
+            require(semantic_metrics.coverage_staging_bytes <= single_large_tile_bytes,
+                "clipped repeated path staged more than a single atlas tile");
+            std::uint64_t clipped_sub = 0U;
+            require(progpu_native_engine_get_last_submission(
+                engine, &clipped_sub) == PROGPU_NATIVE_STATUS_SUCCESS,
+                "could not read submission after clipped repeated path render");
+            std::uint8_t clipped_done{};
+            require(progpu_native_engine_poll_submission(
+                engine, clipped_sub, 1U, &clipped_done) == PROGPU_NATIVE_STATUS_SUCCESS &&
+                clipped_done != 0U,
+                "clipped repeated path render did not complete");
+        }
+        resolve<WGPUProcTextureViewRelease>(
+            api, provider, "wgpuTextureViewRelease")(clipped_view);
+        resolve<WGPUProcTextureRelease>(
+            api, provider, "wgpuTextureRelease")(clipped_tex);
+        webscene_gpu_external_texture clipped_external{};
+        clipped_external.struct_size = sizeof(clipped_external);
+        require(api.present(provider, clipped_canvas, &clipped_external) ==
+                WEBSCENE_GPU_STATUS_SUCCESS,
+            "clipped repeated path presentation failed");
+        api.release_external(provider, &clipped_external);
+        api.destroy_canvas(provider, clipped_canvas);
+    }
+
     canvas = api.create_canvas(
         provider, &canvas_configuration, 64U, 48U);
     require(canvas != nullptr, "semantic layer canvas creation failed");

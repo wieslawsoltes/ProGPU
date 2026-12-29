@@ -1,5 +1,185 @@
 //! Native source inventory admission, material mapping and guideline deformation.
 use super::*;
+use crate::{geometry::Affine, path::quantize_native_phase};
+use std::collections::HashMap;
+
+fn mix_word(mut hash: u64, word: u64) -> u64 {
+    hash ^= word;
+    hash = hash.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    hash ^ (hash >> 31)
+}
+
+fn hash_bytes(mut hash: u64, bytes: &[u8]) -> u64 {
+    let mut chunks = bytes.chunks_exact(8);
+    for chunk in &mut chunks {
+        hash = mix_word(hash, u64::from_le_bytes(chunk.try_into().unwrap()));
+    }
+    let rem = chunks.remainder();
+    if !rem.is_empty() {
+        let mut tail = [0u8; 8];
+        tail[..rem.len()].copy_from_slice(rem);
+        hash = mix_word(hash, u64::from_le_bytes(tail));
+    }
+    hash
+}
+
+pub(super) fn content_hash_for_raster(
+    p: &wire::PathFill,
+    bits: [u32; 9],
+    segments: &[wire::PathSegment],
+    nodes: &[wire::PathBooleanNode],
+) -> u64 {
+    content_hash(p, bits, segments, nodes)
+}
+
+fn content_hash(
+    p: &wire::PathFill,
+    bits: [u32; 9],
+    segments: &[wire::PathSegment],
+    nodes: &[wire::PathBooleanNode],
+) -> u64 {
+    let mut hash = 0x9E37_79B9_7F4A_7C15u64;
+    for chunk in bits.chunks(2) {
+        let w = if chunk.len() == 2 {
+            u64::from(chunk[0]) | (u64::from(chunk[1]) << 32)
+        } else {
+            u64::from(chunk[0])
+        };
+        hash = mix_word(hash, w);
+    }
+    let start = p.segment_offset as usize;
+    let end = start + p.segment_count as usize;
+    if let Some(slice) = segments.get(start..end) {
+        for s in slice {
+            let words = [
+                s.p0.x.to_bits(),
+                s.p0.y.to_bits(),
+                s.p1.x.to_bits(),
+                s.p1.y.to_bits(),
+                s.p2.x.to_bits(),
+                s.p2.y.to_bits(),
+                s.p3.x.to_bits(),
+                s.p3.y.to_bits(),
+                s.kind,
+                s.pad0,
+                s.pad1,
+                s.pad2,
+            ];
+            for pair in words.chunks_exact(2) {
+                hash = mix_word(hash, u64::from(pair[0]) | (u64::from(pair[1]) << 32));
+            }
+        }
+    }
+    hash = mix_word(hash, p.segment_count);
+    hash = mix_word(hash, p.boolean_node_count);
+    for i in 0..p.boolean_node_count as usize {
+        let node = nodes[p.boolean_node_offset as usize + i];
+        let fields = [
+            node.segment_count as u32,
+            (node.segment_count >> 32) as u32,
+            node.min_x.to_bits(),
+            node.min_y.to_bits(),
+            node.max_x.to_bits(),
+            node.max_y.to_bits(),
+            node.fill_rule,
+            node.kind,
+            node.reserved0,
+            node.reserved1,
+        ];
+        for pair in fields.chunks_exact(2) {
+            hash = mix_word(hash, u64::from(pair[0]) | (u64::from(pair[1]) << 32));
+        }
+        let ns = node.segment_offset as usize;
+        let ne = ns + node.segment_count as usize;
+        if let Some(slice) = segments.get(ns..ne) {
+            for s in slice {
+                hash = hash_bytes(
+                    hash,
+                    &[
+                        s.p0.x.to_bits().to_le_bytes(),
+                        s.p0.y.to_bits().to_le_bytes(),
+                        s.p1.x.to_bits().to_le_bytes(),
+                        s.p1.y.to_bits().to_le_bytes(),
+                        s.p2.x.to_bits().to_le_bytes(),
+                        s.p2.y.to_bits().to_le_bytes(),
+                        s.p3.x.to_bits().to_le_bytes(),
+                        s.p3.y.to_bits().to_le_bytes(),
+                        s.kind.to_le_bytes(),
+                        s.pad0.to_le_bytes(),
+                        s.pad1.to_le_bytes(),
+                        s.pad2.to_le_bytes(),
+                    ]
+                    .concat(),
+                );
+            }
+        }
+    }
+    hash
+}
+
+fn segment_eq(a: &wire::PathSegment, b: &wire::PathSegment) -> bool {
+    a.kind == b.kind
+        && a.pad0 == b.pad0
+        && a.pad1 == b.pad1
+        && a.pad2 == b.pad2
+        && a.p0.x.to_bits() == b.p0.x.to_bits()
+        && a.p0.y.to_bits() == b.p0.y.to_bits()
+        && a.p1.x.to_bits() == b.p1.x.to_bits()
+        && a.p1.y.to_bits() == b.p1.y.to_bits()
+        && a.p2.x.to_bits() == b.p2.x.to_bits()
+        && a.p2.y.to_bits() == b.p2.y.to_bits()
+        && a.p3.x.to_bits() == b.p3.x.to_bits()
+        && a.p3.y.to_bits() == b.p3.y.to_bits()
+}
+
+pub(super) fn path_content_eq(
+    a: &wire::PathFill,
+    a_bits: [u32; 9],
+    b: &wire::PathFill,
+    b_bits: [u32; 9],
+    segments: &[wire::PathSegment],
+    nodes: &[wire::PathBooleanNode],
+) -> bool {
+    if a_bits != b_bits
+        || a.segment_count != b.segment_count
+        || a.boolean_node_count != b.boolean_node_count
+    {
+        return false;
+    }
+    if a.segment_offset == b.segment_offset && a.boolean_node_offset == b.boolean_node_offset {
+        return true;
+    }
+    let sa = a.segment_offset as usize;
+    let sb = b.segment_offset as usize;
+    let sc = a.segment_count as usize;
+    if !(0..sc).all(|i| segment_eq(&segments[sa + i], &segments[sb + i])) {
+        return false;
+    }
+    for i in 0..a.boolean_node_count as usize {
+        let na = nodes[a.boolean_node_offset as usize + i];
+        let nb = nodes[b.boolean_node_offset as usize + i];
+        if na.segment_count != nb.segment_count
+            || na.min_x.to_bits() != nb.min_x.to_bits()
+            || na.min_y.to_bits() != nb.min_y.to_bits()
+            || na.max_x.to_bits() != nb.max_x.to_bits()
+            || na.max_y.to_bits() != nb.max_y.to_bits()
+            || na.fill_rule != nb.fill_rule
+            || na.kind != nb.kind
+            || na.reserved0 != nb.reserved0
+            || na.reserved1 != nb.reserved1
+        {
+            return false;
+        }
+        let nsa = na.segment_offset as usize;
+        let nsb = nb.segment_offset as usize;
+        let nsc = na.segment_count as usize;
+        if !(0..nsc).all(|j| segment_eq(&segments[nsa + j], &segments[nsb + j])) {
+            return false;
+        }
+    }
+    true
+}
+
 impl NativePathPage {
     /// Compile original path fills, clips and source placement into one admitted page.
     pub fn compile(
@@ -10,6 +190,10 @@ impl NativePathPage {
         if !Arc::ptr_eq(&scene, materials.scene()) {
             return Err(Error::InvalidInput);
         }
+        let resource_count = scene.envelope().header().resource_count as usize;
+        let mut shared_resource_segment_start = allocate(resource_count)?;
+        shared_resource_segment_start.resize(resource_count, usize::MAX);
+        let mut budgeted_tiles: HashMap<u64, Vec<(usize, [u32; 9])>> = HashMap::new();
         let (mut paths, mut segments, mut nodes, mut source_frames, mut brush_indices, mut draws) = (
             Vec::new(),
             Vec::new(),
@@ -77,23 +261,33 @@ impl NativePathPage {
                     dpi_y: captured.dpi_scale_y,
                 };
             }
-            let (path_start, segment_start, node_start) =
-                (paths.len(), segments.len(), nodes.len());
+            let (path_start, node_start) = (paths.len(), nodes.len());
+            let res_idx = command.record.resource_index as usize;
             let raw_nodes = &resource.auxiliary[segment_count * wire::PathSegment::WIRE_SIZE..];
             let mut local_nodes = allocate(node_count)?;
             for index in 0..node_count {
                 local_nodes.push(read::<wire::PathBooleanNode>(raw_nodes, index)?);
             }
-            for index in 0..segment_count {
-                let segment: wire::PathSegment = read(resource.auxiliary, index)?;
-                if !values::segment(&segment, true) {
-                    return Err(Error::InvalidInput);
-                }
-                if per_point && segment.kind == PATH_SEGMENT_ARC {
-                    return Err(Error::UnsupportedExecution);
-                }
-                push(&mut segments, segment)?;
-            }
+            let segment_start =
+                if !per_point && shared_resource_segment_start[res_idx] != usize::MAX {
+                    shared_resource_segment_start[res_idx]
+                } else {
+                    let start = segments.len();
+                    for index in 0..segment_count {
+                        let segment: wire::PathSegment = read(resource.auxiliary, index)?;
+                        if !values::segment(&segment, true) {
+                            return Err(Error::InvalidInput);
+                        }
+                        if per_point && segment.kind == PATH_SEGMENT_ARC {
+                            return Err(Error::UnsupportedExecution);
+                        }
+                        push(&mut segments, segment)?;
+                    }
+                    if !per_point {
+                        shared_resource_segment_start[res_idx] = start;
+                    }
+                    start
+                };
             for original in &local_nodes {
                 let mut node = *original;
                 if matches!(node.kind, PATH_BOOLEAN_LEAF | PATH_BOOLEAN_WINDING_LEAF) {
@@ -119,13 +313,8 @@ impl NativePathPage {
                 } else {
                     execution::apply_path_state(&mut admitted, &frame.state);
                 }
-                let coverage = values::path(&admitted, segment_count as u64, &local_nodes)
+                let mut coverage = values::path(&admitted, segment_count as u64, &local_nodes)
                     .ok_or(Error::InvalidInput)?;
-                metrics.coverage_bytes = metrics
-                    .coverage_bytes
-                    .checked_add(coverage)
-                    .filter(|v| *v <= 256 * 1024 * 1024)
-                    .ok_or(Error::Capacity)?;
                 if per_point {
                     if path.segment_offset < per_point_end {
                         return Err(Error::UnsupportedExecution);
@@ -205,6 +394,73 @@ impl NativePathPage {
                         .checked_add(node_start as u64)
                         .ok_or(Error::Capacity)?;
                 }
+                if !per_point {
+                    let t = admitted.transform;
+                    if let Ok([max_scale, _]) =
+                        Affine([t.m11, t.m12, t.m21, t.m22, t.m31, t.m32]).scales()
+                    {
+                        let raw_scale = if source_frame.physical {
+                            1.0
+                        } else {
+                            max_scale * frame.dpi_scale
+                        };
+                        if raw_scale.is_finite() && raw_scale > 0.0 {
+                            let nearest_16 = (raw_scale * 16.0).round() * (1.0 / 16.0);
+                            let raster_scale = if !source_frame.physical
+                                && nearest_16 > 0.0
+                                && (raw_scale - nearest_16).abs() <= 1.0e-4
+                            {
+                                nearest_16
+                            } else {
+                                raw_scale
+                            };
+                            let (sub_x, sub_y) = if source_frame.physical {
+                                (0.0, 0.0)
+                            } else {
+                                (
+                                    quantize_native_phase(t.m31 * frame.dpi_scale),
+                                    quantize_native_phase(t.m32 * frame.dpi_scale),
+                                )
+                            };
+                            let bits = [
+                                path.min_x.to_bits(),
+                                path.min_y.to_bits(),
+                                path.max_x.to_bits(),
+                                path.max_y.to_bits(),
+                                raster_scale.to_bits(),
+                                sub_x.to_bits(),
+                                sub_y.to_bits(),
+                                path.fill_rule,
+                                path.sample_grid,
+                            ];
+                            let h = content_hash(&path, bits, &segments, &nodes);
+                            let duplicate = budgeted_tiles.get(&h).is_some_and(|bucket| {
+                                bucket.iter().any(|&(prev_idx, prev_bits)| {
+                                    path_content_eq(
+                                        &paths[prev_idx],
+                                        prev_bits,
+                                        &path,
+                                        bits,
+                                        &segments,
+                                        &nodes,
+                                    )
+                                })
+                            });
+                            if duplicate {
+                                coverage = 0;
+                            } else {
+                                budgeted_tiles.try_reserve(1).map_err(|_| Error::Capacity)?;
+                                let entry = budgeted_tiles.entry(h).or_default();
+                                push(entry, (paths.len(), bits))?;
+                            }
+                        }
+                    }
+                }
+                metrics.coverage_bytes = metrics
+                    .coverage_bytes
+                    .checked_add(coverage)
+                    .filter(|v| *v <= 256 * 1024 * 1024)
+                    .ok_or(Error::Capacity)?;
                 push(&mut paths, path)?;
                 push(&mut source_frames, source_frame)?;
                 push(&mut brush_indices, brush.map_or(0, |v| v.0))?;

@@ -201,6 +201,11 @@ impl NativeDrawExecutionPlan {
         masks.resize(resource_count, false);
         let mut glyph_resources = allocate(resource_count)?;
         glyph_resources.resize(resource_count, false);
+        let mut path_resources = allocate(resource_count)?;
+        path_resources.resize(resource_count, 0u8);
+        let mut path_resource_geom_hash = allocate(resource_count)?;
+        path_resource_geom_hash.resize(resource_count, 0u64);
+        let mut path_tiles = path::PreflightPathTileTable::default();
         let mut glyph_keys = GlyphKeyResolver::new(registry);
         let (
             mut ordered,
@@ -292,7 +297,17 @@ impl NativeDrawExecutionPlan {
                 }
                 SCENE_COMMAND_DRAW_PATH | SCENE_COMMAND_DRAW_SOURCE_PATH => {
                     cost.family = NativeDrawFamily::Path;
-                    path::preflight(&current, materials, per_point, &mut cost, &mut metrics)?;
+                    path::preflight(
+                        &current,
+                        materials,
+                        per_point,
+                        engine_flags,
+                        &mut path_resources,
+                        &mut path_resource_geom_hash,
+                        &mut path_tiles,
+                        &mut cost,
+                        &mut metrics,
+                    )?;
                     &mut paths
                 }
                 SCENE_COMMAND_DRAW_GLYPH_RUN | SCENE_COMMAND_DRAW_PAINTED_GLYPH_RUN => {

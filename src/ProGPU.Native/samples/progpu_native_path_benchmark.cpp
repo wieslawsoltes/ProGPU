@@ -593,6 +593,63 @@ struct scene {
     std::function<std::vector<std::byte>(std::uint64_t, int)> make;
 };
 
+std::vector<std::byte> clipped_repeated_large_path(
+    std::uint64_t generation, int frame, bool shared_resource, bool analytic_rrect4) {
+    semantic_scene_builder b(1U, generation);
+    const auto bg = solid(b, {0.95F, 0.96F, 0.97F, 1.0F});
+    const float shift = static_cast<float>(frame % 16) * 1.0F;
+    const float w = 1520.0F - shift;
+    const float h = 940.0F;
+    const progpu_native_image_rect bounds{20.0F, 20.0F, w, h};
+    const std::array<progpu_native_path_segment, 4U> segs{{
+        line({20.0F, 20.0F}, {20.0F + w, 20.0F}),
+        line({20.0F + w, 20.0F}, {20.0F + w, 20.0F + h}),
+        line({20.0F + w, 20.0F + h}, {20.0F, 20.0F + h}),
+        line({20.0F, 20.0F + h}, {20.0F, 20.0F}),
+    }};
+    const progpu_native_scene_path_fill path{
+        0U, segs.size(), 0U, 0U, 20.0F, 20.0F, 20.0F + w, 20.0F + h,
+        {1.0F, 1.0F, 1.0F, 1.0F}, semantic_scene_builder::identity_transform(),
+        PROGPU_NATIVE_FILL_RULE_NON_ZERO, 4U};
+    std::uint32_t shared_path_res = PROGPU_NATIVE_SCENE_NO_INDEX;
+    constexpr std::uint32_t slices = 88U;
+    for (std::uint32_t s = 0U; s < slices; ++s) {
+        progpu_native_scene_state state{};
+        state.struct_size = sizeof(state);
+        state.flags = PROGPU_NATIVE_SCENE_STATE_CLIP_RECT;
+        state.opacity = 1.0F;
+        state.clip_rect = {20.0F, 20.0F + static_cast<float>(s) * 10.5F, w, 9.0F};
+        state.transform = semantic_scene_builder::identity_transform();
+        state.mask_resource_index = PROGPU_NATIVE_SCENE_NO_INDEX;
+        state.guideline_resource_index = PROGPU_NATIVE_SCENE_NO_INDEX;
+        std::uint32_t state_index = PROGPU_NATIVE_SCENE_NO_INDEX;
+        need(b.add_state(state, state_index), "slice state");
+        if (analytic_rrect4) {
+            progpu_native_geometry_primitive prim{};
+            prim.kind = PROGPU_NATIVE_GEOMETRY_ROUNDED_RECTANGLE;
+            prim.p0 = {20.0F, 20.0F};
+            prim.p1 = {w, h};
+            prim.p2 = {8.0F, 0.0F};
+            prim.p3 = {0.0F, 0.0F};
+            prim.color = {1.0F, 1.0F, 1.0F, 1.0F};
+            prim.transform = semantic_scene_builder::identity_transform();
+            need(b.draw_geometry({&prim, 1U}, {&bg, 1U}, bounds, state_index), "rrect4 slice");
+        } else if (shared_resource) {
+            if (shared_path_res == PROGPU_NATIVE_SCENE_NO_INDEX) {
+                need(b.draw_paths({&path, 1U}, segs, {&bg, 1U}, bounds, state_index), "path slice first");
+                need(b.last_path_resource(shared_path_res), "last path resource");
+            } else {
+                need(b.draw_path_resource(shared_path_res, {&bg, 1U}, bounds, state_index), "path slice shared");
+            }
+        } else {
+            need(b.draw_paths({&path, 1U}, segs, {&bg, 1U}, bounds, state_index), "path slice distinct");
+        }
+    }
+    std::vector<std::byte> bytes;
+    need(b.build(bytes), "build clipped repeated large path");
+    return bytes;
+}
+
 std::vector<scene> scenes() {
     const spark_layout large{2U, 2U, 760.0F, 200.0F, 48};
     const spark_layout small{8U, 12U, 170.0F, 52.0F, 48};
@@ -624,6 +681,15 @@ std::vector<scene> scenes() {
         return polylines(g, f, 60U, 128, 1500.0F, 120.0F, stroke_mode::stroke, 1.0F);
     }});
     list.push_back({"small shapes 1500", [](std::uint64_t g, int f) { return small_shapes(g, f, 1500U); }});
+    list.push_back({"clipped large path 88x (distinct res)", [](std::uint64_t g, int f) {
+        return clipped_repeated_large_path(g, f, false, false);
+    }});
+    list.push_back({"clipped large path 88x (shared res)", [](std::uint64_t g, int f) {
+        return clipped_repeated_large_path(g, f, true, false);
+    }});
+    list.push_back({"clipped large rrect4 88x (analytic)", [](std::uint64_t g, int f) {
+        return clipped_repeated_large_path(g, f, false, true);
+    }});
     return list;
 }
 
