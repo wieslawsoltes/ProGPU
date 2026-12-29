@@ -979,6 +979,9 @@ progpu_native_status render_scene(
     std::vector<std::uint8_t> semantic_generated_masks_budgeted;
     std::vector<std::uint8_t> semantic_glyph_resources_budgeted;
     std::vector<std::uint8_t> semantic_image_resources_budgeted;
+    std::vector<std::uint8_t> semantic_path_resources_validated;
+    std::vector<std::uint64_t> semantic_path_resource_geom_hash;
+    progpu::native::preflight_path_tile_table semantic_path_tiles_budgeted;
     compiled.glyph_keys.reset();
     try {
         const std::size_t est_active = band_cull_commands
@@ -990,6 +993,8 @@ progpu_native_status render_scene(
         semantic_generated_masks_budgeted.resize(header.resource_count, 0U);
         semantic_glyph_resources_budgeted.resize(header.resource_count, 0U);
         semantic_image_resources_budgeted.resize(header.resource_count, 0U);
+        semantic_path_resources_validated.resize(header.resource_count, 0U);
+        semantic_path_resource_geom_hash.resize(header.resource_count, 0U);
     } catch (const std::bad_alloc&) {
         return engine->fail(
             PROGPU_NATIVE_STATUS_OUT_OF_MEMORY,
@@ -1719,31 +1724,50 @@ progpu_native_status render_scene(
                         PROGPU_NATIVE_STATUS_UNSUPPORTED,
                         "Static multi-guideline path deformation does not yet support boolean path programs.");
                 }
+                const std::byte* resource_segment_bytes =
+                    bytes + resource.auxiliary_offset;
+                const std::byte* resource_boolean_bytes =
+                    resource_segment_bytes +
+                    segment_count * sizeof(progpu_native_path_segment);
                 const auto* boolean_nodes = reinterpret_cast<const
                     progpu_native_scene_path_boolean_node*>(
-                        bytes + resource.auxiliary_offset +
-                            segment_count *
-                                sizeof(progpu_native_path_segment));
+                        resource_boolean_bytes);
                 compiled_vertex_bytes = path_count * 4U *
                     sizeof(progpu::native::vector_vertex);
                 compiled_index_bytes = path_count * 6U *
                     sizeof(std::uint32_t);
-                for (std::uint64_t segment_index = 0U;
-                     valid && segment_index < segment_count;
-                     ++segment_index) {
-                    progpu_native_path_segment segment{};
-                    std::memcpy(
-                        &segment,
-                        bytes + resource.auxiliary_offset +
-                            segment_index * sizeof(segment),
-                        sizeof(segment));
-                    valid = is_valid_semantic_segment(segment, true);
-                    if (per_point_guidelines &&
-                        segment.kind == PROGPU_NATIVE_PATH_SEGMENT_ARC) {
-                        return engine->fail(
-                            PROGPU_NATIVE_STATUS_UNSUPPORTED,
-                            "Static multi-guideline deformation of analytic arc segments requires path lowering.");
+                const bool first_path_resource =
+                    (semantic_path_resources_validated[
+                        command.resource_index] & 1U) == 0U;
+                bool resource_has_arc =
+                    (semantic_path_resources_validated[
+                        command.resource_index] & 2U) != 0U;
+                if (valid && first_path_resource) {
+                    for (std::uint64_t segment_index = 0U;
+                         valid && segment_index < segment_count;
+                         ++segment_index) {
+                        progpu_native_path_segment segment{};
+                        std::memcpy(
+                            &segment,
+                            resource_segment_bytes +
+                                segment_index * sizeof(segment),
+                            sizeof(segment));
+                        valid = is_valid_semantic_segment(segment, true);
+                        if (segment.kind == PROGPU_NATIVE_PATH_SEGMENT_ARC) {
+                            resource_has_arc = true;
+                        }
                     }
+                    if (valid) {
+                        semantic_path_resources_validated[
+                            command.resource_index] |=
+                                static_cast<std::uint8_t>(
+                                    1U | (resource_has_arc ? 2U : 0U));
+                    }
+                }
+                if (valid && per_point_guidelines && resource_has_arc) {
+                    return engine->fail(
+                        PROGPU_NATIVE_STATUS_UNSUPPORTED,
+                        "Static multi-guideline deformation of analytic arc segments requires path lowering.");
                 }
                 std::uint64_t per_point_segment_end = 0U;
                 for (std::uint64_t path_index = 0U;
@@ -1790,6 +1814,63 @@ progpu_native_status render_scene(
                                 "Static multi-guideline path deformation requires ordered disjoint segment ranges.");
                         }
                         per_point_segment_end = path_segment_end;
+                    }
+                    // Deduplicate coverage budget across identical rasterized
+                    // path tiles (matching path_atlas_cache in render_paths),
+                    // so multi-clip / multi-instance draws of the same path
+                    // charge its coverage tile once instead of N times.
+                    if (valid && !per_point_guidelines) {
+                        float max_scale = 0.0F;
+                        float min_scale = 0.0F;
+                        if (progpu::native::try_get_stroke_scales(
+                                path.transform, max_scale, min_scale)) {
+                            const float raw_raster_scale = source_path
+                                ? 1.0F
+                                : max_scale * frame->dpi_scale;
+                            if (std::isfinite(raw_raster_scale) &&
+                                raw_raster_scale > 0.0F) {
+                                const float raster_scale =
+                                    progpu::native::compute_path_raster_scale(
+                                        raw_raster_scale,
+                                        source_path,
+                                        (engine->engine_flags &
+                                            PROGPU_NATIVE_ENGINE_MEMORY_PROFILE_BROWSER) != 0U);
+                                const float subpixel_x = source_path
+                                    ? 0.0F
+                                    : progpu::native::quantize_subpixel_phase(
+                                        path.transform.m31 * frame->dpi_scale);
+                                const float subpixel_y = source_path
+                                    ? 0.0F
+                                    : progpu::native::quantize_subpixel_phase(
+                                        path.transform.m32 * frame->dpi_scale);
+                                const auto raster_bits =
+                                    progpu::native::make_path_raster_bits(
+                                        path,
+                                        raster_scale,
+                                        subpixel_x,
+                                        subpixel_y,
+                                        false);
+                                std::uint64_t* cached_geom_hash =
+                                    (path_count == 1U)
+                                        ? &semantic_path_resource_geom_hash[
+                                            command.resource_index]
+                                        : nullptr;
+                                try {
+                                    if (!semantic_path_tiles_budgeted.try_insert(
+                                            raster_bits,
+                                            path,
+                                            resource_segment_bytes,
+                                            resource_boolean_bytes,
+                                            cached_geom_hash)) {
+                                        path_coverage_bytes = 0U;
+                                    }
+                                } catch (const std::bad_alloc&) {
+                                    return engine->fail(
+                                        PROGPU_NATIVE_STATUS_OUT_OF_MEMORY,
+                                        "The semantic path tile budget table could not be allocated.");
+                                }
+                            }
+                        }
                     }
                     budget_valid = valid &&
                         path_coverage_bytes <=
@@ -2321,7 +2402,15 @@ progpu_native_status render_scene(
             }
             ++semantic_path_draw_count;
             semantic_path_count += path_count;
-            semantic_path_segment_count += segment_count;
+            if (per_point_guidelines ||
+                (semantic_path_resources_validated[
+                    command.resource_index] & 4U) == 0U) {
+                semantic_path_segment_count += segment_count;
+                if (!per_point_guidelines) {
+                    semantic_path_resources_validated[
+                        command.resource_index] |= 4U;
+                }
+            }
             semantic_path_boolean_node_count += boolean_node_count;
             active_path_cmds.push_back(index);
         } else if (semantic::is_glyph_command(command.kind)) {
@@ -4591,6 +4680,9 @@ progpu_native_status render_scene(
             compiled_draws.reserve(semantic_path_draw_count);
             compiled_draw_fast_kind.reserve(semantic_path_draw_count);
             compiled_draw_fast_index.reserve(semantic_path_draw_count);
+            std::vector<std::size_t> shared_resource_segment_start(
+                header.resource_count,
+                std::numeric_limits<std::size_t>::max());
             semantic_state_cursor state_cursor(
                 bytes, header, presentation.dpi_scale_x, presentation.dpi_scale_y);
             semantic_layer_target_cursor target_cursor(
@@ -4681,14 +4773,27 @@ progpu_native_status render_scene(
                         }
                     }
                 }
+                const bool cmd_per_point_guidelines =
+                    state_cursor.has_per_point_guidelines(target_state);
                 const std::size_t path_start = compiled_paths.size();
-                const std::size_t segment_start = compiled_segments.size();
+                std::size_t segment_start = compiled_segments.size();
                 const std::size_t boolean_node_start =
                     compiled_boolean_nodes.size();
-                compiled_segments.insert(
-                    compiled_segments.end(),
-                    source_segments,
-                    source_segments + segment_count);
+                if (!cmd_per_point_guidelines &&
+                    shared_resource_segment_start[command.resource_index] !=
+                        std::numeric_limits<std::size_t>::max()) {
+                    segment_start =
+                        shared_resource_segment_start[command.resource_index];
+                } else {
+                    compiled_segments.insert(
+                        compiled_segments.end(),
+                        source_segments,
+                        source_segments + segment_count);
+                    if (!cmd_per_point_guidelines) {
+                        shared_resource_segment_start[command.resource_index] =
+                            segment_start;
+                    }
+                }
                 const auto* source_boolean_nodes = reinterpret_cast<const
                     progpu_native_scene_path_boolean_node*>(
                         bytes + resource.auxiliary_offset +

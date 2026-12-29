@@ -12,6 +12,7 @@
 #include "progpu_native_clipped_miter_fixture.hpp"
 #include "progpu_native_wpf_path_join_fixture.hpp"
 #include "progpu_native_gpu_records.hpp"
+#include "progpu_native_path_atlas_cache.hpp"
 #include "progpu_native_path_boolean_gpu.hpp"
 #include "progpu_native_path_dispatch.hpp"
 #include "progpu_native_semantic_budget.hpp"
@@ -3303,7 +3304,110 @@ void pipeline_record_round_trip_and_ignored_records() {
     require(pipeline_record::read({}, identity).empty());
 }
 
+// Preflight path tile deduplication matches path_atlas_cache equivalence:
+// repeated draws of the same resource or distinct resources with identical
+// geometry/raster bits budget a single tile, while any geometry, transform,
+// subpixel phase, fill rule, sample grid, or boolean-program difference
+// budgets an independent tile.
+void preflight_path_tile_deduplication_matches_atlas_cache() {
+    using namespace progpu::native;
+    const auto line = [](float x0, float y0, float x1, float y1) noexcept {
+        return progpu_native_path_segment{
+            {x0, y0}, {x1, y1}, {}, {}, PROGPU_NATIVE_PATH_SEGMENT_LINE, 0U, 0U, 0U};
+    };
+    const std::array<progpu_native_path_segment, 4U> segs_a{{
+        line(0.0F, 0.0F, 1660.0F, 0.0F),
+        line(1660.0F, 0.0F, 1660.0F, 1030.0F),
+        line(1660.0F, 1030.0F, 0.0F, 1030.0F),
+        line(0.0F, 1030.0F, 0.0F, 0.0F),
+    }};
+    const auto segs_b = segs_a; // Distinct memory with identical bytes.
+    auto segs_c = segs_a;
+    segs_c[1].p1.y = 1031.0F;
+    segs_c[2].p0.y = 1031.0F;
+
+    progpu_native_scene_path_fill path{};
+    path.segment_offset = 0U;
+    path.segment_count = segs_a.size();
+    path.min_x = 0.0F;
+    path.min_y = 0.0F;
+    path.max_x = 1660.0F;
+    path.max_y = 1030.0F;
+    path.transform = {2.0F, 0.0F, 0.0F, 2.0F, 0.0F, 0.0F};
+    path.fill_rule = PROGPU_NATIVE_FILL_RULE_NON_ZERO;
+    path.sample_grid = 4U;
+
+    const float scale = compute_path_raster_scale(2.0F, false, true);
+    require(scale == 2.0F);
+    require(compute_path_raster_scale(2.00001F, false, false) == 2.0F);
+    const auto bits_a = make_path_raster_bits(path, scale, 0.0F, 0.0F, false);
+    const auto bits_subpixel = make_path_raster_bits(path, scale, 0.25F, 0.0F, false);
+    auto path_eo = path;
+    path_eo.fill_rule = PROGPU_NATIVE_FILL_RULE_EVEN_ODD;
+    const auto bits_eo = make_path_raster_bits(path_eo, scale, 0.0F, 0.0F, false);
+
+    preflight_path_tile_table table{};
+    std::uint64_t cached_hash = 0U;
+    const auto* ptr_a = reinterpret_cast<const std::byte*>(segs_a.data());
+    const auto* ptr_b = reinterpret_cast<const std::byte*>(segs_b.data());
+    const auto* ptr_c = reinterpret_cast<const std::byte*>(segs_c.data());
+    // First insert of resource A succeeds; 99 repeats of same resource deduplicate.
+    require(table.try_insert(bits_a, path, ptr_a, nullptr, &cached_hash));
+    require(cached_hash != 0U);
+    for (int i = 0; i < 99; ++i) {
+        require(!table.try_insert(bits_a, path, ptr_a, nullptr, &cached_hash));
+    }
+    // Distinct resource B with identical bytes also deduplicates.
+    require(!table.try_insert(bits_a, path, ptr_b, nullptr, nullptr));
+    require(table.size() == 1U);
+    // Distinct geometry, subpixel phase, or fill rule each insert a new tile.
+    require(table.try_insert(bits_a, path, ptr_c, nullptr, nullptr));
+    require(table.try_insert(bits_subpixel, path, ptr_a, nullptr, &cached_hash));
+    require(table.try_insert(bits_eo, path_eo, ptr_a, nullptr, &cached_hash));
+    require(table.size() == 4U);
+
+    // Boolean programs with identical node fields/segments deduplicate across
+    // different segment offsets; differing boolean kind does not.
+    std::array<progpu_native_path_segment, 8U> bool_segs{};
+    for (std::size_t i = 0U; i < 4U; ++i) {
+        bool_segs[i] = segs_a[i];
+        bool_segs[4U + i] = segs_a[i];
+    }
+    progpu_native_scene_path_boolean_node leaf0{};
+    leaf0.segment_offset = 0U;
+    leaf0.segment_count = 4U;
+    leaf0.min_x = 0.0F;
+    leaf0.min_y = 0.0F;
+    leaf0.max_x = 1660.0F;
+    leaf0.max_y = 1030.0F;
+    leaf0.fill_rule = PROGPU_NATIVE_FILL_RULE_NON_ZERO;
+    leaf0.kind = PROGPU_NATIVE_PATH_BOOLEAN_LEAF;
+    auto leaf1 = leaf0;
+    leaf1.segment_offset = 4U;
+    progpu_native_scene_path_fill bool_path0 = path;
+    bool_path0.boolean_node_offset = 0U;
+    bool_path0.boolean_node_count = 1U;
+    progpu_native_scene_path_fill bool_path1 = path;
+    bool_path1.segment_offset = 4U;
+    bool_path1.boolean_node_offset = 0U;
+    bool_path1.boolean_node_count = 1U;
+    const auto* bool_seg_ptr = reinterpret_cast<const std::byte*>(bool_segs.data());
+    require(table.try_insert(
+        bits_a, bool_path0, bool_seg_ptr,
+        reinterpret_cast<const std::byte*>(&leaf0), nullptr));
+    require(!table.try_insert(
+        bits_a, bool_path1, bool_seg_ptr,
+        reinterpret_cast<const std::byte*>(&leaf1), nullptr));
+    auto leaf_diff = leaf1;
+    leaf_diff.fill_rule = PROGPU_NATIVE_FILL_RULE_EVEN_ODD;
+    require(table.try_insert(
+        bits_a, bool_path1, bool_seg_ptr,
+        reinterpret_cast<const std::byte*>(&leaf_diff), nullptr));
+    require(table.size() == 6U);
+}
+
 int main() {
+    preflight_path_tile_deduplication_matches_atlas_cache();
     pipeline_record_round_trip_and_ignored_records();
     frame_counters_publish_and_pipeline_census_lines();
     group_deltas_build_the_tree_and_refuse_as_a_whole();
