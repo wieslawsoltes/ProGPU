@@ -1827,6 +1827,15 @@ bool try_get_open_type_shape_run_requirements(
     result.glyph_capacity = std::max(
         result.glyph_capacity,
         static_cast<std::uint32_t>(expanded_capacity));
+    if (uses_arabic_joining(unicode_script)) {
+        const std::uint64_t arabic_capacity =
+            static_cast<std::uint64_t>(input.size()) * 8U;
+        if (arabic_capacity < std::numeric_limits<std::uint32_t>::max()) {
+            result.glyph_capacity = std::max(
+                result.glyph_capacity,
+                static_cast<std::uint32_t>(arabic_capacity));
+        }
+    }
     if (options.complex_script == open_type_complex_script::use) {
         std::uint32_t normalized_count = 0U;
         if (!detail::try_get_use_diacritic_glyph_count(

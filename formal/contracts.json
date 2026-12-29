@@ -12126,6 +12126,12 @@
       "pattern": "std::shared_ptr<const\\ progpu::native::text::hinted_glyph_batch>\\ generation\\{\\};"
     },
     {
+      "id": "src.text.text_progpu_native_text_shaping_interop_bounded_expansion",
+      "file": "src/ProGPU.Native/src/Text/Interop/progpu_native_text_shaping_interop.cpp",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.InteropFiles.interop_progpu_native_text_shaping_bounded_expansion_ceiling",
+      "pattern": "inline constexpr std::uint32_t max_shaping_glyph_ceiling = 1048576U;[\\s\\S]*?max_shaping_glyph_capacity\\("
+    },
+    {
       "id": "src.text.text_progpu_native_sfnt_names",
       "file": "src/ProGPU.Native/src/Text/Metadata/progpu_native_sfnt_names.cpp",
       "law": "ProGpuLean.Src.ProGPUNative.Text.MetadataFiles.metadata_progpu_native_sfnt_names_buffer_capacity_and_subslice_safe",
@@ -12436,6 +12442,12 @@
       "file": "src/ProGPU.Native/src/Text/Shaping/progpu_native_open_type_shaper.cpp",
       "law": "ProGpuLean.Src.ProGPUNative.Text.ShapingFilesPart02.shaping_progpu_native_open_type_shaper_discriminants_valid",
       "pattern": "enum\\ class\\ arabic_substitution_stage\\ :\\ std::uint8_t\\ \\{"
+    },
+    {
+      "id": "src.text.text_progpu_native_open_type_shaper_arabic_capacity",
+      "file": "src/ProGPU.Native/src/Text/Shaping/progpu_native_open_type_shaper.cpp",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.ShapingFilesPart01.shaping_progpu_native_open_type_shaper_arabic_capacity_bound",
+      "pattern": "if \\(uses_arabic_joining\\(unicode_script\\)\\) \\{\\s*const std::uint64_t arabic_capacity =[\\s\\S]*?\\* 8U;"
     },
     {
       "id": "src.text.text_progpu_native_open_type_use_move_joining_forms",
@@ -13884,6 +13896,12 @@
       "pattern": "ids\\.try_reserve_exact\\(glyphs\\.len\\(\\)\\.checked_add\\(2\\)\\.ok_or\\(FontError::Capacity\\)\\?\\)"
     },
     {
+      "id": "src.text.text_native_device_bounded_expansion",
+      "file": "src/ProGPU.Rust/src/text/native_pipeline/complex/native_device.rs",
+      "law": "ProGpuLean.Src.ProGPURust.Text.NativePipelineFiles.native_pipeline_complex_run_and_device_bounded_expansion",
+      "pattern": "super::max_shaping_glyph_capacity\\(source\\.len\\(\\), requirements\\.glyph_capacity\\)"
+    },
+    {
       "id": "src.text.text_positioning",
       "file": "src/ProGPU.Rust/src/text/native_pipeline/complex/native_device/positioning.rs",
       "law": "ProGpuLean.Src.ProGPURust.Text.NativePipelineFiles.native_pipeline_complex_native_device_positioning_lifecycle_close_fail_closed",
@@ -13906,6 +13924,12 @@
       "file": "src/ProGPU.Rust/src/text/native_pipeline/complex/run.rs",
       "law": "ProGpuLean.Src.ProGPURust.Text.NativePipelineFiles.native_pipeline_complex_run_bounded_clamp_order_safe",
       "pattern": "\\.checked_add\\(source\\.len\\(\\)\\)"
+    },
+    {
+      "id": "src.text.text_run_bounded_expansion",
+      "file": "src/ProGPU.Rust/src/text/native_pipeline/complex/run.rs",
+      "law": "ProGpuLean.Src.ProGPURust.Text.NativePipelineFiles.native_pipeline_complex_run_and_device_bounded_expansion",
+      "pattern": "const MAX_SHAPING_GLYPH_CEILING: usize = 1_048_576;[\\s\\S]*?fn max_shaping_glyph_capacity\\("
     },
     {
       "id": "src.text.text_spaces",
