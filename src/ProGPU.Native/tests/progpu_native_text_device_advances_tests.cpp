@@ -102,7 +102,7 @@ void original_collection_identity_survives_context()
             collection.data(), collection.size(), 0U, 901U, &index) == PROGPU_NATIVE_STATUS_SUCCESS && index == 1U);
         retained_fallback = select_context_font_source(context.value, 1U);
         require(retained_fallback != nullptr && retained_fallback != retained_primary && retained_fallback->face_index == 0U);
-        require(retained_fallback->bytes == retained_primary->bytes);
+        require(std::ranges::equal(retained_fallback->bytes, retained_primary->bytes));
         for (std::uint32_t next = 2U; next <= 20U; ++next) {
             const auto data = font_bytes(false);
             require(progpu_native_text_context_add_fallback_font(context.value, data.data(), data.size(),
@@ -122,7 +122,8 @@ void original_collection_identity_survives_context()
         }
     }
     require(retained_primary->face_index == 1U && retained_fallback->face_index == 0U &&
-        retained_primary->bytes == retained_fallback->bytes && retained_primary->bytes[0] == std::byte{0x74});
+        std::ranges::equal(retained_primary->bytes, retained_fallback->bytes) &&
+        retained_primary->bytes[0] == std::byte{0x74});
 }
 }
 

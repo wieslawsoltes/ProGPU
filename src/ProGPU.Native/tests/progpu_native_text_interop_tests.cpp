@@ -1262,6 +1262,173 @@ void plain_ascii_fast_path_matches_full_shaper_bit_for_bit() {
     progpu_native_text_context_destroy(context);
 }
 
+void shared_font_context_releases_once_and_never_on_failure() {
+    struct release_tracker {
+        int calls = 0;
+    };
+    auto release_fn = [](void* owner) {
+        auto* tracker = static_cast<release_tracker*>(owner);
+        if (tracker != nullptr) {
+            ++tracker->calls;
+        }
+    };
+
+    const auto inter_bytes = read_file(PROGPU_NATIVE_TEST_INTER_FONT);
+    const auto noto_bytes = read_file(PROGPU_NATIVE_TEST_NOTO_CFF_FONT);
+    require(!inter_bytes.empty() && !noto_bytes.empty());
+
+    // 1. Failing create_shared calls must NEVER invoke release.
+    release_tracker fail_tracker{};
+    progpu_native_text_context* bad_ctx = nullptr;
+    require(progpu_native_text_context_create_shared(
+                PROGPU_NATIVE_ABI_VERSION + 1U,
+                inter_bytes.data(),
+                inter_bytes.size(),
+                0U,
+                nullptr,
+                0U,
+                &fail_tracker,
+                release_fn,
+                &bad_ctx) == PROGPU_NATIVE_STATUS_INVALID_ARGUMENT);
+    require(bad_ctx == nullptr && fail_tracker.calls == 0);
+
+    const std::array<std::uint8_t, 8U> corrupt_font{0U, 1U, 2U, 3U, 4U, 5U, 6U, 7U};
+    require(progpu_native_text_context_create_shared(
+                PROGPU_NATIVE_ABI_VERSION,
+                corrupt_font.data(),
+                corrupt_font.size(),
+                0U,
+                nullptr,
+                0U,
+                &fail_tracker,
+                release_fn,
+                &bad_ctx) != PROGPU_NATIVE_STATUS_SUCCESS);
+    require(bad_ctx == nullptr && fail_tracker.calls == 0);
+
+    require(progpu_native_text_context_create_shared(
+                PROGPU_NATIVE_ABI_VERSION,
+                inter_bytes.data(),
+                inter_bytes.size(),
+                99U,
+                nullptr,
+                0U,
+                &fail_tracker,
+                release_fn,
+                &bad_ctx) != PROGPU_NATIVE_STATUS_SUCCESS);
+    require(bad_ctx == nullptr && fail_tracker.calls == 0);
+
+    // 2. Successful create_shared + add_shared_fallback_font shapes identically
+    // to copying context and invokes each release callback exactly once on destroy.
+    release_tracker primary_tracker{};
+    release_tracker fallback_tracker{};
+    release_tracker bad_fallback_tracker{};
+    progpu_native_text_context* shared_ctx = nullptr;
+    require(progpu_native_text_context_create_shared(
+                PROGPU_NATIVE_ABI_VERSION,
+                inter_bytes.data(),
+                inter_bytes.size(),
+                0U,
+                nullptr,
+                0U,
+                &primary_tracker,
+                release_fn,
+                &shared_ctx) == PROGPU_NATIVE_STATUS_SUCCESS);
+    require(shared_ctx != nullptr && primary_tracker.calls == 0);
+
+    std::uint32_t bad_index = 999U;
+    require(progpu_native_text_context_add_shared_fallback_font(
+                shared_ctx,
+                corrupt_font.data(),
+                corrupt_font.size(),
+                0U,
+                100U,
+                &bad_fallback_tracker,
+                release_fn,
+                &bad_index) != PROGPU_NATIVE_STATUS_SUCCESS);
+    require(bad_index == 0U && bad_fallback_tracker.calls == 0);
+
+    std::uint32_t fallback_index = 0U;
+    require(progpu_native_text_context_add_shared_fallback_font(
+                shared_ctx,
+                noto_bytes.data(),
+                noto_bytes.size(),
+                0U,
+                200U,
+                &fallback_tracker,
+                release_fn,
+                &fallback_index) == PROGPU_NATIVE_STATUS_SUCCESS);
+    require(fallback_index == 1U && fallback_tracker.calls == 0);
+
+    // Compare shaping output against a standard copying context.
+    progpu_native_text_context* copied_ctx = nullptr;
+    require(progpu_native_text_context_create(
+                PROGPU_NATIVE_ABI_VERSION,
+                inter_bytes.data(),
+                inter_bytes.size(),
+                0U,
+                nullptr,
+                0U,
+                &copied_ctx) == PROGPU_NATIVE_STATUS_SUCCESS);
+
+    const auto input = utf32_scalars(U"Shared font bytes 123");
+    progpu_native_text_shape_request req{};
+    req.struct_size = sizeof(req);
+    req.abi_version = PROGPU_NATIVE_ABI_VERSION;
+    req.input = input.data();
+    req.input_count = static_cast<std::uint32_t>(input.size());
+    req.direction = PROGPU_NATIVE_TEXT_DIRECTION_LEFT_TO_RIGHT;
+
+    progpu_native_text_shape_requirements s_reqs{}, c_reqs{};
+    s_reqs.struct_size = sizeof(s_reqs);
+    c_reqs.struct_size = sizeof(c_reqs);
+    require(progpu_native_text_context_get_shape_requirements(shared_ctx, &req, &s_reqs) ==
+        PROGPU_NATIVE_STATUS_SUCCESS);
+    require(progpu_native_text_context_get_shape_requirements(copied_ctx, &req, &c_reqs) ==
+        PROGPU_NATIVE_STATUS_SUCCESS);
+    require(s_reqs.glyph_capacity == c_reqs.glyph_capacity);
+
+    std::vector<progpu_native_text_shaping_glyph> s_glyphs(s_reqs.glyph_capacity);
+    std::vector<progpu_native_text_shaping_glyph> c_glyphs(c_reqs.glyph_capacity);
+    std::vector<std::uint8_t> s_scratch(static_cast<std::size_t>(s_reqs.scratch_bytes));
+    std::vector<std::uint8_t> c_scratch(static_cast<std::size_t>(c_reqs.scratch_bytes));
+    progpu_native_text_shape_result s_res{}, c_res{};
+    s_res.struct_size = sizeof(s_res);
+    c_res.struct_size = sizeof(c_res);
+    require(progpu_native_text_context_shape(
+                shared_ctx, &req, s_glyphs.data(), static_cast<std::uint32_t>(s_glyphs.size()),
+                s_scratch.empty() ? nullptr : s_scratch.data(), s_scratch.size(), &s_res) ==
+        PROGPU_NATIVE_STATUS_SUCCESS);
+    require(progpu_native_text_context_shape(
+                copied_ctx, &req, c_glyphs.data(), static_cast<std::uint32_t>(c_glyphs.size()),
+                c_scratch.empty() ? nullptr : c_scratch.data(), c_scratch.size(), &c_res) ==
+        PROGPU_NATIVE_STATUS_SUCCESS);
+    require(s_res.glyph_count == c_res.glyph_count && s_res.glyph_count > 0U);
+    for (std::uint32_t i = 0U; i < s_res.glyph_count; ++i) {
+        require(s_glyphs[i].glyph_id == c_glyphs[i].glyph_id &&
+            s_glyphs[i].advance_x == c_glyphs[i].advance_x);
+    }
+
+    progpu_native_text_context_destroy(copied_ctx);
+    require(primary_tracker.calls == 0 && fallback_tracker.calls == 0);
+    progpu_native_text_context_destroy(shared_ctx);
+    require(primary_tracker.calls == 1 && fallback_tracker.calls == 1);
+
+    // 3. Null release callback is valid and safe to destroy.
+    progpu_native_text_context* null_rel_ctx = nullptr;
+    require(progpu_native_text_context_create_shared(
+                PROGPU_NATIVE_ABI_VERSION,
+                inter_bytes.data(),
+                inter_bytes.size(),
+                0U,
+                nullptr,
+                0U,
+                nullptr,
+                nullptr,
+                &null_rel_ctx) == PROGPU_NATIVE_STATUS_SUCCESS);
+    require(null_rel_ctx != nullptr);
+    progpu_native_text_context_destroy(null_rel_ctx);
+}
+
 std::vector<std::uint8_t> build_multi_expansion_font(bool with_ligature) {
     auto push_be16 = [](std::vector<std::uint8_t>& out, std::uint16_t v) {
         out.push_back(static_cast<std::uint8_t>((v >> 8U) & 0xFFU));
@@ -1461,6 +1628,7 @@ int main() {
     bulk_shape_is_deterministic_and_caller_owned();
     unsafe_to_concat_covers_contexts_that_did_not_match();
     plain_ascii_fast_path_matches_full_shaper_bit_for_bit();
+    shared_font_context_releases_once_and_never_on_failure();
     multi_glyph_gsub_expansion_past_3x_recovers_in_shape_core();
     return 0;
 }

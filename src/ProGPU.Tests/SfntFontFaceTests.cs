@@ -1938,4 +1938,67 @@ public partial class SfntFontFaceTests
                       (data[offset + 2] << 8) |
                        data[offset + 3]);
     }
+
+    [Fact]
+    public void LoadSingleFaceFromCollectionPreservesWholeCollectionValidation()
+    {
+        byte[] face0Data = BuildSfnt("ProGPU Sans", "ProGPU Sans Regular");
+        byte[] face1Data = BuildSfnt("ProGPU Serif", "ProGPU Serif Regular");
+
+        const uint headerSize = 20u; // "ttcf" (4) + version (4) + count (4) + 2*offset (8)
+        uint face1Offset = headerSize + (uint)face0Data.Length;
+        byte[] validTtc = new byte[face1Offset + (uint)face1Data.Length];
+        validTtc[0] = (byte)'t'; validTtc[1] = (byte)'t'; validTtc[2] = (byte)'c'; validTtc[3] = (byte)'f';
+        validTtc[4] = 0; validTtc[5] = 1; validTtc[6] = 0; validTtc[7] = 0; // version 1.0
+        validTtc[8] = 0; validTtc[9] = 0; validTtc[10] = 0; validTtc[11] = 2; // 2 faces
+        WriteUInt32BigEndian(validTtc, 12, headerSize);
+        WriteUInt32BigEndian(validTtc, 16, face1Offset);
+
+        CopyAdjustedFace(face0Data, validTtc, (int)headerSize);
+        CopyAdjustedFace(face1Data, validTtc, (int)face1Offset);
+
+        SfntFontFace face0 = SfntFontFace.Load(validTtc, faceIndex: 0);
+        Assert.Equal(0, face0.FaceIndex);
+        Assert.Equal(headerSize, face0.BaseOffset);
+        Assert.True(face0.TryGetName(SfntNameIds.FamilyName, out string family0));
+        Assert.Equal("ProGPU Sans", family0);
+
+        SfntFontFace face1FromMemory = SfntFontFace.Load((ReadOnlyMemory<byte>)validTtc, faceIndex: 1);
+        Assert.Equal(1, face1FromMemory.FaceIndex);
+        Assert.Equal(face1Offset, face1FromMemory.BaseOffset);
+        Assert.True(face1FromMemory.TryGetName(SfntNameIds.FamilyName, out string family1));
+        Assert.Equal("ProGPU Serif", family1);
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => SfntFontFace.Load(validTtc, faceIndex: 2));
+        Assert.Throws<ArgumentOutOfRangeException>(() => SfntFontFace.Load((ReadOnlyMemory<byte>)validTtc, faceIndex: -1));
+
+        // Corrupt face 1's directory offset: whole-collection directory
+        // validation must still reject the TTC even when requesting face 0.
+        byte[] corruptTtc = (byte[])validTtc.Clone();
+        WriteUInt32BigEndian(corruptTtc, 16, 0x7FFFFFF0u);
+        Assert.Throws<FormatException>(() => SfntFontFace.Load(corruptTtc, faceIndex: 0));
+        Assert.Throws<FormatException>(() => SfntFontFace.Load((ReadOnlyMemory<byte>)corruptTtc, faceIndex: 0));
+        Assert.Throws<FormatException>(() => SfntFontFace.Load(corruptTtc, faceIndex: 2));
+        Assert.Throws<FormatException>(() => SfntFontFace.LoadFaces(corruptTtc));
+
+        static void CopyAdjustedFace(byte[] sfnt, byte[] target, int destOffset)
+        {
+            Buffer.BlockCopy(sfnt, 0, target, destOffset, sfnt.Length);
+            ushort tableCount = ReadUShort(target, destOffset + 4);
+            for (int i = 0; i < tableCount; i++)
+            {
+                int entryOffset = destOffset + 12 + i * 16 + 8;
+                uint adjusted = ReadUInt(target, entryOffset) + (uint)destOffset;
+                WriteUInt32BigEndian(target, entryOffset, adjusted);
+            }
+        }
+
+        static void WriteUInt32BigEndian(byte[] buffer, int offset, uint value)
+        {
+            buffer[offset] = (byte)(value >> 24);
+            buffer[offset + 1] = (byte)(value >> 16);
+            buffer[offset + 2] = (byte)(value >> 8);
+            buffer[offset + 3] = (byte)value;
+        }
+    }
 }

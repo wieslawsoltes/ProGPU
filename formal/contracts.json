@@ -25056,6 +25056,54 @@
       "file": "src/ProGPU.Tests/ChangedAreaRenderingTests.cs",
       "pattern": "public sealed unsafe class ChangedAreaRenderingTests",
       "law": "ProGpuLean.Src.ProGPUTests.RootFilesPart17.changed_area_rendering_tests_tile_grid_exact"
+    },
+    {
+      "id": "src.text.native_h_shared_font_context",
+      "file": "src/ProGPU.Native/include/progpu_native.h",
+      "pattern": "typedef void \\(\\*progpu_native_text_font_release\\)\\(void\\* font_owner\\);",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.InteropFiles.interop_progpu_native_text_shared_font_release_once_and_never_on_failure"
+    },
+    {
+      "id": "src.text.native_font_source_shared",
+      "file": "src/ProGPU.Native/src/Text/Font/progpu_native_font_source.hpp",
+      "pattern": "release_callback_t release_callback_ = nullptr;",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.FontFilesPart01.font_progpu_native_font_source_shared_release_once"
+    },
+    {
+      "id": "src.text.native_text_context_create_shared",
+      "file": "src/ProGPU.Native/src/Text/Interop/progpu_native_text_shaping_interop.cpp",
+      "pattern": "progpu_native_status progpu_native_text_context_create_shared\\(",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.InteropFiles.interop_progpu_native_text_shared_font_release_once_and_never_on_failure"
+    },
+    {
+      "id": "src.pro_gpu_backend_native.shared_font_pin_methods",
+      "file": "src/ProGPU.Backend.Native/NativeMethods.cs",
+      "pattern": "EntryPoint = \"progpu_native_text_context_create_shared\"",
+      "law": "ProGpuLean.Src.ProGPUBackendNative.RootFilesPart02.native_text_shaping_interop_shared_font_pin_once_only"
+    },
+    {
+      "id": "src.pro_gpu_backend_native.shared_font_pin_interop",
+      "file": "src/ProGPU.Backend.Native/NativeTextShapingInterop.cs",
+      "pattern": "public static NativeTextShapingContext CreateShared\\(",
+      "law": "ProGpuLean.Src.ProGPUBackendNative.RootFilesPart02.native_text_shaping_interop_shared_font_pin_once_only"
+    },
+    {
+      "id": "src.pro_gpu_text.sfnt_font_face_load_single",
+      "file": "src/ProGPU.Text/SfntFontFace.cs",
+      "pattern": "private static SfntFontFace LoadCore\\(ReadOnlyMemory<byte> fontData, int faceIndex\\)",
+      "law": "ProGpuLean.Src.ProGPUText.RootFilesPart01.sfnt_font_face_load_single_face_index_bounded"
+    },
+    {
+      "id": "src.font.storage_try_shared_with_release",
+      "file": "src/ProGPU.Rust/src/font/storage.rs",
+      "pattern": "pub fn try_shared_with_release<L, F, T, E>\\(",
+      "law": "ProGpuLean.Src.ProGPURust.Font.RootFiles.storage_try_shared_with_release_never_fires_on_error"
+    },
+    {
+      "id": "bindings.rust.progpu_native_sys_shared_font_context",
+      "file": "bindings/rust/progpu-native-sys/src/progpu_native.rs",
+      "pattern": "pub fn progpu_native_text_context_create_shared\\(",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.InteropFiles.interop_progpu_native_text_shared_font_release_once_and_never_on_failure"
     }
   ]
 }

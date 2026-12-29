@@ -301,7 +301,7 @@ void aliases(const paragraph_owner& paragraph, const resource_owner& resource,
 #define BORROW_ALIAS(name, type, count) reject_borrow(v.name, static_cast<std::size_t>(count) * sizeof(type));
     RESOURCE_SPANS(BORROW_ALIAS)
 #undef BORROW_ALIAS
-    for (const auto& font : p->font_sources) { reject_borrow(font.get(), sizeof(*font)); reject_borrow(font->bytes.data(), font->bytes.capacity()); }
+    for (const auto& font : p->font_sources) { reject_borrow(font.get(), sizeof(*font)); reject_borrow(font->bytes.data(), font->storage_capacity()); }
     for (const auto& run : p->runs) {
         reject_borrow(run.generation.get(), sizeof(*run.generation));
         reject_borrow(run.generation->batch.get(), sizeof(*run.generation->batch));
@@ -320,7 +320,7 @@ void aliases(const paragraph_owner& paragraph, const resource_owner& resource,
     };
     reject_prepare(&request, sizeof(request)); reject_prepare(paragraph.value, sizeof(void*));
     reject_prepare(p.get(), sizeof(*p)); reject_prepare(interaction.get(), sizeof(*interaction));
-    for (const auto& font : p->font_sources) { reject_prepare(font.get(), sizeof(*font)); reject_prepare(font->bytes.data(), font->bytes.capacity()); }
+    for (const auto& font : p->font_sources) { reject_prepare(font.get(), sizeof(*font)); reject_prepare(font->bytes.data(), font->storage_capacity()); }
     for (const auto& style : p->device_styles) {
         reject_prepare(style.variation_coordinates_16_16.data(), style.variation_coordinates_16_16.capacity() * sizeof(std::int32_t));
         reject_borrow(style.variation_coordinates_16_16.data(), style.variation_coordinates_16_16.capacity() * sizeof(std::int32_t));
@@ -751,7 +751,7 @@ void retained_reflow_controls(font_hint_policy policy, bool rtl) {
 #define REFLOW_ALIAS(name, type, count) reject_alias(v.name, static_cast<std::size_t>(count) * sizeof(type));
     RESOURCE_SPANS(REFLOW_ALIAS)
 #undef REFLOW_ALIAS
-    for (const auto& font : full->font_sources) reject_alias(font->bytes.data(), font->bytes.capacity());
+    for (const auto& font : full->font_sources) reject_alias(font->bytes.data(), font->storage_capacity());
     for (const auto& run : full->runs) reject_alias(run.generation.get(), sizeof(*run.generation));
     saved.unchanged(original_view);
     resource_owner survivor;

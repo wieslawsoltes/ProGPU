@@ -4,6 +4,7 @@
 #include "../src/Text/Font/progpu_native_hinted_shaper.hpp"
 #include "../src/Text/Interop/progpu_native_text_font_source.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <iostream>
@@ -93,10 +94,10 @@ void verify_boundary(std::uint32_t interpreter) {
         std::memcmp(&request, &before_request, sizeof(request)) == 0);
     transport_require(progpu_native_text_context_shape_hinted_run(context.value, &hint, nullptr, &request,
         reinterpret_cast<progpu_native_hinted_run**>(context.value)) == PROGPU_NATIVE_STATUS_INVALID_ARGUMENT);
-    const auto source_bytes = source->bytes;
+    const std::vector<std::byte> source_bytes(source->bytes.begin(), source->bytes.end());
     transport_require(progpu_native_text_context_shape_hinted_run(context.value, &hint, nullptr, &request,
         reinterpret_cast<progpu_native_hinted_run**>(const_cast<std::byte*>(source->bytes.data()))) == PROGPU_NATIVE_STATUS_INVALID_ARGUMENT &&
-        source->bytes == source_bytes);
+        std::ranges::equal(source->bytes, source_bytes));
 #if !defined(PROGPU_NATIVE_FONT_HINTING)
     transport_require(progpu_native_text_context_shape_hinted_run(context.value, &hint, nullptr, &request, &unchanged) ==
         PROGPU_NATIVE_STATUS_UNSUPPORTED && unchanged == sentinel);

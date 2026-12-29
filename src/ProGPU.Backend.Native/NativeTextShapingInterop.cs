@@ -291,7 +291,63 @@ public readonly record struct NativeTextParagraphOptions(
 /// </summary>
 public sealed unsafe partial class NativeTextShapingContext : IDisposable
 {
+    private sealed class SharedFontPin
+    {
+        private MemoryHandle _handle;
+        private int _released;
+
+        public SharedFontPin(ReadOnlyMemory<byte> memory)
+        {
+            _handle = memory.Pin();
+        }
+
+        public byte* Pointer => (byte*)_handle.Pointer;
+
+        public void Release()
+        {
+            if (Interlocked.Exchange(ref _released, 1) == 0)
+            {
+                _handle.Dispose();
+            }
+        }
+    }
+
+    private static readonly nint s_releaseSharedFontPinAddress =
+        (nint)(delegate* unmanaged[Cdecl]<nint, void>)&ReleaseSharedFontPin;
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void ReleaseSharedFontPin(nint fontOwner)
+    {
+        if (fontOwner == 0)
+        {
+            return;
+        }
+
+        GCHandle gcHandle = GCHandle.FromIntPtr(fontOwner);
+        try
+        {
+            if (gcHandle.Target is SharedFontPin pin)
+            {
+                pin.Release();
+            }
+        }
+        finally
+        {
+            gcHandle.Free();
+        }
+    }
+
     private readonly NativeTextContextOwner _owner;
+
+    private NativeTextShapingContext(nint context)
+    {
+        try { _owner = new NativeTextContextOwner(context, NativeMethods.DestroyTextContext); }
+        catch
+        {
+            NativeMethods.DestroyTextContext(context);
+            throw;
+        }
+    }
 
     public NativeTextShapingContext(
         ReadOnlySpan<byte> fontData,
@@ -325,6 +381,70 @@ public sealed unsafe partial class NativeTextShapingContext : IDisposable
         }
     }
 
+    /// <summary>
+    /// Creates a retained native text context directly over caller-owned
+    /// immutable font bytes without copying the font payload. The memory stays
+    /// pinned until the last native context, paragraph, or glyph resource
+    /// referencing the font is destroyed.
+    /// </summary>
+    public static NativeTextShapingContext CreateShared(
+        ReadOnlyMemory<byte> fontData,
+        uint faceIndex = 0,
+        ReadOnlySpan<byte> normalizationData = default)
+    {
+        if (fontData.IsEmpty)
+        {
+            throw new InvalidOperationException(
+                $"Native text context creation failed with {NativeRendererStatus.InvalidArgument}.");
+        }
+
+        SharedFontPin pin = new(fontData);
+        GCHandle gcHandle = default;
+        bool nativeOwnsRelease = false;
+        nint context = 0;
+        try
+        {
+            gcHandle = GCHandle.Alloc(pin);
+            fixed (byte* normalizationPointer = normalizationData)
+            {
+                NativeRendererStatus status = NativeMethods.CreateTextContextShared(
+                    NativeMethods.AbiVersion,
+                    pin.Pointer,
+                    checked((nuint)fontData.Length),
+                    faceIndex,
+                    normalizationPointer,
+                    checked((nuint)normalizationData.Length),
+                    GCHandle.ToIntPtr(gcHandle),
+                    s_releaseSharedFontPinAddress,
+                    &context);
+                if (status != NativeRendererStatus.Success || context == 0)
+                {
+                    if (context != 0)
+                    {
+                        nativeOwnsRelease = true;
+                        NativeMethods.DestroyTextContext(context);
+                    }
+                    throw new InvalidOperationException(
+                        $"Native text context creation failed with {status}.");
+                }
+            }
+
+            nativeOwnsRelease = true;
+            return new NativeTextShapingContext(context);
+        }
+        finally
+        {
+            if (!nativeOwnsRelease)
+            {
+                pin.Release();
+                if (gcHandle.IsAllocated)
+                {
+                    gcHandle.Free();
+                }
+            }
+        }
+    }
+
     ~NativeTextShapingContext() => DisposeCore();
 
     /// <summary>
@@ -350,6 +470,74 @@ public sealed unsafe partial class NativeTextShapingContext : IDisposable
                 faceIndex,
                 identity,
                 index);
+        }
+    }
+
+    /// <summary>
+    /// Registers one immutable fallback face directly over caller-owned font
+    /// bytes without copying the payload. The memory stays pinned until the
+    /// last native context, paragraph, or glyph resource referencing this face
+    /// is destroyed.
+    /// </summary>
+    public NativeRendererStatus AddSharedFallbackFont(
+        ReadOnlyMemory<byte> fontData,
+        out uint fontIndex,
+        uint faceIndex = 0,
+        ulong identity = 0)
+    {
+        using var use = _owner.Acquire();
+        nint handle = use.Handle;
+        fontIndex = 0;
+        if (fontData.IsEmpty)
+        {
+            fixed (uint* index = &fontIndex)
+            {
+                return NativeMethods.AddTextContextSharedFallbackFont(
+                    handle,
+                    null,
+                    0,
+                    faceIndex,
+                    identity,
+                    0,
+                    0,
+                    index);
+            }
+        }
+
+        SharedFontPin pin = new(fontData);
+        GCHandle gcHandle = default;
+        bool nativeOwnsRelease = false;
+        try
+        {
+            gcHandle = GCHandle.Alloc(pin);
+            fixed (uint* index = &fontIndex)
+            {
+                NativeRendererStatus status = NativeMethods.AddTextContextSharedFallbackFont(
+                    handle,
+                    pin.Pointer,
+                    checked((nuint)fontData.Length),
+                    faceIndex,
+                    identity,
+                    GCHandle.ToIntPtr(gcHandle),
+                    s_releaseSharedFontPinAddress,
+                    index);
+                if (status == NativeRendererStatus.Success)
+                {
+                    nativeOwnsRelease = true;
+                }
+                return status;
+            }
+        }
+        finally
+        {
+            if (!nativeOwnsRelease)
+            {
+                pin.Release();
+                if (gcHandle.IsAllocated)
+                {
+                    gcHandle.Free();
+                }
+            }
         }
     }
 

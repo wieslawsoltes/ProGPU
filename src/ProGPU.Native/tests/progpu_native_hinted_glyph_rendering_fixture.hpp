@@ -194,7 +194,7 @@ void verify_hinted_glyph_rendering(Render render, Require require) {
             require(run->glyphs.size() == input.size() && run->source_descriptor_count == input.size() &&
                 run->batch->glyphs.size() == input.size(), "hinted rendering source slots changed");
             const auto& identity = *run->batch->identity;
-            require(identity.source != nullptr && identity.source->bytes == bytes && identity.source->face_index == 0U &&
+            require(identity.source != nullptr && std::ranges::equal(identity.source->bytes, bytes) && identity.source->face_index == 0U &&
                 identity.policy == interpreter && identity.x_pixels_per_em_26_6 == configuration.x_pixels_per_em_26_6 &&
                 identity.y_pixels_per_em_26_6 == configuration.y_pixels_per_em_26_6 &&
                 identity.x_phase_26_6 == configuration.x_phase_26_6 && identity.y_phase_26_6 == configuration.y_phase_26_6 &&

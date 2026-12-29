@@ -234,4 +234,11 @@ theorem sfnt_font_metadata_reader_bounded_clamp_order_safe (lo hi x y : Int) (h 
     ProGpuLean.Core.Models.FileInvariants.clampInt lo hi x ≤ ProGpuLean.Core.Models.FileInvariants.clampInt lo hi y :=
   ⟨ProGpuLean.Core.Models.FileInvariants.clamp_int_bounds h, ProGpuLean.Core.Models.FileInvariants.clamp_int_idempotent h, ProGpuLean.Core.Models.FileInvariants.clamp_int_mono h hxy⟩
 
+/-- `src/ProGPU.Text/SfntFontFace.cs`: `LoadCore` parses at most 1 face (never all `faceCount`
+    faces of a collection), and parses 0 faces when `faceIndex >= faceCount`. -/
+theorem sfnt_font_face_load_single_face_index_bounded (faceIndex faceCount : Nat) :
+    let parsed := if faceIndex < faceCount then 1 else 0
+    parsed ≤ 1 ∧ parsed ≤ faceCount ∧ (faceCount ≤ faceIndex → parsed = 0) := by
+  by_cases h : faceIndex < faceCount <;> simp [h] <;> omega
+
 end ProGpuLean.Src.ProGPUText.RootFilesPart01

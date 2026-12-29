@@ -872,7 +872,7 @@ bool hinted_run_output_aliases(const progpu_native_hinted_run& handle,
     const auto& identity = *batch.identity;
     if (overlaps(&identity, sizeof(identity)) || vector_aliases(identity.variation_coordinates_16_16) ||
         identity.source == nullptr || overlaps(identity.source.get(), sizeof(*identity.source)) ||
-        vector_aliases(identity.source->bytes)) return true;
+        overlaps(identity.source->bytes.data(), identity.source->storage_capacity())) return true;
     for (const auto& glyph : batch.glyphs)
         if (vector_aliases(glyph.points) || vector_aliases(glyph.tags) || vector_aliases(glyph.contour_ends)) return true;
     return false;
@@ -890,7 +890,8 @@ bool hinted_run_publication_aliases_context(const void* output, std::uint64_t by
         vector_aliases(context.normalization_bytes) || vector_aliases(context.plans)) return true;
     for (std::size_t index = 0U; index < context.font_count(); ++index) {
         const auto source = context.source_at(index);
-        if (source != nullptr && (overlaps(source.get(), sizeof(*source)) || vector_aliases(source->bytes))) return true;
+        if (source != nullptr && (overlaps(source.get(), sizeof(*source)) ||
+            overlaps(source->bytes.data(), source->storage_capacity()))) return true;
     }
     for (const auto& plan : context.plans)
         if (vector_aliases(plan.gsub_lookups) || vector_aliases(plan.gpos_lookups) ||
@@ -2819,6 +2820,69 @@ progpu_native_status progpu_native_text_context_create(
     }
 }
 
+progpu_native_status progpu_native_text_context_create_shared(
+    std::uint32_t abi_version,
+    const std::uint8_t* font_data,
+    std::size_t font_size,
+    std::uint32_t face_index,
+    const std::uint8_t* normalization_data,
+    std::size_t normalization_data_size,
+    void* font_owner,
+    progpu_native_text_font_release release,
+    progpu_native_text_context** context) {
+    if (context == nullptr) return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    *context = nullptr;
+    if (abi_version != PROGPU_NATIVE_ABI_VERSION || font_data == nullptr ||
+        font_size == 0U ||
+        ((normalization_data == nullptr) !=
+            (normalization_data_size == 0U))) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    try {
+        auto result = std::make_unique<progpu_native_text_context>();
+        result->plans.reserve(progpu_native_text_context::plan_capacity);
+        const std::span<const std::byte> shared_span(
+            reinterpret_cast<const std::byte*>(font_data), font_size);
+        font_error error = font_error::none;
+        if (!sfnt_font_view::try_create(
+                shared_span, face_index, result->font, &error)) {
+            return status_from_error(error);
+        }
+        if (normalization_data_size != 0U) {
+            result->normalization_bytes.assign(
+                reinterpret_cast<const std::byte*>(normalization_data),
+                reinterpret_cast<const std::byte*>(normalization_data) +
+                    normalization_data_size);
+            unicode_error unicode_result = unicode_error::none;
+            if (!unicode_normalization_data::try_create(
+                    result->normalization_bytes,
+                    result->normalization,
+                    &unicode_result)) {
+                return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+            }
+            result->has_normalization = true;
+        } else {
+            const auto* normalization =
+                get_default_unicode_normalization_data();
+            if (normalization == nullptr) {
+                return PROGPU_NATIVE_STATUS_INTERNAL_ERROR;
+            }
+            result->normalization = *normalization;
+            result->has_normalization = true;
+        }
+        // Attach the releasing shared-bytes owner only after all fallible
+        // validation and allocations succeed so failure never calls release.
+        result->source = std::make_shared<const owned_font_source>(
+            shared_span, face_index, font_owner, release);
+        *context = result.release();
+        return PROGPU_NATIVE_STATUS_SUCCESS;
+    } catch (const std::bad_alloc&) {
+        return PROGPU_NATIVE_STATUS_OUT_OF_MEMORY;
+    } catch (...) {
+        return PROGPU_NATIVE_STATUS_INTERNAL_ERROR;
+    }
+}
+
 void progpu_native_text_context_destroy(progpu_native_text_context* context) {
     delete context;
 }
@@ -2933,6 +2997,47 @@ progpu_native_status progpu_native_text_context_add_fallback_font(
                 owned.source->bytes, owned.source->face_index, owned.font, &error)) {
             return status_from_error(error);
         }
+        context->fallback_fonts.push_back(std::move(owned));
+        *font_index =
+            static_cast<std::uint32_t>(context->fallback_fonts.size());
+        return PROGPU_NATIVE_STATUS_SUCCESS;
+    } catch (const std::bad_alloc&) {
+        return PROGPU_NATIVE_STATUS_OUT_OF_MEMORY;
+    } catch (...) {
+        return PROGPU_NATIVE_STATUS_INTERNAL_ERROR;
+    }
+}
+
+progpu_native_status progpu_native_text_context_add_shared_fallback_font(
+    progpu_native_text_context* context,
+    const std::uint8_t* font_data,
+    std::size_t font_size,
+    std::uint32_t face_index,
+    std::uint64_t identity,
+    void* font_owner,
+    progpu_native_text_font_release release,
+    std::uint32_t* font_index) {
+    if (font_index == nullptr) return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    *font_index = 0U;
+    if (context == nullptr || font_data == nullptr || font_size == 0U ||
+        context->fallback_fonts.size() >=
+            std::numeric_limits<std::uint32_t>::max() - 1U) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    try {
+        const std::span<const std::byte> shared_span(
+            reinterpret_cast<const std::byte*>(font_data), font_size);
+        progpu_native_text_owned_font owned{};
+        owned.identity = identity;
+        font_error error = font_error::none;
+        if (!sfnt_font_view::try_create(
+                shared_span, face_index, owned.font, &error)) {
+            return status_from_error(error);
+        }
+        // Reserve vector slot before arming release so push_back cannot throw.
+        context->fallback_fonts.reserve(context->fallback_fonts.size() + 1U);
+        owned.source = std::make_shared<const owned_font_source>(
+            shared_span, face_index, font_owner, release);
         context->fallback_fonts.push_back(std::move(owned));
         *font_index =
             static_cast<std::uint32_t>(context->fallback_fonts.size());
@@ -5274,7 +5379,8 @@ bool hinted_paragraph_aliases(const hinted_paragraph_generation& value,
     for (const auto& style : value.device_styles)
         if (vector_aliases(style.variation_coordinates_16_16)) return true;
     for (const auto& source : value.font_sources)
-        if (source != nullptr && (overlaps(source.get(), sizeof(*source)) || vector_aliases(source->bytes))) return true;
+        if (source != nullptr && (overlaps(source.get(), sizeof(*source)) ||
+            overlaps(source->bytes.data(), source->storage_capacity()))) return true;
     for (const auto& run : value.runs) {
         if (run.generation == nullptr) continue;
         const progpu_native_hinted_run handle{run.generation};

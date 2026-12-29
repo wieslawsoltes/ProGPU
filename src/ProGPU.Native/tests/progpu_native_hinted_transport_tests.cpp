@@ -1,5 +1,6 @@
 #include "progpu_native_hinted_transport_controls.hpp"
 
+#include <algorithm>
 #include <iostream>
 #include <limits>
 
@@ -92,10 +93,12 @@ void failures_are_atomic()
     transport_require(single.glyphs[0].tags == original_tags);
     auto* font_bytes = reinterpret_cast<std::uint8_t*>(const_cast<std::byte*>(batch.identity->source->bytes.data()));
     transport_require(copy(glyphs, points, std::span(font_bytes, 128U), contours) == hinted_transport_error::invalid_argument);
-    transport_require(batch.identity->source->bytes == std::vector<std::byte>(128U, std::byte{0x51}));
+    transport_require(std::ranges::equal(
+        batch.identity->source->bytes, std::vector<std::byte>(128U, std::byte{0x51})));
     auto& alias_counts = *reinterpret_cast<progpu_native_hinted_batch_counts*>(font_bytes);
     transport_require(get_hinted_batch_counts(batch, alias_counts) == hinted_transport_error::invalid_argument);
-    transport_require(batch.identity->source->bytes == std::vector<std::byte>(128U, std::byte{0x51}));
+    transport_require(std::ranges::equal(
+        batch.identity->source->bytes, std::vector<std::byte>(128U, std::byte{0x51})));
     unchanged();
     // Failure in the final glyph must not publish earlier valid descriptors.
     for (unsigned int invalid = 0U; invalid < 5U; ++invalid) {
