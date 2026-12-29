@@ -13863,7 +13863,7 @@
       "id": "src.text.text_native_device_bounded_expansion",
       "file": "src/ProGPU.Rust/src/text/native_pipeline/complex/native_device.rs",
       "law": "ProGpuLean.Src.ProGPURust.Text.NativePipelineFiles.native_pipeline_complex_run_and_device_bounded_expansion",
-      "pattern": "let max_capacity = super::max_shaping_glyph_capacity\\(source\\.len\\(\\), requirements\\.glyph_capacity\\)"
+      "pattern": "super::max_shaping_glyph_capacity\\(source\\.len\\(\\), requirements\\.glyph_capacity\\)"
     },
     {
       "id": "src.text.text_positioning",

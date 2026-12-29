@@ -522,13 +522,19 @@ impl NativeShaper {
         provider: &mut dyn NativeHintedProvider,
     ) -> Result<Arc<NativeDeviceRun>, NativeDeviceError> {
         let requirements = self.device_requirements(source)?;
-        let max_capacity = super::max_shaping_glyph_capacity(source.len(), requirements.glyph_capacity)
-            .min(MAXIMUM_GLYPHS);
+        let max_capacity =
+            super::max_shaping_glyph_capacity(source.len(), requirements.glyph_capacity)
+                .min(MAXIMUM_GLYPHS);
         let mut capacity = requirements.glyph_capacity;
         loop {
             let mut scratch = NativeShapeScratch::with_glyph_capacity(requirements, capacity)?;
-            match self.shape_device_with_scratch(source, request, projection, provider, &mut scratch)
-            {
+            match self.shape_device_with_scratch(
+                source,
+                request,
+                projection,
+                provider,
+                &mut scratch,
+            ) {
                 Ok(run) => return Ok(run),
                 Err(err)
                     if err.shaping == FontError::Capacity

@@ -109,7 +109,7 @@ pub(crate) fn max_shaping_glyph_capacity(input_len: usize, initial_capacity: usi
         return initial_capacity;
     }
     let scaled = input_len.saturating_mul(MAX_SHAPING_GLYPH_FACTOR);
-    let bounded = scaled.max(MAX_SHAPING_GLYPH_MIN).min(MAX_SHAPING_GLYPH_CEILING);
+    let bounded = scaled.clamp(MAX_SHAPING_GLYPH_MIN, MAX_SHAPING_GLYPH_CEILING);
     initial_capacity.max(bounded)
 }
 
