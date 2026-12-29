@@ -19340,6 +19340,7 @@ CompilePathStroke:
         var savedMaskStack = RentStackSnapshot(_maskStack, out var savedMaskStackCount);
         var savedMaskRenderPasses = RentListSnapshot(_maskRenderPasses, out var savedMaskRenderPassesCount);
         var savedMasksToReturnToPool = RentListSnapshot(_masksToReturnToPool, out var savedMasksToReturnToPoolCount);
+        var savedAnalyticMasksToReturnToPool = RentListSnapshot(_analyticMasksToReturnToPool, out var savedAnalyticMasksToReturnToPoolCount);
         var savedSuspendHitTestCacheWrites = _suspendHitTestCacheWrites;
         var savedHasRenderCullRect = _hasRenderCullRect;
         var savedRenderCullRect = _renderCullRect;
@@ -19373,9 +19374,11 @@ CompilePathStroke:
         _activeBlendMode = GpuBlendMode.SrcOver;
         _maskStack.Clear();
         // The outer frame snapshot still owns these lists. Returning them here
-        // clears pending masks and lets the child reuse their storage.
+        // clears pending masks and lets the child reuse their storage, or
+        // releases bind groups that commands of the outer frame still name.
         _maskRenderPasses.Clear();
         _masksToReturnToPool.Clear();
+        _analyticMasksToReturnToPool.Clear();
 
         _pendingVectorStart = 0;
         _pendingTextStart = 0;
@@ -20182,6 +20185,8 @@ CompilePathStroke:
             RestoreList(_maskRenderPasses, savedMaskRenderPasses, savedMaskRenderPassesCount);
 
             RestoreList(_masksToReturnToPool, savedMasksToReturnToPool, savedMasksToReturnToPoolCount);
+            ReturnAnalyticMaskResourcesToPool(); // what a child that failed left
+            RestoreList(_analyticMasksToReturnToPool, savedAnalyticMasksToReturnToPool, savedAnalyticMasksToReturnToPoolCount);
 
             _pendingVectorStart = savedPendingVectorStart;
             _pendingTextStart = savedPendingTextStart;
@@ -20221,6 +20226,7 @@ CompilePathStroke:
             ReturnListSnapshot(savedActiveGradientStops, savedActiveGradientStopsCount);
             ReturnListSnapshot(savedMaskRenderPasses, savedMaskRenderPassesCount);
             ReturnListSnapshot(savedMasksToReturnToPool, savedMasksToReturnToPoolCount);
+            ReturnListSnapshot(savedAnalyticMasksToReturnToPool, savedAnalyticMasksToReturnToPoolCount);
         }
     }
 

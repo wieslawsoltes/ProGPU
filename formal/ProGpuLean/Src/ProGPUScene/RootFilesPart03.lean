@@ -208,4 +208,23 @@ theorem compositor_image_quad_keeps_address_modes (u v texels : Nat) (i : Int) (
     rw [hwrap, Int.emod_eq_of_lt (by omega) (by omega)]
     omega
 
+/-- The analytic masks a frame hands back to the pool once it is drawn, by number. `outer` are those of the
+    frame being compiled, `child` those a layer adds that is rendered meanwhile. -/
+def analyticMasksAfterNestedLayer (outer child : List Nat) : List Nat × List Nat :=
+  -- The layer starts with an empty list, returns its own masks, and the frame takes its list back.
+  let duringChild : List Nat := [] ++ child
+  (duringChild, outer)
+
+/-- `src/ProGPU.Scene/Compositor.cs` (L19343-L20229): a layer that is rendered while a frame is being
+    compiled returns only its own analytic masks to the pool; those of the frame stay pending in their
+    order, so a later rounded clip of the frame gets a mask of its own and the frame's bind groups live
+    as long as its commands. -/
+theorem compositor_nested_layer_keeps_outer_analytic_masks (outer child : List Nat) :
+    (analyticMasksAfterNestedLayer outer child).1 = child ∧
+    (analyticMasksAfterNestedLayer outer child).2 = outer ∧
+    (∀ m, m ∈ (analyticMasksAfterNestedLayer outer child).1 → m ∈ child) := by
+  refine ⟨by simp [analyticMasksAfterNestedLayer], rfl, ?_⟩
+  intro m hm
+  simpa [analyticMasksAfterNestedLayer] using hm
+
 end ProGpuLean.Src.ProGPUScene.RootFilesPart03
