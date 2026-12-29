@@ -707,6 +707,25 @@ bool try_compute_shape_scratch_bytes(
     return true;
 }
 
+inline constexpr std::uint32_t max_shaping_glyph_ceiling = 1048576U;
+inline constexpr std::uint32_t max_shaping_glyph_factor = 512U;
+inline constexpr std::uint32_t max_shaping_glyph_min = 65536U;
+
+inline std::uint32_t max_shaping_glyph_capacity(
+    std::uint32_t input_count,
+    std::uint32_t initial_capacity) noexcept {
+    if (input_count == 0U) {
+        return initial_capacity;
+    }
+    const std::uint64_t scaled =
+        static_cast<std::uint64_t>(input_count) * max_shaping_glyph_factor;
+    const std::uint64_t bounded = std::min<std::uint64_t>(
+        std::max<std::uint64_t>(scaled, max_shaping_glyph_min),
+        max_shaping_glyph_ceiling);
+    return static_cast<std::uint32_t>(
+        std::max<std::uint64_t>(initial_capacity, bounded));
+}
+
 bool try_build_capacities(
     const progpu_native_text_shape_request& request,
     const sfnt_font_view& font,
@@ -729,7 +748,8 @@ bool try_build_capacities(
         error = font_error::invalid_argument;
         return false;
     }
-    if (request.input_count > std::numeric_limits<std::uint32_t>::max() / 3U) {
+    const std::uint32_t base_factor = route.arabic_shaper ? 8U : 3U;
+    if (request.input_count > std::numeric_limits<std::uint32_t>::max() / base_factor) {
         error = font_error::invalid_argument;
         return false;
     }
@@ -751,7 +771,7 @@ bool try_build_capacities(
     }
     const std::uint64_t expanded_count = decomposed_count + request.input_count;
     const std::uint64_t base_capacity =
-        static_cast<std::uint64_t>(request.input_count) * 3U;
+        static_cast<std::uint64_t>(request.input_count) * base_factor;
     const std::uint64_t glyph_capacity =
         std::max(base_capacity, expanded_count);
     if (glyph_capacity > std::numeric_limits<std::uint32_t>::max()) {
@@ -1625,6 +1645,8 @@ progpu_native_status shape_core(
         normalization_scalars,
         variation_region_scalars};
     std::uint32_t written = 0U;
+    std::span<const shaping_glyph> output_source = native_glyphs;
+    std::vector<shaping_glyph> retry_glyphs{};
     if (!try_shape_open_type_run(
             font,
             input,
@@ -1634,11 +1656,85 @@ progpu_native_status shape_core(
             written,
             &error,
             plan)) {
-        result.error_code = static_cast<std::uint32_t>(error);
-        return status_from_error(error);
+        bool recovered = false;
+        if (error == font_error::insufficient_buffer && request.input_count != 0U) {
+            const std::uint32_t max_cap =
+                max_shaping_glyph_capacity(request.input_count, capacities.glyphs);
+            std::uint32_t working_cap = capacities.glyphs;
+            try {
+                while (working_cap < max_cap) {
+                    const std::uint64_t doubled =
+                        static_cast<std::uint64_t>(working_cap) * 2U;
+                    working_cap = static_cast<std::uint32_t>(
+                        std::min<std::uint64_t>(doubled, max_cap));
+                    retry_glyphs.assign(working_cap, shaping_glyph{});
+                    std::vector<shaping_attachment> retry_attachments(working_cap);
+                    std::vector<std::uint8_t> retry_states(working_cap);
+                    std::vector<arabic_stretch_run> retry_stretch_runs(working_cap);
+                    std::vector<std::uint8_t> retry_categories(
+                        script_categories.empty() ? 0U : working_cap);
+                    std::vector<std::uint8_t> retry_syllables(
+                        script_syllables.empty() ? 0U : working_cap);
+                    std::vector<std::uint32_t> retry_indices(
+                        script_indices.empty() ? 0U : working_cap + 1U);
+                    std::vector<shaping_glyph> retry_verification_glyphs(
+                        verification_glyphs.empty() ? 0U : working_cap);
+                    open_type_shape_verification_scratch retry_verification{
+                        retry_verification_glyphs};
+                    open_type_shape_run_scratch retry_scratch{
+                        graphemes,
+                        gsub_lookups,
+                        gpos_lookups,
+                        retry_attachments,
+                        retry_states,
+                        arabic_actions,
+                        retry_categories,
+                        retry_syllables,
+                        retry_indices,
+                        retry_stretch_runs,
+                        nullptr,
+                        retry_verification_glyphs.empty() ? nullptr : &retry_verification,
+                        arabic_flags,
+                        normalization_scalars,
+                        variation_region_scalars};
+                    written = 0U;
+                    error = font_error::none;
+                    if (try_shape_open_type_run(
+                            font,
+                            input,
+                            configuration.options,
+                            retry_glyphs,
+                            retry_scratch,
+                            written,
+                            &error,
+                            plan)) {
+                        recovered = true;
+                        output_source = retry_glyphs;
+                        break;
+                    }
+                    if (error != font_error::insufficient_buffer) {
+                        break;
+                    }
+                }
+            } catch (const std::bad_alloc&) {
+                result.error_code =
+                    static_cast<std::uint32_t>(font_error::insufficient_buffer);
+                return PROGPU_NATIVE_STATUS_OUT_OF_MEMORY;
+            }
+        }
+        if (!recovered) {
+            result.error_code = static_cast<std::uint32_t>(error);
+            return status_from_error(error);
+        }
+        if (written > glyph_capacity) {
+            result.glyph_count = written;
+            result.error_code =
+                static_cast<std::uint32_t>(font_error::insufficient_buffer);
+            return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+        }
     }
     for (std::uint32_t index = 0U; index < written; ++index) {
-        const auto& source = native_glyphs[index];
+        const auto& source = output_source[index];
         // The shaping engine retains OpenType Y-up design units internally.
         // The stable C ABI is the .NET/WebScene substitution boundary and
         // publishes the same Y-down design-unit convention as managed

@@ -1262,6 +1262,198 @@ void plain_ascii_fast_path_matches_full_shaper_bit_for_bit() {
     progpu_native_text_context_destroy(context);
 }
 
+std::vector<std::uint8_t> build_multi_expansion_font(bool with_ligature) {
+    auto push_be16 = [](std::vector<std::uint8_t>& out, std::uint16_t v) {
+        out.push_back(static_cast<std::uint8_t>((v >> 8U) & 0xFFU));
+        out.push_back(static_cast<std::uint8_t>(v & 0xFFU));
+    };
+    auto push_be32 = [](std::vector<std::uint8_t>& out, std::uint32_t v) {
+        out.push_back(static_cast<std::uint8_t>((v >> 24U) & 0xFFU));
+        out.push_back(static_cast<std::uint8_t>((v >> 16U) & 0xFFU));
+        out.push_back(static_cast<std::uint8_t>((v >> 8U) & 0xFFU));
+        out.push_back(static_cast<std::uint8_t>(v & 0xFFU));
+    };
+    std::vector<std::uint8_t> head(54U, 0U);
+    head[18] = 0x03U; head[19] = 0xE8U; // unitsPerEm = 1000
+    std::vector<std::uint8_t> hhea(36U, 0U);
+    hhea[35] = 8U; // numberOfHMetrics = 8
+    std::vector<std::uint8_t> maxp{0x00U, 0x00U, 0x50U, 0x00U, 0x00U, 0x08U};
+    std::vector<std::uint8_t> hmtx;
+    for (int i = 0; i < 8; ++i) { push_be16(hmtx, 500U); push_be16(hmtx, 0U); }
+
+    std::vector<std::uint8_t> cmap;
+    push_be16(cmap, 0U); push_be16(cmap, 1U);
+    push_be16(cmap, 3U); push_be16(cmap, 1U); push_be32(cmap, 12U);
+    std::vector<std::uint8_t> sub;
+    push_be16(sub, 4U); push_be16(sub, 0U); push_be16(sub, 0U);
+    push_be16(sub, 4U); push_be16(sub, 2U); push_be16(sub, 0U); push_be16(sub, 2U);
+    push_be16(sub, 0x0061U); push_be16(sub, 0xFFFFU); push_be16(sub, 0U);
+    push_be16(sub, 0x0061U); push_be16(sub, 0xFFFFU);
+    push_be16(sub, static_cast<std::uint16_t>(1 - 0x0061)); push_be16(sub, 1U);
+    push_be16(sub, 0U); push_be16(sub, 0U);
+    const auto sub_len = static_cast<std::uint16_t>(sub.size());
+    sub[2] = static_cast<std::uint8_t>(sub_len >> 8U);
+    sub[3] = static_cast<std::uint8_t>(sub_len & 0xFFU);
+    cmap.insert(cmap.end(), sub.begin(), sub.end());
+
+    std::vector<std::uint8_t> gsub;
+    const std::uint16_t lookup_list_off = with_ligature ? 46U : 44U;
+    push_be16(gsub, 1U); push_be16(gsub, 0U);
+    push_be16(gsub, 10U); push_be16(gsub, 30U); push_be16(gsub, lookup_list_off);
+    push_be16(gsub, 1U);
+    gsub.insert(gsub.end(), {'l', 'a', 't', 'n'});
+    push_be16(gsub, 8U); push_be16(gsub, 4U); push_be16(gsub, 0U);
+    push_be16(gsub, 0U); push_be16(gsub, 0xFFFFU); push_be16(gsub, 1U); push_be16(gsub, 0U);
+    push_be16(gsub, 1U);
+    gsub.insert(gsub.end(), {'l', 'i', 'g', 'a'});
+    push_be16(gsub, 8U); push_be16(gsub, 0U);
+    if (with_ligature) { push_be16(gsub, 2U); push_be16(gsub, 0U); push_be16(gsub, 1U); }
+    else { push_be16(gsub, 1U); push_be16(gsub, 0U); }
+
+    std::vector<std::uint8_t> l0;
+    push_be16(l0, 2U); push_be16(l0, 0U); push_be16(l0, 1U); push_be16(l0, 8U);
+    push_be16(l0, 1U); push_be16(l0, 8U); push_be16(l0, 1U); push_be16(l0, 14U);
+    push_be16(l0, 1U); push_be16(l0, 1U); push_be16(l0, 1U);
+    push_be16(l0, 4U); push_be16(l0, 2U); push_be16(l0, 3U); push_be16(l0, 4U); push_be16(l0, 5U);
+
+    std::vector<std::uint8_t> l1;
+    if (with_ligature) {
+        push_be16(l1, 4U); push_be16(l1, 0U); push_be16(l1, 1U); push_be16(l1, 8U);
+        push_be16(l1, 1U); push_be16(l1, 8U); push_be16(l1, 1U); push_be16(l1, 14U);
+        push_be16(l1, 1U); push_be16(l1, 1U); push_be16(l1, 2U);
+        push_be16(l1, 1U); push_be16(l1, 4U);
+        push_be16(l1, 6U); push_be16(l1, 2U); push_be16(l1, 3U);
+        push_be16(gsub, 2U); push_be16(gsub, 6U); push_be16(gsub, static_cast<std::uint16_t>(6U + l0.size()));
+        gsub.insert(gsub.end(), l0.begin(), l0.end());
+        gsub.insert(gsub.end(), l1.begin(), l1.end());
+    } else {
+        push_be16(gsub, 1U); push_be16(gsub, 4U);
+        gsub.insert(gsub.end(), l0.begin(), l0.end());
+    }
+
+    struct table_entry { char tag[4]; std::vector<std::uint8_t> bytes; };
+    std::vector<table_entry> tables{
+        {{'G','S','U','B'}, std::move(gsub)},
+        {{'c','m','a','p'}, std::move(cmap)},
+        {{'h','e','a','d'}, std::move(head)},
+        {{'h','h','e','a'}, std::move(hhea)},
+        {{'h','m','t','x'}, std::move(hmtx)},
+        {{'m','a','x','p'}, std::move(maxp)},
+    };
+    std::vector<std::uint8_t> sfnt;
+    const auto count = static_cast<std::uint16_t>(tables.size());
+    push_be32(sfnt, 0x00010000U);
+    push_be16(sfnt, count); push_be16(sfnt, 64U); push_be16(sfnt, 2U);
+    push_be16(sfnt, static_cast<std::uint16_t>(count * 16U - 64U));
+    std::uint32_t offset = 12U + static_cast<std::uint32_t>(tables.size()) * 16U;
+    for (const auto& t : tables) {
+        sfnt.insert(sfnt.end(), t.tag, t.tag + 4);
+        push_be32(sfnt, 0U);
+        push_be32(sfnt, offset);
+        push_be32(sfnt, static_cast<std::uint32_t>(t.bytes.size()));
+        offset += (static_cast<std::uint32_t>(t.bytes.size()) + 3U) & ~3U;
+    }
+    for (const auto& t : tables) {
+        sfnt.insert(sfnt.end(), t.bytes.begin(), t.bytes.end());
+        while ((sfnt.size() & 3U) != 0U) sfnt.push_back(0U);
+    }
+    return sfnt;
+}
+
+void multi_glyph_gsub_expansion_past_3x_recovers_in_shape_core() {
+    const progpu_native_text_scalar scalar{'a', 0U, 1U, 0U, 0U, 0U};
+
+    // Case 1: 1 scalar expands to 4 glyphs mid-GSUB, then ligates back to 3 (fits caller buffer!).
+    {
+        const auto font = build_multi_expansion_font(true);
+        progpu_native_text_shape_request req{};
+        req.struct_size = sizeof(req);
+        req.abi_version = PROGPU_NATIVE_ABI_VERSION;
+        req.font_data = font.data();
+        req.font_size = font.size();
+        req.input = &scalar;
+        req.input_count = 1U;
+        req.unicode_script = 0x6C61746EU; // 'latn'
+        req.direction = PROGPU_NATIVE_TEXT_DIRECTION_LEFT_TO_RIGHT;
+        progpu_native_text_shape_requirements reqs{};
+        reqs.struct_size = sizeof(reqs);
+        require(progpu_native_text_get_shape_requirements(&req, &reqs) == PROGPU_NATIVE_STATUS_SUCCESS);
+        require(reqs.glyph_capacity == 3U);
+        std::vector<progpu_native_text_shaping_glyph> glyphs(reqs.glyph_capacity);
+        std::vector<std::uint8_t> scratch(static_cast<std::size_t>(reqs.scratch_bytes));
+        progpu_native_text_shape_result res{};
+        res.struct_size = sizeof(res);
+        require(progpu_native_text_shape(&req, glyphs.data(), static_cast<std::uint32_t>(glyphs.size()),
+            scratch.data(), scratch.size(), &res) == PROGPU_NATIVE_STATUS_SUCCESS);
+        require(res.glyph_count == 3U && glyphs[0].glyph_id == 6U && glyphs[1].glyph_id == 4U && glyphs[2].glyph_id == 5U);
+    }
+
+    // Case 2: 1 scalar expands to 4 final glyphs (> 3x caller buffer): reports required count 4 and succeeds on retry.
+    {
+        const auto font = build_multi_expansion_font(false);
+        progpu_native_text_shape_request req{};
+        req.struct_size = sizeof(req);
+        req.abi_version = PROGPU_NATIVE_ABI_VERSION;
+        req.font_data = font.data();
+        req.font_size = font.size();
+        req.input = &scalar;
+        req.input_count = 1U;
+        req.unicode_script = 0x6C61746EU;
+        req.direction = PROGPU_NATIVE_TEXT_DIRECTION_LEFT_TO_RIGHT;
+        progpu_native_text_shape_requirements reqs{};
+        reqs.struct_size = sizeof(reqs);
+        require(progpu_native_text_get_shape_requirements(&req, &reqs) == PROGPU_NATIVE_STATUS_SUCCESS);
+        std::vector<progpu_native_text_shaping_glyph> small_glyphs(reqs.glyph_capacity);
+        std::vector<std::uint8_t> scratch(static_cast<std::size_t>(reqs.scratch_bytes));
+        progpu_native_text_shape_result res{};
+        res.struct_size = sizeof(res);
+        require(progpu_native_text_shape(&req, small_glyphs.data(), static_cast<std::uint32_t>(small_glyphs.size()),
+            scratch.data(), scratch.size(), &res) == PROGPU_NATIVE_STATUS_INVALID_ARGUMENT);
+        require(res.glyph_count == 4U);
+        std::vector<progpu_native_text_shaping_glyph> exact_glyphs(res.glyph_count);
+        res = {};
+        res.struct_size = sizeof(res);
+        require(progpu_native_text_shape(&req, exact_glyphs.data(), static_cast<std::uint32_t>(exact_glyphs.size()),
+            scratch.data(), scratch.size(), &res) == PROGPU_NATIVE_STATUS_SUCCESS);
+        require(res.glyph_count == 4U && exact_glyphs[0].glyph_id == 2U && exact_glyphs[3].glyph_id == 5U);
+    }
+
+    // Case 3: Real macOS NotoNastaliq.ttc U+063B/U+063C/U+063D/U+06B3 when installed.
+    std::ifstream nastaliq_stream("/System/Library/Fonts/NotoNastaliq.ttc", std::ios::binary | std::ios::ate);
+    if (nastaliq_stream.good()) {
+        const std::streamoff size = nastaliq_stream.tellg();
+        std::vector<std::uint8_t> font(size > 0 ? static_cast<std::size_t>(size) : 0U);
+        nastaliq_stream.seekg(0, std::ios::beg);
+        if (!font.empty()) {
+            nastaliq_stream.read(reinterpret_cast<char*>(font.data()), size);
+        }
+        const std::array<std::uint32_t, 4U> cps{0x063BU, 0x063CU, 0x063DU, 0x06B3U};
+        for (const std::uint32_t cp : cps) {
+            const progpu_native_text_scalar s{cp, 0U, 1U, 0U, 0U, 0U};
+            progpu_native_text_shape_request req{};
+            req.struct_size = sizeof(req);
+            req.abi_version = PROGPU_NATIVE_ABI_VERSION;
+            req.font_data = font.data();
+            req.font_size = font.size();
+            req.input = &s;
+            req.input_count = 1U;
+            req.unicode_script = 0x61726162U; // 'arab'
+            req.direction = PROGPU_NATIVE_TEXT_DIRECTION_RIGHT_TO_LEFT;
+            progpu_native_text_shape_requirements reqs{};
+            reqs.struct_size = sizeof(reqs);
+            require(progpu_native_text_get_shape_requirements(&req, &reqs) == PROGPU_NATIVE_STATUS_SUCCESS);
+            require(reqs.glyph_capacity >= 8U);
+            std::vector<progpu_native_text_shaping_glyph> glyphs(reqs.glyph_capacity);
+            std::vector<std::uint8_t> scratch(static_cast<std::size_t>(reqs.scratch_bytes));
+            progpu_native_text_shape_result res{};
+            res.struct_size = sizeof(res);
+            require(progpu_native_text_shape(&req, glyphs.data(), static_cast<std::uint32_t>(glyphs.size()),
+                scratch.data(), scratch.size(), &res) == PROGPU_NATIVE_STATUS_SUCCESS);
+            require(res.glyph_count > 0U);
+        }
+    }
+}
+
 } // namespace
 
 int main() {
@@ -1269,5 +1461,6 @@ int main() {
     bulk_shape_is_deterministic_and_caller_owned();
     unsafe_to_concat_covers_contexts_that_did_not_match();
     plain_ascii_fast_path_matches_full_shaper_bit_for_bit();
+    multi_glyph_gsub_expansion_past_3x_recovers_in_shape_core();
     return 0;
 }
