@@ -200,10 +200,12 @@ pub(crate) fn image_patch_attributes(
             },
         };
     }
+    // Texture.wgsl reads the address modes of an ordinary image from the last two.
+    let address = |mask: u32, shift: u32| ((image.flags & mask) >> shift) as f32;
     ImagePatchAttributes {
         color: image_vertex_color(image, has_effect),
         kind: 0.0,
-        color_blend_mode: 0.0,
-        opacity: 1.0,
+        color_blend_mode: address(SCENE_IMAGE_ADDRESS_U_MASK, SCENE_IMAGE_ADDRESS_U_SHIFT),
+        opacity: address(SCENE_IMAGE_ADDRESS_V_MASK, SCENE_IMAGE_ADDRESS_V_SHIFT),
     }
 }

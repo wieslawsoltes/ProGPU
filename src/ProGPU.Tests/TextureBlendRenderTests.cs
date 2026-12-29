@@ -570,6 +570,66 @@ public sealed class TextureBlendRenderTests
         Assert.Equal(24UL * 20UL * 4UL, window.Compositor.Metrics.AdvancedBlendSourceTextureBytes);
     }
 
+    // A fragment of an antialiased image edge can lie outside the image; it takes the nearest edge texel, not the
+    // opposite edge.
+    [Theory]
+    [InlineData(TextureSamplingMode.Linear)]
+    [InlineData(TextureSamplingMode.Nearest)]
+    [InlineData(TextureSamplingMode.Cubic)]
+    public void ClampedImageRepeatsNeitherAxisOutsideItsSource(TextureSamplingMode samplingMode)
+    {
+        using var window = new HeadlessWindow(24, 24);
+        using var target = new GpuTexture(
+            window.Context,
+            24,
+            24,
+            TextureFormat.Rgba8Unorm,
+            TextureUsage.RenderAttachment | TextureUsage.TextureBinding | TextureUsage.CopySrc,
+            "Clamped image target");
+        using var source = new GpuTexture(
+            window.Context,
+            8,
+            8,
+            TextureFormat.Rgba8Unorm,
+            TextureUsage.TextureBinding | TextureUsage.CopyDst,
+            "Clamped image source",
+            alphaMode: GpuTextureAlphaMode.Straight);
+        // Green in the left and upper half, red where both coordinates are in the second half.
+        var texels = new byte[8 * 8 * 4];
+        for (var y = 0; y < 8; y++)
+        {
+            for (var x = 0; x < 8; x++)
+            {
+                var offset = (y * 8 + x) * 4;
+                texels[offset + (x >= 4 && y >= 4 ? 0 : 1)] = 255;
+                texels[offset + 3] = 255;
+            }
+        }
+        source.WritePixels<byte>(texels);
+
+        var visual = new DrawingVisual { Size = new Vector2(24f, 24f) };
+        visual.Context.Commands.Add(new RenderCommand
+        {
+            Type = RenderCommandType.DrawTexture,
+            Texture = source,
+            Rect = new Rect(0f, 0f, 24f, 24f),
+            SrcRect = new Rect(-8f, -8f, 24f, 24f),
+            AllowExtendedTextureSourceRect = true,
+            Transform = Matrix4x4.Identity,
+            TextureSamplingMode = samplingMode
+        });
+        window.Compositor.RenderOffscreen(visual, width: 24, height: 24, targetTexture: target, padding: 0f, dpiScale: 1f);
+
+        var pixels = target.ReadPixels();
+        var green = new RgbaPixel(0, 255, 0, 255);
+        var red = new RgbaPixel(255, 0, 0, 255);
+        Assert.Equal(red, ReadPixel(pixels, target.Width, 14, 14));
+        Assert.Equal(green, ReadPixel(pixels, target.Width, 14, 6));
+        Assert.Equal(green, ReadPixel(pixels, target.Width, 6, 14));
+        Assert.Equal(red, ReadPixel(pixels, target.Width, 14, 18));
+        Assert.Equal(red, ReadPixel(pixels, target.Width, 18, 14));
+    }
+
     [Fact]
     public void TextureShaderEvaluatesMitchellNetravaliCoefficients()
     {

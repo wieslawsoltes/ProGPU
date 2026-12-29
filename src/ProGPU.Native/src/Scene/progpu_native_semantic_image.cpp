@@ -197,6 +197,13 @@ void resolve_image_patch_vertex_attributes(
     }
     resolve_image_vertex_color(image, has_effect, color);
     patch_kind = 0.0F;
+    // Texture.wgsl reads the address modes of an ordinary image from these two.
+    color_blend_mode = static_cast<float>(
+        (image.flags & PROGPU_NATIVE_SCENE_IMAGE_ADDRESS_U_MASK) >>
+        PROGPU_NATIVE_SCENE_IMAGE_ADDRESS_U_SHIFT);
+    patch_opacity = static_cast<float>(
+        (image.flags & PROGPU_NATIVE_SCENE_IMAGE_ADDRESS_V_MASK) >>
+        PROGPU_NATIVE_SCENE_IMAGE_ADDRESS_V_SHIFT);
 }
 
 } // namespace progpu::native::semantic

@@ -15702,6 +15702,10 @@ CompilePathStroke:
                 : new Vector2(0f, 0.5f);
         cubicCoefficients = ResolveImageSamplingCoefficients(
             _imageSamplingPath, cmd.TextureSamplingMode, cubicCoefficients);
+        // Texture.wgsl reads the address modes of an ordinary image (patch kind 0) from the blend mode and patch opacity
+        // attributes, which only fixed-color and atlas patches use for what their names say.
+        var addressModeU = (float)cmd.TextureAddressModeU;
+        var addressModeV = (float)cmd.TextureAddressModeV;
         var indexStart = _textureIndicesList.Count;
         var patches = cmd.TexturePatches;
         var patchCount = patches?.Length ?? 1;
@@ -15720,8 +15724,8 @@ CompilePathStroke:
                 transform,
                 default,
                 hasDestinationTransform: false,
-                colorBlendMode: 0f,
-                patchOpacity: 1f,
+                colorBlendMode: addressModeU,
+                patchOpacity: addressModeV,
                 cmd.SnapTextureToPixels,
                 hasExplicitDestination: cmd.HasTextureDestinationQuad,
                 destination0: cmd.TextureDestination0,
@@ -15795,8 +15799,8 @@ CompilePathStroke:
                         transform,
                         patch.DestinationTransform,
                         patch.HasDestinationTransform,
-                        colorBlendMode: 0f,
-                        patchOpacity: 1f,
+                        colorBlendMode: addressModeU,
+                        patchOpacity: addressModeV,
                         cmd.SnapTextureToPixels);
                 }
             }
