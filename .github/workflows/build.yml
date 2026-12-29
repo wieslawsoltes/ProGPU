@@ -2048,11 +2048,20 @@ jobs:
         run: |
           dotnet restore src/ProGPU.Tests/ProGPU.Tests.csproj --runtime ${{ matrix.rid }}
           dotnet restore src/ProGPU.Tests.Headless/ProGPU.Tests.Headless.csproj --runtime ${{ matrix.rid }}
+          dotnet restore tests/ProGPU.FerroUI.Tests/ProGPU.FerroUI.Tests.csproj --runtime ${{ matrix.rid }}
 
       - name: Build tests
         run: |
           dotnet build src/ProGPU.Tests/ProGPU.Tests.csproj --configuration Release --runtime ${{ matrix.rid }} --no-restore -p:ContinuousIntegrationBuild=true
           dotnet build src/ProGPU.Tests.Headless/ProGPU.Tests.Headless.csproj --configuration Release --runtime ${{ matrix.rid }} --no-restore -p:ContinuousIntegrationBuild=true
+          dotnet build tests/ProGPU.FerroUI.Tests/ProGPU.FerroUI.Tests.csproj --configuration Release --runtime ${{ matrix.rid }} --no-restore -p:ContinuousIntegrationBuild=true
+
+      - name: Run FerroUI integration tests
+        run: >-
+          dotnet test tests/ProGPU.FerroUI.Tests/ProGPU.FerroUI.Tests.csproj
+          --configuration Release --runtime ${{ matrix.rid }} --no-build
+          --logger "trx;LogFileName=ferroui-tests.trx"
+          --results-directory artifacts/ferroui-tests
 
       # The package-consumer preflight above builds Backend.Native but not Text.
       # Reuse the actual library outputs from Build tests, without rebuilding

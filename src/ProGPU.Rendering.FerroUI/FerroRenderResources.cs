@@ -52,6 +52,23 @@ public sealed class FerroGeometryAdapter : IProGpuGeometry
     public void Dispose() => _geometry.Dispose();
 }
 
+public sealed class FerroFontAdapter : IProGpuFont
+{
+    private readonly FerroFont _font;
+
+    internal FerroFontAdapter(FerroFont font)
+    {
+        ArgumentNullException.ThrowIfNull(font);
+        _font = font;
+    }
+
+    public FerroFont NativeFont => _font;
+    public ulong NativeHandle => _font.Handle;
+    public bool IsDisposed => _font.IsDisposed;
+
+    public void Dispose() => _font.Dispose();
+}
+
 public sealed class FerroGlyphRunAdapter : IProGpuGlyphRun
 {
     private readonly FerroGlyphRun _glyphRun;
@@ -76,14 +93,21 @@ public sealed class FerroGlyphRunAdapter : IProGpuGlyphRun
 public sealed class FerroRenderTargetAdapter : IProGpuRenderTarget
 {
     private readonly FerroRenderTarget _target;
+    private readonly ProGPU.Windowing.FerroUI.FerroWindowAdapter? _window;
     private uint _width;
     private uint _height;
     private float _scaleFactor;
 
-    internal FerroRenderTargetAdapter(FerroRenderTarget target, uint width, uint height, float scaleFactor)
+    internal FerroRenderTargetAdapter(
+        FerroRenderTarget target,
+        uint width,
+        uint height,
+        float scaleFactor,
+        ProGPU.Windowing.FerroUI.FerroWindowAdapter? window = null)
     {
         ArgumentNullException.ThrowIfNull(target);
         _target = target;
+        _window = window;
         _width = width;
         _height = height;
         _scaleFactor = float.IsFinite(scaleFactor) && scaleFactor > 0f ? scaleFactor : 1f;
@@ -91,9 +115,9 @@ public sealed class FerroRenderTargetAdapter : IProGpuRenderTarget
 
     public FerroRenderTarget NativeTarget => _target;
     public ulong NativeHandle => _target.Handle;
-    public uint Width => _width;
-    public uint Height => _height;
-    public float ScaleFactor => _scaleFactor;
+    public uint Width => _window is { IsDisposed: false } ? Math.Max(1u, _window.GetMetrics().PhysicalWidth) : _width;
+    public uint Height => _window is { IsDisposed: false } ? Math.Max(1u, _window.GetMetrics().PhysicalHeight) : _height;
+    public float ScaleFactor => _window is { IsDisposed: false } ? _window.GetMetrics().EffectiveScaleFactor : _scaleFactor;
     public bool IsDisposed => _target.IsDisposed;
 
     public void Resize(uint width, uint height, float scale = 1f)

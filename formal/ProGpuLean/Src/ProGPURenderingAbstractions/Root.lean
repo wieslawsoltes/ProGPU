@@ -20,11 +20,12 @@ theorem progpu_render_backend_kind_discriminants_valid (raw : Nat) :
     clampNat 0 10 (clampNat 0 10 raw) = clampNat 0 10 raw :=
   ⟨by decide, by decide, by decide, clamp_nat_bounds (by omega), clamp_nat_idempotent (by omega)⟩
 
-/-- `IProGpuSceneEncoder.cs`: 4 distinct rendering resource and encoder interfaces satisfy
-    `PropSlot` override and reset laws. -/
+/-- `IProGpuSceneEncoder.cs`: 5 distinct rendering resource and encoder interfaces
+    (`IProGpuBitmap`, `IProGpuGeometry`, `IProGpuFont`, `IProGpuGlyphRun`, `IProGpuSceneEncoder`)
+    satisfy `PropSlot` override and reset laws. -/
 theorem progpu_scene_encoder_contract_types_distinct (s : PropSlot Nat) (v : Nat) :
-    allDistinctNat [1, 2, 3, 4] = true ∧
-    ([1, 2, 3, 4] : List Nat).length = 4 ∧
+    allDistinctNat [1, 2, 3, 4, 5] = true ∧
+    ([1, 2, 3, 4, 5] : List Nat).length = 5 ∧
     (s.setLocal v).effective = v ∧
     (s.setLocal v).clearLocal.effective = s.defaultVal ∧
     s.clearLocal.clearLocal = s.clearLocal :=

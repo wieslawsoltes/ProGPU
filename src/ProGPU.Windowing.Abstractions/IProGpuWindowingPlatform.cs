@@ -36,6 +36,20 @@ public interface IProGpuWindow : IDisposable
     void SetIconRgba(uint width, uint height, ReadOnlySpan<byte> rgba);
     void SetImeRect(float x, float y, float width, float height);
 
+    void Activate() { }
+    void SetImeActive(bool active) { }
+    void SetSizeConstraints(float minWidth, float minHeight, float maxWidth, float maxHeight) { }
+    void SetOpacity(float opacity) { }
+    void SetZOrder(ProGpuZOrderMode mode) { }
+    void PointToScreen(float clientX, float clientY, out int screenX, out int screenY)
+    {
+        ProGpuWindowMetrics metrics = GetMetrics();
+        float s = metrics.EffectiveScaleFactor;
+        screenX = metrics.PositionX + (int)MathF.Round(clientX * s);
+        screenY = metrics.PositionY + (int)MathF.Round(clientY * s);
+    }
+    void BeginMoveDrag() { }
+
     ProGpuWindowMetrics GetMetrics();
     ProGpuSurfaceHandle GetSurfaceHandle();
 }
@@ -77,5 +91,6 @@ public interface IProGpuWindowingPlatform
     bool IsAvailable { get; }
 
     bool SupportsBackend(ProGpuWindowBackendKind backend);
+    bool IsBackendAvailable(ProGpuWindowBackendKind backend) => SupportsBackend(backend) && IsAvailable;
     IProGpuEventLoop CreateEventLoop(ProGpuWindowBackendKind backend = ProGpuWindowBackendKind.Auto);
 }

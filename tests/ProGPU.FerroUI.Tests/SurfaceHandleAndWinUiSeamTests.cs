@@ -208,6 +208,54 @@ public sealed class SurfaceHandleAndWinUiSeamTests : IDisposable
         Assert.Null(silkRunner.TryCreatePluggableWindowHost());
     }
 
+    [Fact]
+    public async Task PluggableWindowHost_CanceledClose_PreservesActiveWindowAndRestoresClipboard()
+    {
+        var mockPlatform = new MockHeadlessWindowingPlatform();
+        ProGpuWindowingRegistry.Register(mockPlatform);
+
+        Func<string>? origGet = ClipboardHelper.PlatformGetText;
+        Action<string>? origSet = ClipboardHelper.PlatformSetText;
+        try
+        {
+            using var host = new PluggableWindowHost(mockPlatform, ProGpuWindowBackendKind.Headless);
+            IWindowHost? prev = WindowHostServices.Current;
+            WindowHostServices.Current = host;
+            try
+            {
+                var dqController = Microsoft.UI.Dispatching.DispatcherQueueController.CreateOnCurrentThread();
+                try
+                {
+                    var appWin = Microsoft.UI.Windowing.AppWindow.Create();
+                    appWin.Closing += (_, e) => e.Cancel = true;
+                    appWin.Show();
+
+                    mockPlatform.LastLoop!.Enqueue(new ProGpuInputEvent
+                    {
+                        Kind = ProGpuEventKind.CloseRequested,
+                        WindowId = mockPlatform.LastWindow!.WindowId,
+                    });
+                    _ = host.PumpOnce(0u);
+                    Assert.Equal(1, host.ActiveWindowCount);
+                    Assert.False(mockPlatform.LastWindow.IsDisposed);
+                }
+                finally
+                {
+                    await dqController.ShutdownQueueAsync();
+                }
+            }
+            finally
+            {
+                WindowHostServices.Current = prev;
+            }
+        }
+        finally
+        {
+            Assert.Same(origGet, ClipboardHelper.PlatformGetText);
+            Assert.Same(origSet, ClipboardHelper.PlatformSetText);
+        }
+    }
+
     private sealed class TestWinUiApp : Application;
 
     private sealed class MockHeadlessWindowingPlatform : IProGpuWindowingPlatform

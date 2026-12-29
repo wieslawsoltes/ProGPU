@@ -313,9 +313,10 @@ public static class FerroEventMapper
 
     public static ProGpuKey MapKey(int rawKey)
     {
-        if (Enum.IsDefined(typeof(ProGpuKey), rawKey))
+        var candidate = (ProGpuKey)rawKey;
+        if (Enum.IsDefined(candidate))
         {
-            return (ProGpuKey)rawKey;
+            return candidate;
         }
         return ProGpuKey.Unknown;
     }

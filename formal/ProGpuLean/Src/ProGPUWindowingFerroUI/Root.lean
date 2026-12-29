@@ -11,10 +11,11 @@ namespace ProGpuLean.Src.ProGPUWindowingFerroUI.Root
 open ProGpuLean.Core.Models.FileInvariants
 
 /-- `FerroSurfaceHandleMapper.cs`: all 10 `FerroHostRawWindowKind` tags `[0..9]` are pairwise
-    distinct and all 8 `FerroHostWindowFlags` bits `[1..128]` are pairwise disjoint. -/
+    distinct and all 12 `FerroHostWindowFlags` bits `[1..2048]` (including Transparent, Popup,
+    InputTransparent, NonActivating) are pairwise disjoint. -/
 theorem ferro_surface_handle_mapper_raw_kinds_distinct :
     allDistinctNat [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] = true ∧
-    pairwiseDisjointMasks [1, 2, 4, 8, 16, 32, 64, 128] = true := by
+    pairwiseDisjointMasks [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048] = true := by
   decide
 
 /-- `FerroEventMapper.cs`: all 20 `FerroHostEventKind` tags `[0..19]` are pairwise distinct

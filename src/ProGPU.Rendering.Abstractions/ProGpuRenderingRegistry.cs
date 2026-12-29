@@ -212,7 +212,7 @@ public static class ProGpuRenderingRegistry
             for (int i = 0; i < candidates.Length; i++)
             {
                 IProGpuRenderBackend candidate = candidates[i];
-                if (candidate.BackendKind == target && (!requireAvailable || candidate.IsAvailable))
+                if (candidate.BackendKind == target && (!requireAvailable || candidate.IsBackendAvailable(target)))
                 {
                     backend = candidate;
                     return true;
@@ -223,7 +223,7 @@ public static class ProGpuRenderingRegistry
         for (int i = 0; i < candidates.Length; i++)
         {
             IProGpuRenderBackend candidate = candidates[i];
-            if (candidate.SupportsBackend(target) && (!requireAvailable || candidate.IsAvailable))
+            if (requireAvailable ? candidate.IsBackendAvailable(target) : candidate.SupportsBackend(target))
             {
                 backend = candidate;
                 return true;

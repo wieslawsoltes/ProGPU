@@ -210,7 +210,7 @@ public static class ProGpuWindowingRegistry
             for (int i = 0; i < candidates.Length; i++)
             {
                 IProGpuWindowingPlatform candidate = candidates[i];
-                if (candidate.BackendKind == target && (!requireAvailable || candidate.IsAvailable))
+                if (candidate.BackendKind == target && (!requireAvailable || candidate.IsBackendAvailable(target)))
                 {
                     platform = candidate;
                     return true;
@@ -222,7 +222,7 @@ public static class ProGpuWindowingRegistry
         for (int i = 0; i < candidates.Length; i++)
         {
             IProGpuWindowingPlatform candidate = candidates[i];
-            if (candidate.SupportsBackend(target) && (!requireAvailable || candidate.IsAvailable))
+            if (requireAvailable ? candidate.IsBackendAvailable(target) : candidate.SupportsBackend(target))
             {
                 platform = candidate;
                 return true;

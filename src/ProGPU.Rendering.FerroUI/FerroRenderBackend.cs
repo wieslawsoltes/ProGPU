@@ -1,7 +1,17 @@
+using System.Runtime.CompilerServices;
 using FerroUI.Host.Interop;
 using ProGPU.Rendering.Abstractions;
 
 namespace ProGPU.Rendering.FerroUI;
+
+internal static class FerroRenderingRegistration
+{
+    [ModuleInitializer]
+    internal static void RegisterDefault()
+    {
+        ProGpuRenderingRegistry.Register(FerroRenderBackend.Instance);
+    }
+}
 
 /// <summary>
 /// Standalone Silk.NET-free FerroUI multi-backend renderer and retained compositor provider

@@ -96,6 +96,20 @@ public enum ProGpuLineCap : uint
     Square = 2,
 }
 
+public enum ProGpuLineJoin : uint
+{
+    Miter = 0,
+    Bevel = 1,
+    Round = 2,
+}
+
+public enum ProGpuGradientSpread : uint
+{
+    Pad = 0,
+    Reflect = 1,
+    Repeat = 2,
+}
+
 public enum ProGpuBlendMode : uint
 {
     SourceOver = 1,
