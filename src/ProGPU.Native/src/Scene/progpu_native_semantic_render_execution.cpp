@@ -2648,10 +2648,15 @@ progpu_native_status render_scene(
     std::uint64_t semantic_color_glyph_upload_bytes = 0U;
     if (semantic_analytic_draw_count != 0U ||
         semantic_path_draw_count != 0U || semantic_glyph_paint_count != 0U) {
-        if (!create_analytic_resources(*engine)) {
+        const bool has_vector_work =
+            semantic_analytic_draw_count != 0U || semantic_path_draw_count != 0U;
+        if (has_vector_work
+                ? engine->analytic_pipeline == nullptr &&
+                    !create_analytic_pipeline(*engine)
+                : !create_analytic_resources(*engine)) {
             return engine->fail(
                 PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
-                "The semantic retained-brush resources could not be created.");
+                "The semantic retained-brush pipeline could not be created.");
         }
         if (!ensure_analytic_material_buffers(
                 *engine,
@@ -6701,28 +6706,12 @@ progpu_native_status render_scene(
         semantic_path_draw_count != 0U ||
         semantic_glyph_draw_count != 0U ||
         uses_inline_clip_table) {
-        // Prepare the shared general analytic pipeline before any materialized
-        // picture-mask child engine is created whenever the scene has general
-        // analytic or path draws, so owned picture children borrow the parent
-        // pipeline instead of compiling a duplicate while pure solid-box /
-        // gradient-box / fast-instanced scenes still skip compiling Vector.wgsl.
-        bool has_general_vector_work =
-            semantic_path_draw_count != 0U && !semantic_path_page.paths.empty();
-        if (!has_general_vector_work && semantic_analytic_draw_count != 0U) {
-            for (std::size_t i = 0U; i < semantic_analytic_page.draws.size(); ++i) {
-                const bool is_fast =
-                    i < semantic_analytic_page.draw_fast_kind.size() &&
-                    semantic_analytic_page.draw_fast_kind[i] != 0U;
-                if (!is_fast &&
-                    semantic_analytic_page.draws[i].family ==
-                        semantic_analytic_family::general) {
-                    has_general_vector_work = true;
-                    break;
-                }
-            }
-        }
-        if (has_general_vector_work
-                ? !create_analytic_pipeline(*engine)
+        const bool has_vector_work =
+            semantic_analytic_draw_count != 0U ||
+            (semantic_path_draw_count != 0U && !semantic_path_page.paths.empty());
+        if (has_vector_work
+                ? engine->analytic_pipeline == nullptr &&
+                    !create_analytic_pipeline(*engine)
                 : !create_analytic_resources(*engine)) {
             discard_encoder();
             return engine->fail(
