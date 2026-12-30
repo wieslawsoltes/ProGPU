@@ -462,6 +462,19 @@ public static class FontApi
         {
             yield return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Fonts");
         }
+        else if (OperatingSystem.IsAndroid())
+        {
+            yield return "/system/fonts";
+            yield return "/system/font";
+            yield return "/data/fonts";
+        }
+        else if (OperatingSystem.IsIOS() || OperatingSystem.IsMacCatalyst())
+        {
+            yield return "/System/Library/Fonts";
+            yield return "/System/Library/Fonts/Core";
+            yield return "/System/Library/Fonts/CoreUI";
+            yield return "/System/Library/Fonts/CoreAddition";
+        }
         else if (OperatingSystem.IsLinux())
         {
             yield return "/usr/share/fonts";
@@ -472,6 +485,13 @@ public static class FontApi
                 ".local",
                 "share",
                 "fonts");
+        }
+
+        string? baseDir = AppContext.BaseDirectory;
+        if (!string.IsNullOrEmpty(baseDir))
+        {
+            yield return Path.Combine(baseDir, "fonts");
+            yield return Path.Combine(baseDir, "Fonts");
         }
     }
 

@@ -7,6 +7,7 @@
     <IsPackable>true</IsPackable>
     <ProGpuFerroUiRuntimeRid Condition="'$(ProGpuFerroUiRuntimeRid)' == ''">osx-arm64</ProGpuFerroUiRuntimeRid>
     <PackageId>ProGPU.FerroUI.Runtime.$(ProGpuFerroUiRuntimeRid)</PackageId>
+    <IntermediateOutputPath>obj/$(Configuration)/$(ProGpuFerroUiRuntimeRid)/</IntermediateOutputPath>
     <Title>ProGPU FerroUI Host Native Runtime ($(ProGpuFerroUiRuntimeRid))</Title>
     <Description>Size-optimized native FerroUI Host C ABI v1.3 runtime payload (ferroui_host_capi) for $(ProGpuFerroUiRuntimeRid).</Description>
     <PackageTags>progpu;ferroui;native;runtime;$(ProGpuFerroUiRuntimeRid)</PackageTags>
@@ -101,10 +102,14 @@
     <_BrowserWasmArchive Condition="'$(_BrowserWasmArchive)' == '' And Exists('$(_RidStageDir)/runtimes/browser-wasm/native/libferroui_host_capi.a')">$(_RidStageDir)/runtimes/browser-wasm/native/libferroui_host_capi.a</_BrowserWasmArchive>
   </PropertyGroup>
   <ItemGroup Condition="'$(_IsBrowser)' == 'true'">
+    <!-- Pack under buildTransitive/native/browser-wasm/ferroui_host_capi.a (without 'lib' prefix
+         and outside runtimes/browser-wasm/native/) so Mono WASM PInvokeTableGenerator maps module
+         name 'ferroui_host_capi' directly to [LibraryImport("ferroui_host_capi")] and emcc links
+         it statically without publishing a dead 11 MB archive into wwwroot/_framework/. -->
     <None Include="$(_BrowserWasmArchive)"
           Condition="'$(_BrowserWasmArchive)' != ''"
           Pack="true"
-          PackagePath="runtimes/browser-wasm/native/libferroui_host_capi.a" />
+          PackagePath="buildTransitive/native/browser-wasm/ferroui_host_capi.a" />
     <None Include="targets/ProGPU.FerroUI.Runtime.browser-wasm.targets"
           Pack="true"
           PackagePath="buildTransitive/$(PackageId).targets" />

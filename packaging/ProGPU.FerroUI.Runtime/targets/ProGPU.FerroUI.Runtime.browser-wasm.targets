@@ -2,10 +2,21 @@
   <PropertyGroup Condition="'$(RuntimeIdentifier)' == 'browser-wasm'">
     <ProGpuFerroUiWasmNativeSupplied>true</ProGpuFerroUiWasmNativeSupplied>
     <WasmBuildNative Condition="'$(WasmBuildNative)' == ''">true</WasmBuildNative>
+    <!-- Match Rust stable wasm32-unknown-emscripten std (-fexceptions) while keeping WASM SIMD128 enabled -->
+    <WasmEnableExceptionHandling Condition="'$(WasmEnableExceptionHandling)' == ''">false</WasmEnableExceptionHandling>
+    <WasmEnableSIMD Condition="'$(WasmEnableSIMD)' == ''">true</WasmEnableSIMD>
+    <ProGpuFerroUiWasmArchivePath Condition="'$(ProGpuFerroUiWasmArchivePath)' == '' And Exists('$(MSBuildThisFileDirectory)native\browser-wasm\ferroui_host_capi.a')">$(MSBuildThisFileDirectory)native\browser-wasm\ferroui_host_capi.a</ProGpuFerroUiWasmArchivePath>
+    <ProGpuFerroUiWasmArchivePath Condition="'$(ProGpuFerroUiWasmArchivePath)' == '' And Exists('$(MSBuildThisFileDirectory)native\browser-wasm\libferroui_host_capi.a')">$(MSBuildThisFileDirectory)native\browser-wasm\libferroui_host_capi.a</ProGpuFerroUiWasmArchivePath>
     <ProGpuFerroUiWasmArchivePath Condition="'$(ProGpuFerroUiWasmArchivePath)' == ''">$(MSBuildThisFileDirectory)..\runtimes\browser-wasm\native\libferroui_host_capi.a</ProGpuFerroUiWasmArchivePath>
   </PropertyGroup>
   <ItemGroup Condition="'$(RuntimeIdentifier)' == 'browser-wasm' And Exists('$(ProGpuFerroUiWasmArchivePath)')">
     <NativeFileReference Include="$(ProGpuFerroUiWasmArchivePath)" />
-    <DirectPInvoke Include="ferroui_host_capi" />
+    <!-- Rust wasm32-unknown-emscripten enables nontrapping-fptoint/sign-ext/multivalue/mutable-globals/reference-types by default;
+         pass them to .NET's post-link wasm-opt DWARF strip validation pass. -->
+    <WasmOptConfigurationFlags Include="--enable-nontrapping-float-to-int" />
+    <WasmOptConfigurationFlags Include="--enable-sign-ext" />
+    <WasmOptConfigurationFlags Include="--enable-multivalue" />
+    <WasmOptConfigurationFlags Include="--enable-mutable-globals" />
+    <WasmOptConfigurationFlags Include="--enable-reference-types" />
   </ItemGroup>
 </Project>
