@@ -36,6 +36,7 @@
 #include "NativeUiBatchWgsl.generated.hpp"
 #include "NativeVectorGradientBoxWgsl.generated.hpp"
 #include "NativeVectorSolidBoxFamilyWgsl.generated.hpp"
+#include "NativeVectorSolidPathWgsl.generated.hpp"
 #include "NativeVectorSolidRectWgsl.generated.hpp"
 #include "NativeVideoYuvSurfaceWgsl.generated.hpp"
 #include "PathRasterizerWgsl.generated.hpp"
@@ -99,6 +100,7 @@ std::uint64_t build_identity() noexcept {
         std::string_view(reinterpret_cast<const char*>(generated::native_ui_batch_wgsl), generated::native_ui_batch_wgsl_size),
         std::string_view(reinterpret_cast<const char*>(generated::native_vector_gradient_box_wgsl), generated::native_vector_gradient_box_wgsl_size),
         std::string_view(reinterpret_cast<const char*>(generated::native_vector_solid_box_family_wgsl), generated::native_vector_solid_box_family_wgsl_size),
+        std::string_view(reinterpret_cast<const char*>(generated::native_vector_solid_path_wgsl), generated::native_vector_solid_path_wgsl_size),
         std::string_view(reinterpret_cast<const char*>(generated::native_vector_solid_rect_wgsl), generated::native_vector_solid_rect_wgsl_size),
         std::string_view(reinterpret_cast<const char*>(generated::native_video_yuv_surface_wgsl), generated::native_video_yuv_surface_wgsl_size),
         std::string_view(reinterpret_cast<const char*>(generated::path_rasterizer_wgsl), generated::path_rasterizer_wgsl_size),

@@ -869,6 +869,13 @@ impl NativeEngine {
         self.pipelines.start_prewarm(self.format)
     }
 
+    /// Starts asynchronous background pipeline prewarming across `workers` bounded threads
+    /// (clamped to `1..=4`). Returns `false` if a prewarm is already running.
+    pub fn start_prewarm_with_workers(&self, workers: usize) -> bool {
+        self.pipelines
+            .start_prewarm_with_workers(self.format, workers)
+    }
+
     /// Blocks until any in-flight background prewarm pass finishes.
     pub fn wait_prewarm(&self) {
         self.pipelines.wait_prewarm();
@@ -2638,9 +2645,8 @@ impl NativeEngine {
             SpanTarget::Root | SpanTarget::GroupPage(_) => self.format,
         };
 
-        // Pre-fetch needed pipelines from thread-local cache (zero Mutex locks after warmup).
-        let p_solid_opaque = self.get_render_pipeline(PipelineKey::SolidBoxOpaque(pass_format));
-        let p_solid_alpha = self.get_render_pipeline(PipelineKey::SolidBoxAlpha(pass_format));
+        // Pre-fetch only pipelines actually needed by this span (zero Mutex locks after warmup
+        // and zero eager compilation of unused pipelines).
         let p_stroke = (!self.scratch.batched_strokes.is_empty())
             .then(|| self.get_render_pipeline(PipelineKey::Stroke(pass_format)));
         let p_monotone_area = (!self.scratch.batched_monotone_areas.is_empty())
@@ -2650,10 +2656,17 @@ impl NativeEngine {
         let p_clip_glyph = (!self.scratch.batched_clip_glyphs.is_empty())
             .then(|| self.get_render_pipeline(PipelineKey::TextClip(pass_format)));
 
-        // Check exactly which Vector / Texture pipelines this span actually needs so unused heavy
-        // monolithic pipelines (e.g. Vector.wgsl / Texture.wgsl) are never eagerly compiled.
+        // Check exactly which Solid / Vector / Texture pipelines this span actually needs so unused
+        // pipelines (especially monolithic Vector.wgsl / Texture.wgsl) are never eagerly compiled.
+        let mut need_solid_opaque = false;
+        let mut need_solid_alpha = false;
         let mut need_vec_unmasked = false;
         let mut need_vec_gradient_box = false;
+        let mut need_vec_gradient_box_masked = false;
+        let mut need_vec_gradient_box_chain = false;
+        let mut need_vec_solid_path = false;
+        let mut need_vec_solid_path_masked = false;
+        let mut need_vec_solid_path_chain = false;
         let mut need_vec_masked = false;
         let mut need_vec_chain = false;
         let mut need_tex_ret = false;
@@ -2664,25 +2677,48 @@ impl NativeEngine {
         self.span_mask_bindings.clear();
         for draw in &self.scratch.encoded_draws[draws_start..draws_end] {
             match draw {
+                EncodedDraw::SolidBox { opaque, .. } => {
+                    if *opaque {
+                        need_solid_opaque = true;
+                    } else {
+                        need_solid_alpha = true;
+                    }
+                }
                 EncodedDraw::AnalyticGeneral {
                     inline_clip_count,
                     gradient_box_eligible,
                     ..
                 } => {
-                    if *inline_clip_count == 1 {
+                    if *gradient_box_eligible {
+                        if *inline_clip_count == 1 {
+                            need_vec_gradient_box_masked = true;
+                        } else if *inline_clip_count >= 2 {
+                            need_vec_gradient_box_chain = true;
+                        } else {
+                            need_vec_gradient_box = true;
+                        }
+                    } else if *inline_clip_count == 1 {
                         need_vec_masked = true;
                     } else if *inline_clip_count >= 2 {
                         need_vec_chain = true;
-                    } else if *gradient_box_eligible {
-                        need_vec_gradient_box = true;
                     } else {
                         need_vec_unmasked = true;
                     }
                 }
                 EncodedDraw::Path {
-                    inline_clip_count, ..
+                    inline_clip_count,
+                    solid_only,
+                    ..
                 } => {
-                    if *inline_clip_count == 1 {
+                    if *solid_only {
+                        if *inline_clip_count == 1 {
+                            need_vec_solid_path_masked = true;
+                        } else if *inline_clip_count >= 2 {
+                            need_vec_solid_path_chain = true;
+                        } else {
+                            need_vec_solid_path = true;
+                        }
+                    } else if *inline_clip_count == 1 {
                         need_vec_masked = true;
                     } else if *inline_clip_count >= 2 {
                         need_vec_chain = true;
@@ -2726,7 +2762,15 @@ impl NativeEngine {
                 _ => {}
             }
         }
-        if need_vec_masked || need_vec_chain || need_tex_masked || need_tex_chain {
+        if need_vec_masked
+            || need_vec_chain
+            || need_vec_gradient_box_masked
+            || need_vec_gradient_box_chain
+            || need_vec_solid_path_masked
+            || need_vec_solid_path_chain
+            || need_tex_masked
+            || need_tex_chain
+        {
             let mask_prev = self.mask_uniform_bytes.len();
             self.span_mask_bindings.reserve(draws_end - draws_start);
             for draw_idx in draws_start..draws_end {
@@ -2763,10 +2807,24 @@ impl NativeEngine {
             self.flush_mask_uniforms(mask_prev);
         }
 
+        let p_solid_opaque = need_solid_opaque
+            .then(|| self.get_render_pipeline(PipelineKey::SolidBoxOpaque(pass_format)));
+        let p_solid_alpha = need_solid_alpha
+            .then(|| self.get_render_pipeline(PipelineKey::SolidBoxAlpha(pass_format)));
         let p_vector = need_vec_unmasked
             .then(|| self.get_render_pipeline(PipelineKey::VectorUnmasked(pass_format)));
         let p_vector_gradient_box = need_vec_gradient_box
             .then(|| self.get_render_pipeline(PipelineKey::VectorGradientBox(pass_format)));
+        let p_vector_gradient_box_masked = need_vec_gradient_box_masked
+            .then(|| self.get_render_pipeline(PipelineKey::VectorGradientBoxMasked(pass_format)));
+        let p_vector_gradient_box_chain = need_vec_gradient_box_chain
+            .then(|| self.get_render_pipeline(PipelineKey::VectorGradientBoxChain(pass_format)));
+        let p_vector_solid_path = need_vec_solid_path
+            .then(|| self.get_render_pipeline(PipelineKey::VectorSolidPathUnmasked(pass_format)));
+        let p_vector_solid_path_masked = need_vec_solid_path_masked
+            .then(|| self.get_render_pipeline(PipelineKey::VectorSolidPathMasked(pass_format)));
+        let p_vector_solid_path_chain = need_vec_solid_path_chain
+            .then(|| self.get_render_pipeline(PipelineKey::VectorSolidPathChain(pass_format)));
         let p_vector_masked = need_vec_masked
             .then(|| self.get_render_pipeline(PipelineKey::VectorMasked(pass_format)));
         let p_vector_chain =
@@ -2901,13 +2959,16 @@ impl NativeEngine {
                     ..
                 } => {
                     let fam = if *opaque { 0 } else { 1 };
-                    if let (Some(bg), Some(vb)) = (fast_bg, self.solid_box_buf.buffer()) {
+                    let pipe = if *opaque {
+                        p_solid_opaque.as_ref()
+                    } else {
+                        p_solid_alpha.as_ref()
+                    };
+                    if let (Some(pipe), Some(bg), Some(vb)) =
+                        (pipe, fast_bg, self.solid_box_buf.buffer())
+                    {
                         if last_family != fam {
-                            pass.set_pipeline(if *opaque {
-                                &p_solid_opaque
-                            } else {
-                                &p_solid_alpha
-                            });
+                            pass.set_pipeline(pipe);
                             pass.set_bind_group(0, bg, &[]);
                             pass.set_vertex_buffer(0, vb.slice(..));
                             last_family = fam;
@@ -2999,25 +3060,30 @@ impl NativeEngine {
                     gradient_box_eligible,
                     ..
                 } => {
-                    let (pipe, use_mask, is_grad_box) = match (*inline_clip_count, mask_binding) {
-                        (1, Some(_)) => (p_vector_masked.as_ref(), true, false),
-                        (2.., Some(_)) => (p_vector_chain.as_ref(), true, false),
-                        _ if *gradient_box_eligible => {
-                            (p_vector_gradient_box.as_ref(), false, true)
-                        }
-                        _ => (p_vector.as_ref(), false, false),
-                    };
+                    let (pipe, use_mask, is_unmasked_grad_box) =
+                        match (*inline_clip_count, mask_binding, *gradient_box_eligible) {
+                            (1, Some(_), true) => {
+                                (p_vector_gradient_box_masked.as_ref(), true, false)
+                            }
+                            (2.., Some(_), true) => {
+                                (p_vector_gradient_box_chain.as_ref(), true, false)
+                            }
+                            (_, _, true) => (p_vector_gradient_box.as_ref(), false, true),
+                            (1, Some(_), false) => (p_vector_masked.as_ref(), true, false),
+                            (2.., Some(_), false) => (p_vector_chain.as_ref(), true, false),
+                            _ => (p_vector.as_ref(), false, false),
+                        };
                     if let (Some(pipe), Some(bg), Some(vb), Some(ib)) = (
                         pipe,
                         vec_bg,
                         self.vector_vertex_buf.buffer(),
                         self.vector_index_buf.buffer(),
                     ) {
-                        let target_family = if is_grad_box { 15 } else { 5 };
+                        let target_family = if is_unmasked_grad_box { 15 } else { 5 };
                         if use_mask || last_family != target_family {
                             pass.set_pipeline(pipe);
                             pass.set_bind_group(0, bg, &[]);
-                            if !is_grad_box {
+                            if !is_unmasked_grad_box {
                                 pass.set_bind_group(1, &self.sentinel_tex_bg, &[]);
                             }
                             if let Some(mb) = mask_binding.filter(|_| use_mask) {
@@ -3042,13 +3108,18 @@ impl NativeEngine {
                     index_count,
                     atlas_page,
                     inline_clip_count,
+                    solid_only,
                     ..
                 } => {
-                    let (pipe, use_mask) = match (*inline_clip_count, mask_binding) {
-                        (1, Some(_)) => (p_vector_masked.as_ref(), true),
-                        (2.., Some(_)) => (p_vector_chain.as_ref(), true),
-                        _ => (p_vector.as_ref(), false),
-                    };
+                    let (pipe, use_mask, target_family) =
+                        match (*inline_clip_count, mask_binding, *solid_only) {
+                            (1, Some(_), true) => (p_vector_solid_path_masked.as_ref(), true, 16),
+                            (2.., Some(_), true) => (p_vector_solid_path_chain.as_ref(), true, 16),
+                            (_, _, true) => (p_vector_solid_path.as_ref(), false, 16),
+                            (1, Some(_), false) => (p_vector_masked.as_ref(), true, 6),
+                            (2.., Some(_), false) => (p_vector_chain.as_ref(), true, 6),
+                            _ => (p_vector.as_ref(), false, 6),
+                        };
                     if let (Some(pipe), Some(bg), Some(atlas_bg), Some(vb), Some(ib)) = (
                         pipe,
                         vec_bg,
@@ -3056,7 +3127,8 @@ impl NativeEngine {
                         self.path_vertex_buf.buffer(),
                         self.path_index_buf.buffer(),
                     ) {
-                        if use_mask || last_family != 6 || last_atlas_page != *atlas_page {
+                        if use_mask || last_family != target_family || last_atlas_page != *atlas_page
+                        {
                             pass.set_pipeline(pipe);
                             pass.set_bind_group(0, bg, &[]);
                             pass.set_bind_group(1, atlas_bg, &[]);
@@ -3071,7 +3143,7 @@ impl NativeEngine {
                             }
                             pass.set_vertex_buffer(0, vb.slice(..));
                             pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
-                            last_family = if use_mask { u8::MAX } else { 6 };
+                            last_family = if use_mask { u8::MAX } else { target_family };
                             last_atlas_page = *atlas_page;
                         }
                         pass.draw_indexed(*first_index..(*first_index + *index_count), 0, 0..1);

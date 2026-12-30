@@ -1903,3 +1903,360 @@ fn gradient_box_uses_lean_shader_and_matches_vector_monolith() {
         "lean gradient box must NOT compile monolithic Vector.wgsl, saw {seen:?}"
     );
 }
+
+#[test]
+#[ignore = "requires an actual GPU device"]
+fn native_engine_solid_path_and_masked_gradient_box_avoid_vector_wgsl() {
+    use progpu::native_scene::builder::NativeSceneSaveOptions;
+    use progpu::native_scene::{
+        NativeSceneBuilder,
+        engine::{ShaderStageKind, SharedPipelineCache, StageShaderModuleFactory},
+    };
+    use std::sync::{Arc, Mutex};
+
+    let gpu = GpuFixture::new();
+    let shared = SharedPipelineCache::new(&gpu.device);
+    let observed: Arc<Mutex<Vec<(String, ShaderStageKind, String)>>> =
+        Arc::new(Mutex::new(Vec::new()));
+    let obs_clone = Arc::clone(&observed);
+    let factory: StageShaderModuleFactory = Arc::new(move |device, req| {
+        obs_clone.lock().unwrap().push((
+            req.label.to_string(),
+            req.stage,
+            req.entry_point.to_string(),
+        ));
+        Some(device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some(req.label),
+            source: wgpu::ShaderSource::Wgsl(req.wgsl_source.into()),
+        }))
+    });
+    shared.set_stage_shader_module_factory(Some(factory));
+    let mut engine = NativeEngine::new_shared(
+        &gpu.device,
+        &gpu.queue,
+        wgpu::TextureFormat::Rgba8Unorm,
+        0,
+        shared,
+    )
+    .unwrap();
+
+    let mut builder = NativeSceneBuilder::new(902, 1).unwrap();
+    // 1. Unmasked solid non-monotone C-shape path -> NativeVectorSolidPath unmasked
+    let pts = [
+        wire::Point { x: 8.0, y: 8.0 },
+        wire::Point { x: 48.0, y: 8.0 },
+        wire::Point { x: 48.0, y: 20.0 },
+        wire::Point { x: 22.0, y: 20.0 },
+        wire::Point { x: 22.0, y: 44.0 },
+        wire::Point { x: 48.0, y: 44.0 },
+        wire::Point { x: 48.0, y: 56.0 },
+        wire::Point { x: 8.0, y: 56.0 },
+    ];
+    let mut segs = Vec::new();
+    for i in 0..pts.len() {
+        segs.push(wire::PathSegment {
+            p0: pts[i],
+            p1: pts[(i + 1) % pts.len()],
+            kind: 0,
+            ..Default::default()
+        });
+    }
+    let pf = wire::PathFill {
+        segment_offset: 0,
+        segment_count: segs.len() as u64,
+        min_x: 8.0,
+        min_y: 8.0,
+        max_x: 48.0,
+        max_y: 56.0,
+        fill_rule: 0,
+        sample_grid: 8,
+        color: wire::Color {
+            r: 0.0,
+            g: 1.0,
+            b: 0.0,
+            a: 1.0,
+        },
+        transform: identity_affine(),
+        ..Default::default()
+    };
+    builder
+        .draw_paths(
+            &[pf],
+            &segs,
+            &[],
+            wire::ImageRect {
+                x: 8.0,
+                y: 8.0,
+                width: 40.0,
+                height: 48.0,
+            },
+            SCENE_NO_INDEX,
+            &[],
+        )
+        .unwrap();
+
+    // 2. Masked solid path + masked gradient box inside rounded clip
+    let mask_idx = builder
+        .add_rounded_rectangle_mask(wire::LayerMask {
+            kind: SCENE_LAYER_MASK_ROUNDED_RECTANGLE,
+            flags: 0,
+            opacity: 1.0,
+            bounds: wire::ImageRect {
+                x: 64.0,
+                y: 8.0,
+                width: 56.0,
+                height: 48.0,
+            },
+            corner_radii_x: [8.0; 4],
+            corner_radii_y: [8.0; 4],
+            transform: identity_affine(),
+            ..Default::default()
+        })
+        .unwrap();
+    let state_idx = builder
+        .add_state(wire::State {
+            flags: SCENE_STATE_MASK,
+            transform: identity_affine(),
+            opacity: 1.0,
+            mask_resource_index: mask_idx,
+            ..Default::default()
+        })
+        .unwrap();
+    builder
+        .save(state_idx, NativeSceneSaveOptions::default())
+        .unwrap();
+
+    let stops = [
+        wire::GradientStop {
+            color: wire::Color {
+                r: 1.0,
+                g: 0.0,
+                b: 0.0,
+                a: 1.0,
+            },
+            offset: 0.0,
+            ..Default::default()
+        },
+        wire::GradientStop {
+            color: wire::Color {
+                r: 0.0,
+                g: 0.0,
+                b: 1.0,
+                a: 1.0,
+            },
+            offset: 1.0,
+            ..Default::default()
+        },
+    ];
+    let linear_brush = wire::Brush {
+        kind: wire::constants::SCENE_BRUSH_LINEAR_GRADIENT,
+        opacity: 1.0,
+        start_point: wire::Point { x: 64.0, y: 8.0 },
+        end_point: wire::Point { x: 120.0, y: 8.0 },
+        stop_count: 2,
+        spread_method: 0,
+        coordinate_transform0: [1.0, 0.0, 0.0, 0.0],
+        coordinate_transform1: [0.0, 1.0, 0.0, 0.0],
+        ..Default::default()
+    };
+    let b_grad = builder.add_brush(linear_brush, &stops).unwrap();
+    builder
+        .draw_analytic(
+            &[wire::AnalyticPrimitive {
+                kind: wire::constants::PRIMITIVE_RECTANGLE,
+                x: 60.0,
+                y: 4.0,
+                width: 64.0,
+                height: 56.0,
+                transform: identity_affine(),
+                ..Default::default()
+            }],
+            &[b_grad],
+            wire::ImageRect {
+                x: 60.0,
+                y: 4.0,
+                width: 64.0,
+                height: 56.0,
+            },
+            SCENE_NO_INDEX,
+        )
+        .unwrap();
+
+    let pf2 = wire::PathFill {
+        segment_offset: 0,
+        segment_count: segs.len() as u64,
+        min_x: 8.0,
+        min_y: 8.0,
+        max_x: 48.0,
+        max_y: 56.0,
+        fill_rule: 0,
+        sample_grid: 8,
+        color: wire::Color {
+            r: 1.0,
+            g: 1.0,
+            b: 0.0,
+            a: 1.0,
+        },
+        transform: wire::Affine2d {
+            m11: 1.0,
+            m12: 0.0,
+            m21: 0.0,
+            m22: 1.0,
+            m31: 64.0,
+            m32: 0.0,
+        },
+        ..Default::default()
+    };
+    builder
+        .draw_paths(
+            &[pf2],
+            &segs,
+            &[],
+            wire::ImageRect {
+                x: 72.0,
+                y: 8.0,
+                width: 40.0,
+                height: 48.0,
+            },
+            SCENE_NO_INDEX,
+            &[],
+        )
+        .unwrap();
+    builder.restore().unwrap();
+
+    let stream = builder.build().unwrap().0;
+    let (tex, view) = gpu.make_target(128, 64);
+    engine
+        .render_scene_borrowed(&make_frame(128, 64), &stream, &view, Some(&tex))
+        .unwrap();
+    let px = gpu.read_pixels(&tex);
+    // Unmasked green C-shape interior (16, 14) = green; cutout (36, 32) = transparent.
+    let inside_l = pixel(&px, 128, 16, 14);
+    let cutout_l = pixel(&px, 128, 36, 32);
+    assert!(
+        inside_l[1] > 200 && inside_l[0] < 40,
+        "expected green path, got {inside_l:?}"
+    );
+    assert!(
+        cutout_l[3] < 20,
+        "expected cutout transparent, got {cutout_l:?}"
+    );
+    // Masked yellow path inside clip (80, 14) = yellow; outside rounded clip (61, 5) = transparent.
+    let inside_masked_path = pixel(&px, 128, 80, 14);
+    let outside_clip = pixel(&px, 128, 61, 5);
+    assert!(
+        inside_masked_path[0] > 200 && inside_masked_path[1] > 200 && inside_masked_path[2] < 40,
+        "expected yellow masked path, got {inside_masked_path:?}"
+    );
+    assert!(
+        outside_clip[3] < 20,
+        "expected clipped outside transparent, got {outside_clip:?}"
+    );
+    // Masked gradient right side inside clip (112, 40) = bluish.
+    let grad_right = pixel(&px, 128, 112, 40);
+    assert!(
+        grad_right[2] > 180 && grad_right[0] < 80,
+        "expected blue gradient right, got {grad_right:?}"
+    );
+
+    let seen = observed.lock().unwrap();
+    assert!(
+        seen.iter().any(|(lbl, st, ep)| lbl.contains("NativeVectorSolidPath")
+            && *st == ShaderStageKind::Fragment
+            && ep == "fs_solid_path_unmasked"),
+        "expected fs_solid_path_unmasked, saw {seen:?}"
+    );
+    assert!(
+        seen.iter().any(|(lbl, st, ep)| lbl.contains("NativeVectorSolidPath")
+            && *st == ShaderStageKind::Fragment
+            && ep == "fs_solid_path_masked"),
+        "expected fs_solid_path_masked, saw {seen:?}"
+    );
+    assert!(
+        seen.iter().any(|(lbl, st, ep)| lbl.contains("NativeVectorGradientBox")
+            && *st == ShaderStageKind::Fragment
+            && ep == "fs_gradient_box_masked"),
+        "expected fs_gradient_box_masked, saw {seen:?}"
+    );
+    assert!(
+        !seen.iter().any(|(lbl, _, _)| lbl == "ProGPU Vector.wgsl"),
+        "solid paths and masked gradient boxes must NOT compile monolithic Vector.wgsl, saw {seen:?}"
+    );
+    assert!(
+        !seen.iter().any(|(lbl, _, _)| lbl.contains("NativeSolidBox")),
+        "lazy SolidBox pipelines must not compile when span has zero solid boxes, saw {seen:?}"
+    );
+}
+
+#[test]
+#[ignore = "requires an actual GPU device"]
+fn native_layer_effects_routes_through_stage_shader_factory_and_parallel_prewarm_works() {
+    use progpu::native_scene::engine::{
+        EnginePipelineLayoutKind, LayerColorMatrixParams, LayerEffectTarget, NativeLayerEffects,
+        ShaderStageKind, SharedPipelineCache,
+    };
+    use std::sync::{Arc, Mutex};
+
+    type StageRecord = (String, ShaderStageKind, String, EnginePipelineLayoutKind);
+    let gpu = GpuFixture::new();
+    let shared = SharedPipelineCache::new(&gpu.device);
+    let observed: Arc<Mutex<Vec<StageRecord>>> = Arc::new(Mutex::new(Vec::new()));
+    let obs_clone = Arc::clone(&observed);
+    shared.set_stage_shader_module_factory(Some(Arc::new(move |_device, req| {
+        obs_clone.lock().unwrap().push((
+            req.label.to_string(),
+            req.stage,
+            req.entry_point.to_string(),
+            req.layout_kind,
+        ));
+        None
+    })));
+
+    let mut fx = NativeLayerEffects::new_shared(&gpu.device, &gpu.queue, Arc::clone(&shared));
+    let (_in_tex, in_view) = gpu.make_target(16, 16);
+    let (_out_tex, out_view) = gpu.make_target(16, 16);
+    fx.color_matrix(
+        &LayerEffectTarget {
+            width: 16,
+            height: 16,
+            first_view: Some(&in_view),
+            second_view: None,
+            output_view: &out_view,
+        },
+        &LayerColorMatrixParams {
+            premultiplied_input: true,
+            rows: [
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+                [0.0, 0.0, 0.0, 0.0],
+            ],
+        },
+    )
+    .unwrap();
+    {
+        let seen = observed.lock().unwrap();
+        assert!(
+            seen.iter().any(|(lbl, st, ep, lk)| lbl.contains("NativeLayerEffectColorMatrix")
+                && *st == ShaderStageKind::Vertex
+                && ep == "vs_layer_effect"
+                && *lk == EnginePipelineLayoutKind::LayerEffect),
+            "expected LayerEffect vertex stage request, saw {seen:?}"
+        );
+        assert!(
+            seen.iter().any(|(lbl, st, ep, lk)| lbl.contains("NativeLayerEffectColorMatrix")
+                && *st == ShaderStageKind::Fragment
+                && ep == "fs_color_matrix"
+                && *lk == EnginePipelineLayoutKind::LayerEffect),
+            "expected LayerEffect fragment stage request, saw {seen:?}"
+        );
+    }
+
+    assert!(shared.start_prewarm_with_workers(wgpu::TextureFormat::Rgba8Unorm, 3));
+    shared.wait_prewarm();
+    let status = shared.prewarm_status();
+    assert!(!status.running);
+    assert!(status.queued >= 30);
+    assert_eq!(status.made + status.skipped, status.queued);
+}

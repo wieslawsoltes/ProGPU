@@ -143,6 +143,7 @@ pub(crate) enum SpanDraw {
         bounds: Option<PixelBounds>,
         inline_clips: [u32; 4],
         inline_clip_count: u8,
+        solid_only: bool,
     },
     Image {
         first_index: u32,
@@ -283,6 +284,7 @@ pub(crate) enum EncodedDraw {
         scissor: ScissorRect,
         inline_clips: [u32; 4],
         inline_clip_count: u8,
+        solid_only: bool,
     },
     Image {
         first_index: u32,
@@ -2708,6 +2710,7 @@ impl CompilerScratch {
                             bounds: None,
                             inline_clips: [0; 4],
                             inline_clip_count: 0,
+                            solid_only: true,
                         });
                     }
                     let (draws_start, draws_end) =
@@ -3048,9 +3051,9 @@ impl CompilerScratch {
         }
         self.solid_boxes.truncate(first as usize);
 
-        // General Vector.wgsl / lean NativeVectorGradientBox.wgsl path
+        // General Vector.wgsl / lean NativeVectorGradientBox.wgsl (unmasked, masked, or chain)
         let first_index = self.vector_indices.len() as u32;
-        let mut all_gradient_box = state.inline_clip_count == 0;
+        let mut all_gradient_box = true;
         for i in 0..prim_count {
             let p =
                 wire::AnalyticPrimitive::read(&payload[i * wire::AnalyticPrimitive::WIRE_SIZE..])
@@ -3462,6 +3465,7 @@ impl CompilerScratch {
 
         let mut batch_first_index = self.path_indices.len() as u32;
         let mut batch_page: Option<u16> = None;
+        let mut batch_solid_only: Option<bool> = None;
         let sx0 = state.scissor.x as f32;
         let sy0 = state.scissor.y as f32;
         let sx1 = (state.scissor.x + state.scissor.width) as f32;
@@ -3526,8 +3530,39 @@ impl CompilerScratch {
             if tile.width == 0 || tile.height == 0 {
                 continue;
             }
+            let (brush_index, color, is_solid) = if let Some(db) = draw_brushes
+                && let Some(b_slice) = brush_payload.get(
+                    wire::DrawBrushes::WIRE_SIZE + i * 4..wire::DrawBrushes::WIRE_SIZE + i * 4 + 4,
+                ) {
+                let local_b = u32::from_le_bytes([b_slice[0], b_slice[1], b_slice[2], b_slice[3]]);
+                let (packed, br) =
+                    self.resolve_brush(stream, db.brush_resource_index, local_b, state.opacity)?;
+                let is_solid = br.kind == SCENE_BRUSH_SOLID;
+                let color = if is_solid {
+                    [
+                        br.colors[0].r,
+                        br.colors[0].g,
+                        br.colors[0].b,
+                        br.colors[0].a,
+                    ]
+                } else {
+                    [1.0, 1.0, 1.0, 1.0]
+                };
+                (packed as f32, color, is_solid)
+            } else {
+                (
+                    0.0,
+                    [
+                        pf.color.r,
+                        pf.color.g,
+                        pf.color.b,
+                        pf.color.a * state.opacity,
+                    ],
+                    true,
+                )
+            };
             if let Some(prev_page) = batch_page
-                && prev_page != tile.page
+                && (prev_page != tile.page || batch_solid_only != Some(is_solid))
             {
                 let index_count = (self.path_indices.len() as u32) - batch_first_index;
                 if index_count > 0 {
@@ -3546,40 +3581,13 @@ impl CompilerScratch {
                         bounds,
                         inline_clips: state.inline_clips,
                         inline_clip_count: state.inline_clip_count,
+                        solid_only: batch_solid_only.unwrap_or(false),
                     });
                 }
                 batch_first_index = self.path_indices.len() as u32;
             }
             batch_page = Some(tile.page);
-            let (brush_index, color) = if let Some(db) = draw_brushes
-                && let Some(b_slice) = brush_payload.get(
-                    wire::DrawBrushes::WIRE_SIZE + i * 4..wire::DrawBrushes::WIRE_SIZE + i * 4 + 4,
-                ) {
-                let local_b = u32::from_le_bytes([b_slice[0], b_slice[1], b_slice[2], b_slice[3]]);
-                let (packed, br) =
-                    self.resolve_brush(stream, db.brush_resource_index, local_b, state.opacity)?;
-                let color = if br.kind == SCENE_BRUSH_SOLID {
-                    [
-                        br.colors[0].r,
-                        br.colors[0].g,
-                        br.colors[0].b,
-                        br.colors[0].a,
-                    ]
-                } else {
-                    [1.0, 1.0, 1.0, 1.0]
-                };
-                (packed as f32, color)
-            } else {
-                (
-                    0.0,
-                    [
-                        pf.color.r,
-                        pf.color.g,
-                        pf.color.b,
-                        pf.color.a * state.opacity,
-                    ],
-                )
-            };
+            batch_solid_only = Some(is_solid);
             emit_path_atlas_quad(
                 &mut self.path_vertices,
                 &mut self.path_indices,
@@ -3608,6 +3616,7 @@ impl CompilerScratch {
                 bounds,
                 inline_clips: state.inline_clips,
                 inline_clip_count: state.inline_clip_count,
+                solid_only: batch_solid_only.unwrap_or(false),
             });
         }
         Ok(())
@@ -5130,6 +5139,7 @@ impl CompilerScratch {
                     scissor,
                     inline_clips,
                     inline_clip_count,
+                    solid_only,
                     ..
                 } => {
                     let first_index = *first_index;
@@ -5138,6 +5148,7 @@ impl CompilerScratch {
                     let scissor = *scissor;
                     let inline_clips = *inline_clips;
                     let inline_clip_count = *inline_clip_count;
+                    let solid_only = *solid_only;
                     let dst_first = self.batched_path_indices.len() as u32;
                     self.batched_path_indices.extend_from_slice(
                         &self.path_indices
@@ -5151,11 +5162,13 @@ impl CompilerScratch {
                             scissor: rs,
                             inline_clips: rcl,
                             inline_clip_count: rcc,
+                            solid_only: rso,
                         }) = self.encoded_draws.last_mut()
                         && *rp == atlas_page
                         && *rs == scissor
                         && *rcc == inline_clip_count
                         && *rcl == inline_clips
+                        && *rso == solid_only
                         && *rf + *rc == dst_first
                     {
                         *rc += index_count;
@@ -5167,6 +5180,7 @@ impl CompilerScratch {
                             scissor,
                             inline_clips,
                             inline_clip_count,
+                            solid_only,
                         });
                     }
                 }

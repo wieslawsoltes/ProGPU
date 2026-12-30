@@ -908,6 +908,21 @@ add_custom_command(
         "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
     COMMENT "Embedding the split native gradient-box shader"
     VERBATIM)
+set(generated_native_vector_solid_path_shader
+    "${generated_directory}/NativeVectorSolidPathWgsl.generated.hpp")
+add_custom_command(
+    OUTPUT "${generated_native_vector_solid_path_shader}"
+    COMMAND "${CMAKE_COMMAND}"
+        "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeVectorSolidPath.wgsl"
+        "-DOUTPUT=${generated_native_vector_solid_path_shader}"
+        "-DSYMBOL=native_vector_solid_path_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeVectorSolidPath.wgsl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    COMMENT "Embedding the split native solid-path shader"
+    VERBATIM)
 set(generated_native_texture_retained_unmasked_shader
     "${generated_directory}/NativeTextureRetainedUnmaskedWgsl.generated.hpp")
 add_custom_command(
@@ -1200,6 +1215,7 @@ add_custom_target(progpu_native_generated_shaders
         "${generated_native_vector_solid_rect_shader}"
         "${generated_native_vector_solid_box_family_shader}"
         "${generated_native_vector_gradient_box_shader}"
+        "${generated_native_vector_solid_path_shader}"
         "${generated_native_texture_retained_unmasked_shader}"
         "${generated_native_texture_retained_clip_shader}"
         "${generated_native_layer_effect_color_matrix_shader}"

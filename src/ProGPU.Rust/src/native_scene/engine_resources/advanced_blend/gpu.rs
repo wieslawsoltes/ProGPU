@@ -1,4 +1,5 @@
 use super::*;
+use crate::native_scene::engine::{EnginePipelineLayoutKind, SharedPipelineCache};
 use crate::native_scene::engine_gpu::{GpuMemoryOwner, GpuOwner, NativeGpuMemoryInventory};
 use crate::native_scene::{
     engine_gpu::{
@@ -110,6 +111,7 @@ pub struct NativeAdvancedBlendEngine {
     device: wgpu::Device,
     queue: wgpu::Queue,
     format: wgpu::TextureFormat,
+    shared_pipelines: Option<Arc<SharedPipelineCache>>,
     pool: NativeLayerTargetPool,
     coverage: Option<GpuOwner<Coverage>>,
     resources: Option<Resources>,
@@ -140,11 +142,17 @@ impl NativeAdvancedBlendEngine {
             device: device.clone(),
             queue: queue.clone(),
             format,
+            shared_pipelines: None,
             pool: NativeLayerTargetPool::new(device, format, residency)?,
             coverage: None,
             resources: None,
             capacity: 0,
         })
+    }
+    /// Attaches a shared pipeline cache so advanced blend shaders route through host AOT/disk
+    /// shader factories and `wgpu::PipelineCache`.
+    pub fn set_shared_pipelines(&mut self, cache: Option<Arc<SharedPipelineCache>>) {
+        self.shared_pipelines = cache;
     }
     /// Admit the requested execution preference and initialize advanced layer ownership.
     pub fn new_with_preference(
@@ -435,7 +443,9 @@ impl NativeAdvancedBlendEngine {
         let resources = self
             .resources
             .clone()
-            .unwrap_or_else(|| Resources::new(&self.device, self.format));
+            .unwrap_or_else(|| {
+                Resources::new(&self.device, self.format, self.shared_pipelines.as_deref())
+            });
         if self.resources.is_none() {
             metrics.pipelines_created += 1;
         }
@@ -728,7 +738,11 @@ pub(super) fn begin_pass<'a>(
     })
 }
 impl Resources {
-    fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
+    fn new(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        shared_pipelines: Option<&SharedPipelineCache>,
+    ) -> Self {
         let texture = |binding, filterable| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::FRAGMENT,
@@ -757,10 +771,23 @@ impl Resources {
                 },
             ],
         });
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Native shared AdvancedBlend WGSL"),
-            source: wgpu::ShaderSource::Wgsl(crate::shaders::ADVANCED_BLEND.into()),
-        });
+        let (vs_shader, fs_shader) = match shared_pipelines {
+            Some(shared) => shared.create_render_stage_modules(
+                "Native shared AdvancedBlend WGSL",
+                crate::shaders::ADVANCED_BLEND,
+                EnginePipelineLayoutKind::AdvancedBlend,
+                "vs_main",
+                "fs_main",
+            ),
+            None => {
+                let m = Arc::new(device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some("Native shared AdvancedBlend WGSL"),
+                    source: wgpu::ShaderSource::Wgsl(crate::shaders::ADVANCED_BLEND.into()),
+                }));
+                (m.clone(), m)
+            }
+        };
+        let pipeline_cache = shared_pipelines.and_then(|shared| shared.pipeline_cache());
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Native advanced blend pipeline layout"),
             bind_group_layouts: &[Some(&layout)],
@@ -770,7 +797,7 @@ impl Resources {
             label: Some("Native destination-aware blend"),
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
-                module: &shader,
+                module: &vs_shader,
                 entry_point: Some("vs_main"),
                 compilation_options: Default::default(),
                 buffers: &[],
@@ -779,7 +806,7 @@ impl Resources {
             depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
             fragment: Some(wgpu::FragmentState {
-                module: &shader,
+                module: &fs_shader,
                 entry_point: Some("fs_main"),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
@@ -789,7 +816,7 @@ impl Resources {
                 })],
             }),
             multiview_mask: None,
-            cache: None,
+            cache: pipeline_cache.as_deref(),
         });
         Self { layout, pipeline }
     }

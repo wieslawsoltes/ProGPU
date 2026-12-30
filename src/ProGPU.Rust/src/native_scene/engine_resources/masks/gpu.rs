@@ -1,6 +1,7 @@
 //! Immutable original GPU mask work; providers run only before encoding.
 use super::*;
 use crate::mask::MaskSampling;
+use crate::native_scene::engine::{EnginePipelineLayoutKind, SharedPipelineCache};
 use crate::native_scene::engine_gpu::{
     GpuMemoryOwner, GpuOwner, MaskUniformSlots, NativeGpuMemoryInventory, NativeGpuUniforms,
     NativeMaskBinding, NativePipelineCache, NativeRenderPipeline,
@@ -147,6 +148,7 @@ pub struct NativeMaskEngine {
     queue: wgpu::Queue,
     target_format: wgpu::TextureFormat,
     engine_flags: u64,
+    shared_pipelines: Option<Arc<SharedPipelineCache>>,
     pipelines: Option<NativePipelineCache>,
     raster: super::super::path::NativePathPageEngine,
     clip_pipelines: Option<clip::Pipelines>,
@@ -198,6 +200,7 @@ impl NativeMaskEngine {
             queue: queue.clone(),
             target_format,
             engine_flags,
+            shared_pipelines: None,
             pipelines: None,
             raster: super::super::path::NativePathPageEngine::new(device),
             clip_pipelines: None,
@@ -211,6 +214,12 @@ impl NativeMaskEngine {
             analytic_slots: MaskUniformSlots::default(),
             binding_generation: 0,
         })
+    }
+    /// Attaches a shared pipeline cache so clip transfer, mask composition, and underlying path
+    /// rasterization route through host AOT/disk shader factories and `wgpu::PipelineCache`.
+    pub fn set_shared_pipelines(&mut self, cache: Option<Arc<SharedPipelineCache>>) {
+        self.raster.set_shared_pipelines(cache.clone());
+        self.shared_pipelines = cache;
     }
     /// Admit complete source mask and device costs before preparation.
     pub fn preflight(

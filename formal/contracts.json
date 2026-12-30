@@ -11358,6 +11358,12 @@
       "pattern": "struct\\ Brush\\ \\{"
     },
     {
+      "id": "src.shaders.shaders_native_vector_solid_path",
+      "file": "src/ProGPU.Native/Shaders/NativeVectorSolidPath.wgsl",
+      "law": "ProGpuLean.Src.ProGPUNative.Shaders.RootFiles.native_vector_solid_path_shader_stage_std140_and_clamp",
+      "pattern": "struct\\ Brush\\ \\{"
+    },
+    {
       "id": "src.shaders.shaders_native_vector_solid_rect",
       "file": "src/ProGPU.Native/Shaders/NativeVectorSolidRect.wgsl",
       "law": "ProGpuLean.Src.ProGPUNative.Shaders.RootFiles.native_vector_solid_rect_shader_stage_std140_and_clamp",
@@ -24679,8 +24685,8 @@
       "id": "rust_browser.canonical_shader_inventory",
       "file": "src/ProGPU.Rust/browser/test.mjs",
       "law": "ProGpuLean.Src.ProGPURust.Browser.Root.rust_browser_canonical_shader_inventory_count",
-      "pattern": "check\\(shaders\\s*===\\s*55,",
-      "description": "Browser WebGPU shader validation verifies all 55 canonical WGSL modules (including NativeVectorGradientBox)."
+      "pattern": "check\\(shaders\\s*===\\s*56,",
+      "description": "Browser WebGPU shader validation verifies all 56 canonical WGSL modules (including NativeVectorGradientBox and NativeVectorSolidPath)."
     },
     {
       "id": "rust_bindings.hdr_fsr_color_vision_setters",
@@ -25202,6 +25208,24 @@
       "law": "ProGpuLean.Src.ProGPUNative.Include.Root.native_include_conv_kernel_indices_in_bounds"
     },
     {
+      "id": "src.pro_gpu_native.cmake_embed_solid_path_shader",
+      "file": "src/ProGPU.Native/CMakeLists.txt",
+      "pattern": "NativeVectorSolidPathWgsl\\.generated\\.hpp",
+      "law": "ProGpuLean.Api.NativeCoreCApi.native_core_abi_status_and_capabilities"
+    },
+    {
+      "id": "src.pro_gpu_native.abi_version_stable",
+      "file": "src/ProGPU.Native/include/progpu_native.h",
+      "pattern": "PROGPU_NATIVE_ABI_VERSION = 5U,",
+      "law": "ProGpuLean.Api.NativeCoreCApi.native_core_abi_status_and_capabilities"
+    },
+    {
+      "id": "src.backend.pipeline_record_solid_path_shader",
+      "file": "src/ProGPU.Native/src/Backend/progpu_native_pipeline_record.cpp",
+      "pattern": "native_vector_solid_path_wgsl",
+      "law": "ProGpuLean.Interconnected.AbiWireShaderBridge.cpp_rust_wgsl_gpu_record_abi_exact_parity"
+    },
+    {
       "id": "src.pro_gpu_native.pipeline_record_info_abi_stable",
       "file": "src/ProGPU.Native/include/progpu_native.h",
       "pattern": "typedef struct progpu_native_pipeline_record_info \\{",
@@ -25226,9 +25250,21 @@
       "law": "ProGpuLean.Src.ProGPURust.Root.Files.composition_bounded_clamp_order_safe"
     },
     {
+      "id": "src.pro_gpu_rust.shaders_native_vector_solid_path",
+      "file": "src/ProGPU.Rust/src/shaders.rs",
+      "pattern": "pub const NATIVE_VECTOR_SOLID_PATH: &str =",
+      "law": "ProGpuLean.Src.ProGPURust.Root.Files.composition_bounded_clamp_order_safe"
+    },
+    {
       "id": "src.native_scene.pipelines_stage_shader_factory",
       "file": "src/ProGPU.Rust/src/native_scene/engine/pipelines.rs",
       "pattern": "pub fn set_stage_shader_module_factory\\(",
+      "law": "ProGpuLean.Interconnected.RetainedLayerMaskAndScratchExtent.layer_effect_scratch_extent_clamped_and_vram_bounded"
+    },
+    {
+      "id": "src.native_scene.pipelines_auxiliary_stage_routing_and_parallel_prewarm",
+      "file": "src/ProGPU.Rust/src/native_scene/engine/pipelines.rs",
+      "pattern": "pub fn create_render_stage_modules\\([\\s\\S]*?pub fn start_prewarm_with_workers\\(",
       "law": "ProGpuLean.Interconnected.RetainedLayerMaskAndScratchExtent.layer_effect_scratch_extent_clamped_and_vram_bounded"
     },
     {

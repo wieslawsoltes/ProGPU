@@ -1,5 +1,6 @@
 //! Actual native compute pages, explicit source phase boundaries and GPU owners.
 use super::*;
+use crate::native_scene::engine::{EnginePipelineLayoutKind, SharedPipelineCache};
 use crate::native_scene::engine_gpu::{GpuMemoryOwner, NativeGpuMemoryInventory};
 use std::{collections::BTreeMap, num::NonZeroU64};
 use wgpu::util::DeviceExt;
@@ -36,6 +37,7 @@ pub struct NativeRasterResourceMetrics {
 /// Device-owned original path coverage resources and atlas preparation.
 pub struct NativePathPageEngine {
     device: wgpu::Device,
+    shared_pipelines: Option<Arc<SharedPipelineCache>>,
     layout: Option<wgpu::BindGroupLayout>,
     pipelines: BTreeMap<Kernel, wgpu::ComputePipeline>,
 }
@@ -73,9 +75,15 @@ impl NativePathPageEngine {
     pub fn new(device: &wgpu::Device) -> Self {
         Self {
             device: device.clone(),
+            shared_pipelines: None,
             layout: None,
             pipelines: BTreeMap::new(),
         }
+    }
+    /// Attaches a shared pipeline cache so path compute kernels route through host AOT/disk
+    /// shader factories and `wgpu::PipelineCache`.
+    pub fn set_shared_pipelines(&mut self, cache: Option<Arc<SharedPipelineCache>>) {
+        self.shared_pipelines = cache;
     }
     /// Borrow the actual native path coverage device.
     pub fn device(&self) -> &wgpu::Device {
@@ -356,12 +364,25 @@ impl NativePathPageEngine {
                         immediate_size: 0,
                     });
             let (source, entry) = phase.kernel.shader();
-            let module = self
-                .device
-                .create_shader_module(wgpu::ShaderModuleDescriptor {
-                    label: Some(entry),
-                    source: wgpu::ShaderSource::Wgsl(source.into()),
-                });
+            let module = match &self.shared_pipelines {
+                Some(shared) => shared.create_compute_stage_module(
+                    entry,
+                    source,
+                    EnginePipelineLayoutKind::PathCompute,
+                    entry,
+                    false,
+                ),
+                None => self
+                    .device
+                    .create_shader_module(wgpu::ShaderModuleDescriptor {
+                        label: Some(entry),
+                        source: wgpu::ShaderSource::Wgsl(source.into()),
+                    }),
+            };
+            let pipeline_cache = self
+                .shared_pipelines
+                .as_ref()
+                .and_then(|shared| shared.pipeline_cache());
             let pipeline = self
                 .device
                 .create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
@@ -369,8 +390,11 @@ impl NativePathPageEngine {
                     layout: Some(&pipeline_layout),
                     module: &module,
                     entry_point: Some(entry),
-                    compilation_options: Default::default(),
-                    cache: None,
+                    compilation_options: wgpu::PipelineCompilationOptions {
+                        zero_initialize_workgroup_memory: false,
+                        ..Default::default()
+                    },
+                    cache: pipeline_cache.as_deref(),
                 });
             if let Some(error) = scope.pop().await {
                 return Err(error.into());

@@ -1,4 +1,5 @@
 use super::*;
+use crate::native_scene::engine::{EnginePipelineLayoutKind, SharedPipelineCache};
 use crate::native_scene::engine_gpu::{GpuMemoryOwner, NativeGpuMemoryInventory};
 use crate::{
     effects::EffectSource,
@@ -60,6 +61,7 @@ struct Program {
 pub struct NativeEffectEngine {
     device: wgpu::Device,
     queue: wgpu::Queue,
+    shared_pipelines: Option<Arc<SharedPipelineCache>>,
     resources: Option<Resources>,
     capacity: u64,
 }
@@ -77,9 +79,15 @@ impl NativeEffectEngine {
         Self {
             device: device.clone(),
             queue: queue.clone(),
+            shared_pipelines: None,
             resources: None,
             capacity: 0,
         }
+    }
+    /// Attaches a shared pipeline cache so effect compute kernels route through host AOT/disk
+    /// shader factories and `wgpu::PipelineCache`.
+    pub fn set_shared_pipelines(&mut self, cache: Option<Arc<SharedPipelineCache>>) {
+        self.shared_pipelines = cache;
     }
     /// Start effect preparation with the selected execution preference.
     pub fn new_with_preference(
@@ -283,7 +291,12 @@ impl NativeEffectEngine {
             });
         }
         let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let resources = Resources::prepare(&self.device, self.resources.as_ref(), shadow);
+        let resources = Resources::prepare(
+            &self.device,
+            self.resources.as_ref(),
+            self.shared_pipelines.as_deref(),
+            shadow,
+        );
         let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Native effect immutable aligned uniform slab"),
             size: capacity,
@@ -504,7 +517,12 @@ fn encode_passes(encoder: &mut wgpu::CommandEncoder, passes: &[Pass], groups: [u
     }
 }
 impl Resources {
-    fn prepare(device: &wgpu::Device, previous: Option<&Self>, needs_shadow: bool) -> Self {
+    fn prepare(
+        device: &wgpu::Device,
+        previous: Option<&Self>,
+        shared_pipelines: Option<&SharedPipelineCache>,
+        needs_shadow: bool,
+    ) -> Self {
         let texture = |binding| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::COMPUTE,
@@ -535,26 +553,37 @@ impl Resources {
             },
             count: None,
         };
-        let pipeline =
-            |layout: &wgpu::BindGroupLayout, source: &'static str, label: &'static str| {
-                let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        let pipeline_cache = shared_pipelines.and_then(|shared| shared.pipeline_cache());
+        let pipeline = |layout: &wgpu::BindGroupLayout,
+                        layout_kind: EnginePipelineLayoutKind,
+                        source: &'static str,
+                        label: &'static str| {
+            let shader = match shared_pipelines {
+                Some(shared) => {
+                    shared.create_compute_stage_module(label, source, layout_kind, "main", false)
+                }
+                None => device.create_shader_module(wgpu::ShaderModuleDescriptor {
                     label: Some(label),
                     source: wgpu::ShaderSource::Wgsl(source.into()),
-                });
-                let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                    label: Some(label),
-                    bind_group_layouts: &[Some(layout)],
-                    immediate_size: 0,
-                });
-                device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                    label: Some(label),
-                    layout: Some(&layout),
-                    module: &shader,
-                    entry_point: Some("main"),
-                    compilation_options: Default::default(),
-                    cache: None,
-                })
+                }),
             };
+            let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some(label),
+                bind_group_layouts: &[Some(layout)],
+                immediate_size: 0,
+            });
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(label),
+                layout: Some(&layout),
+                module: &shader,
+                entry_point: Some("main"),
+                compilation_options: wgpu::PipelineCompilationOptions {
+                    zero_initialize_workgroup_memory: false,
+                    ..Default::default()
+                },
+                cache: pipeline_cache.as_deref(),
+            })
+        };
         let mut r = if let Some(p) = previous {
             p.clone()
         } else {
@@ -563,8 +592,18 @@ impl Resources {
                 entries: &[texture(0), output(1), uniform(2, 16)],
             });
             Self {
-                horizontal: pipeline(&blur, shaders::BLUR_HORIZONTAL, "Native horizontal blur"),
-                vertical: pipeline(&blur, shaders::BLUR_VERTICAL, "Native vertical blur"),
+                horizontal: pipeline(
+                    &blur,
+                    EnginePipelineLayoutKind::EffectBlurDynamic,
+                    shaders::BLUR_HORIZONTAL,
+                    "Native horizontal blur",
+                ),
+                vertical: pipeline(
+                    &blur,
+                    EnginePipelineLayoutKind::EffectBlurDynamic,
+                    shaders::BLUR_VERTICAL,
+                    "Native vertical blur",
+                ),
                 blur,
                 shadow: None,
                 drop_shadow: None,
@@ -577,6 +616,7 @@ impl Resources {
             });
             r.drop_shadow = Some(pipeline(
                 &layout,
+                EnginePipelineLayoutKind::EffectShadowDynamic,
                 shaders::DROP_SHADOW,
                 "Native drop shadow",
             ));

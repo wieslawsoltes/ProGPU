@@ -1,6 +1,7 @@
 //! Actual GPU image page ownership. Nested sources run during preparation only;
 //! encoding replays retained Gaussian programs and never calls a source resolver.
 use super::*;
+use crate::native_scene::engine::{EnginePipelineLayoutKind, SharedPipelineCache};
 use crate::native_scene::engine_gpu::{GpuMemoryOwner, NativeGpuMemoryInventory};
 use std::{
     collections::{HashMap, HashSet},
@@ -189,6 +190,7 @@ pub struct NativeImagePageEngine {
     target_format: wgpu::TextureFormat,
     device: wgpu::Device,
     queue: wgpu::Queue,
+    shared_pipelines: Option<Arc<SharedPipelineCache>>,
     layouts: Option<NativeImageLayouts>,
     identity_mask_uniform: Option<wgpu::Buffer>,
     quad_indices: Option<wgpu::Buffer>,
@@ -212,12 +214,18 @@ impl NativeImagePageEngine {
             target_format,
             device: device.clone(),
             queue: queue.clone(),
+            shared_pipelines: None,
             layouts: None,
             identity_mask_uniform: None,
             quad_indices: None,
             samplers: HashMap::new(),
             blur_pipelines: [None, None],
         }
+    }
+    /// Attaches a shared pipeline cache so live image blur passes route through host AOT/disk
+    /// shader factories and `wgpu::PipelineCache`.
+    pub fn set_shared_pipelines(&mut self, cache: Option<Arc<SharedPipelineCache>>) {
+        self.shared_pipelines = cache;
     }
     /// Whole actual page/device/source admission before any resource publication.
     pub fn preflight(

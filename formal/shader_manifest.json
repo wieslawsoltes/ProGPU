@@ -2332,10 +2332,26 @@
         [
           0,
           2
+        ],
+        [
+          2,
+          0
+        ],
+        [
+          2,
+          1
+        ],
+        [
+          2,
+          2
+        ],
+        [
+          2,
+          3
         ]
       ],
       "maxWorkgroupInvocations": 0,
-      "entryPoints": 2,
+      "entryPoints": 4,
       "primaryLaw": "ProGpuLean.Src.ProGPUNative.Shaders.RootFiles.native_vector_gradient_box_shader_stage_std140_and_clamp"
     },
     {
@@ -2360,6 +2376,49 @@
       "maxWorkgroupInvocations": 0,
       "entryPoints": 3,
       "primaryLaw": "ProGpuLean.Src.ProGPUNative.Shaders.RootPart01.solid_box_clip_flags_roundtrip"
+    },
+    {
+      "path": "src/ProGPU.Native/Shaders/NativeVectorSolidPath.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "vector_path",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          0
+        ],
+        [
+          1,
+          1
+        ],
+        [
+          2,
+          0
+        ],
+        [
+          2,
+          1
+        ],
+        [
+          2,
+          2
+        ],
+        [
+          2,
+          3
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 4,
+      "primaryLaw": "ProGpuLean.Src.ProGPUNative.Shaders.RootFiles.native_vector_solid_path_shader_stage_std140_and_clamp"
     },
     {
       "path": "src/ProGPU.Native/Shaders/NativeVectorSolidRect.wgsl",

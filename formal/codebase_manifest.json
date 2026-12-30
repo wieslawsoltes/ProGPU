@@ -201,7 +201,7 @@
     {
       "path": "src/ProGPU.Native/Shaders",
       "domain": "shaders",
-      "fileCount": 27,
+      "fileCount": 28,
       "primaryLaw": "ProGpuLean.Src.ProGPUNative.Shaders.RootPart01.gpu_solid_box_clip_flags_offset_60"
     },
     {
