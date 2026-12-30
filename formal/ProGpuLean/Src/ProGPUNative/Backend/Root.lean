@@ -187,4 +187,27 @@ theorem stage_shader_factory_refcount_and_zero_naga_resolution (refs : Nat) (hpo
   have hgt : ¬ (refs + 1 ≤ 1) := by omega
   simp [hgt]
 
+/-- Browser bridge `device_pipeline_store` lookup key and destructor release guard
+    (`progpu_native_pipeline_cache.hpp`): stores are isolated by `(threadId, device, generation)`
+    and a superseded generation skips emitting `ReleaseResource` commands so recycled handles
+    allocated after `progpu_native_browser_bridge_reset()` are never aliased or freed. -/
+def pipelineStoreKeyMatches (t1 d1 g1 t2 d2 g2 : Nat) : Bool :=
+  decide (t1 = t2) && decide (d1 = d2) && decide (g1 = g2)
+
+def pipelineStoreReleaseCount (storedGen currentGen cachedHandles : Nat) : Nat :=
+  if storedGen = currentGen then cachedHandles else 0
+
+theorem browser_pipeline_store_generation_release_guard
+    (t1 t2 dev g1 g2 cachedHandles : Nat) :
+    (t1 ≠ t2 → pipelineStoreKeyMatches t1 dev g1 t2 dev g2 = false) ∧
+    (g1 ≠ g2 → pipelineStoreKeyMatches t1 dev g1 t1 dev g2 = false) ∧
+    (g1 ≠ g2 → pipelineStoreReleaseCount g1 g2 cachedHandles = 0) ∧
+    pipelineStoreReleaseCount g1 g1 cachedHandles = cachedHandles := by
+  unfold pipelineStoreKeyMatches pipelineStoreReleaseCount
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · intro hne; simp [hne]
+  · intro hne; simp [hne]
+  · intro hne; simp [hne]
+  · simp
+
 end ProGpuLean.Src.ProGPUNative.Backend.Root

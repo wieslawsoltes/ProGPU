@@ -336,6 +336,7 @@ struct BridgeState {
     uint32_t active_target_id = 0U;
     uint32_t command_count = 0U;
     uint32_t packet_seq = 1U;
+    uint64_t reset_generation = 0U;
     uint32_t oversized_packet_frames = 0U;
     bool async_pipelines = false;
     bool in_frame = false;
@@ -395,7 +396,7 @@ struct BridgeState {
 };
 
 BridgeState& bridge() {
-#if defined(__EMSCRIPTEN_PTHREADS__)
+#if defined(__EMSCRIPTEN_PTHREADS__) || !defined(__EMSCRIPTEN__)
     thread_local BridgeState state;
 #else
     static BridgeState state;
@@ -747,6 +748,7 @@ void progpu_native_browser_bridge_set_async_pipelines(int enabled) {
 
 void progpu_native_browser_bridge_reset(void) {
     auto& st = bridge();
+    ++st.reset_generation;
     st.async_pipelines = false;
     st.in_frame = false;
     st.slots.clear();
@@ -755,6 +757,10 @@ void progpu_native_browser_bridge_reset(void) {
     st.pending_commit_handles.clear();
     st.reset_packet();
     st.supports_compute_override = -1;
+}
+
+uint64_t progpu_native_browser_bridge_generation(void) {
+    return bridge().reset_generation;
 }
 
 int progpu_native_browser_bridge_is_ready(void) {
@@ -782,11 +788,7 @@ int progpu_native_browser_bridge_supports_compute(void) {
     if (override_val >= 0) {
         return override_val;
     }
-#if defined(__EMSCRIPTEN__)
     return progpu_browser_js_supports_compute();
-#else
-    return 1;
-#endif
 }
 
 int progpu_native_browser_bridge_copy_external_video_frame(
