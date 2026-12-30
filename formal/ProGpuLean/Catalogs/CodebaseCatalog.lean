@@ -87,7 +87,7 @@ private def cbChunk3 : List CodebaseUnit := [
   ⟨"src/ProGPU.Native/src/Mil", .sceneCompositor, 5, "ProGpuLean.Src.ProGPUNative.Mil.Root.native_mil_cache_raster_axis_bounded"⟩,
   ⟨"src/ProGPU.Native/src/Scene", .sceneCompositor, 82, "ProGpuLean.Src.ProGPUNative.Scene.Root.path_bool_flag_pack_injective"⟩,
   ⟨"src/ProGPU.Native/src/Text", .textStack, 200, "ProGpuLean.Src.ProGPUNative.Text.Bidi.reverse_range_length"⟩,
-  ⟨"src/ProGPU.Native/tests", .samplesTestsBench, 208, "ProGpuLean.Src.ProGPUNative.Tests.Root.native_tests_dawn_flags_rejects_high_bit_and_multi_fallback"⟩,
+  ⟨"src/ProGPU.Native/tests", .samplesTestsBench, 209, "ProGpuLean.Src.ProGPUNative.Tests.Root.native_tests_dawn_flags_rejects_high_bit_and_multi_fallback"⟩,
   ⟨"src/ProGPU.Rendering.Abstractions", .backendsRuntime, 4, "ProGpuLean.Src.ProGPURenderingAbstractions.Root.progpu_render_backend_kind_discriminants_valid"⟩,
   ⟨"src/ProGPU.Rendering.FerroUI", .backendsRuntime, 5, "ProGpuLean.Src.ProGPURenderingFerroUI.Root.ferro_render_backend_mapping_bijective"⟩,
   ⟨"src/ProGPU.RichText", .winuiFramework, 12, "ProGpuLean.Src.ProGPURichText.Root.richtext_span_buffer_coalesce_and_clamp_safe"⟩,

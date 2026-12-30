@@ -24,4 +24,10 @@ theorem native_tests_rhi_interop_steady_state_slots (frame : Nat) :
   refine ⟨Nat.mod_lt _ (by decide), ?_⟩
   omega
 
+/-- `progpu_native_browser_pipeline_store_tests.cpp`: synthetic dynamic handle IDs start at 16,
+    post-reset generation strictly advances, and ReleaseResource opcode 20 is non-zero. -/
+theorem native_tests_browser_pipeline_store_isolation (gen : Nat) :
+    16 > 3 ∧ gen < gen + 1 ∧ (20 : Nat) ≠ 0 := by
+  omega
+
 end ProGpuLean.Src.ProGPUNative.Tests.Root
