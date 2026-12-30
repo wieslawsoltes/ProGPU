@@ -6,7 +6,7 @@ on:
       version:
         description: NuGet package version to build.
         required: true
-        default: 0.1.0-preview.74
+        default: 0.1.0-preview.75
       publish:
         description: Build the existing version tag and publish after validation.
         required: true
@@ -840,9 +840,105 @@ jobs:
             artifacts/packages-mobile/Release/*.snupkg
           if-no-files-found: error
 
+  ferroui-runtime:
+    name: Build FerroUI Host C ABI runtime (${{ matrix.rid }})
+    needs: source
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            rid: browser-wasm
+            target: wasm32-unknown-emscripten
+          - os: ubuntu-24.04
+            rid: linux-x64
+            target: x86_64-unknown-linux-gnu
+          - os: ubuntu-24.04-arm
+            rid: linux-arm64
+            target: aarch64-unknown-linux-gnu
+          - os: macos-15
+            rid: osx-arm64
+            target: aarch64-apple-darwin
+          - os: macos-15
+            rid: osx-x64
+            target: x86_64-apple-darwin
+          - os: windows-2025
+            rid: win-x64
+            target: x86_64-pc-windows-msvc
+          - os: windows-11-arm
+            rid: win-arm64
+            target: aarch64-pc-windows-msvc
+    steps:
+      - name: Checkout FerroUI Host C ABI source (pinned)
+        uses: actions/checkout@v4
+        with:
+          repository: wieslawsoltes/FerroUI
+          ref: 3e1faf69461fee8cf6674fdd0cab647076dc389d
+          path: ferroui-src
+          submodules: recursive
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Setup .NET 10 wasm-tools Emscripten for browser-wasm
+        if: matrix.rid == 'browser-wasm'
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Install .NET 10 wasm-tools workload and expose Emscripten tools
+        if: matrix.rid == 'browser-wasm'
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet workload install wasm-tools --skip-manifest-update
+          for root in "${DOTNET_ROOT:-}" "$HOME/.dotnet" "/usr/share/dotnet"; do
+            [[ -n "$root" && -d "$root/packs" ]] || continue
+            em_dir="$(find "$root/packs" -maxdepth 4 -type d -path '*/Microsoft.NET.Runtime.Emscripten.*/tools/emscripten' 2>/dev/null | sort -r | head -n 1 || true)"
+            bin_dir="$(find "$root/packs" -maxdepth 4 -type d -path '*/Microsoft.NET.Runtime.Emscripten.*/tools/bin' 2>/dev/null | sort -r | head -n 1 || true)"
+            if [[ -n "$em_dir" ]]; then
+              echo "$em_dir" >> "$GITHUB_PATH"
+              echo "Exposed emscripten: $em_dir"
+            fi
+            if [[ -n "$bin_dir" ]]; then
+              echo "$bin_dir" >> "$GITHUB_PATH"
+              echo "Exposed llvm-ar bin: $bin_dir"
+            fi
+          done
+
+      - name: Install Linux FerroUI windowing/font dev headers
+        if: runner.os == 'Linux' && matrix.rid != 'browser-wasm'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo find /etc/apt/sources.list.d -name 'microsoft*' -delete
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libfontconfig1-dev libfreetype6-dev libx11-dev libxcb1-dev libxkbcommon-dev libwayland-dev
+
+      - name: Build and stage ferroui_host_capi (${{ matrix.rid }})
+        shell: bash
+        run: |
+          set -euo pipefail
+          py="$(command -v python3 || command -v python)"
+          "$py" ferroui-src/scripts/release/host_capi_package.py \
+            --rid "${{ matrix.rid }}" \
+            --tier lean \
+            --out "${{ github.workspace }}/artifacts/ferroui-host-capi/${{ matrix.rid }}"
+
+      - name: Upload FerroUI Host C ABI runtime (${{ matrix.rid }})
+        uses: actions/upload-artifact@v7
+        with:
+          name: progpu-ferroui-runtime-${{ matrix.rid }}
+          path: artifacts/ferroui-host-capi
+          if-no-files-found: error
+
   publish:
     name: Verify and publish complete release
-    needs: [source, portable, native-package-consumer, native-dx12-package-consumer, mobile]
+    needs: [source, portable, native-package-consumer, native-dx12-package-consumer, mobile, ferroui-runtime]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: nuget-org
@@ -894,11 +990,25 @@ jobs:
           name: progpu-avalonia-${{ env.PROGPU_PACKAGE_VERSION }}
           path: artifacts/packages-avalonia/Release
 
+      - name: Download FerroUI native runtime payloads
+        uses: actions/download-artifact@v8
+        with:
+          pattern: progpu-ferroui-runtime-*
+          path: artifacts/ferroui-host-capi
+          merge-multiple: true
+
+      - name: Pack FerroUI native runtime packages
+        run: |
+          PROGPU_FERROUI_NATIVE_STAGING=artifacts/ferroui-host-capi \
+          PROGPU_PACKAGE_OUTPUT=artifacts/packages-ferroui/Release \
+          PROGPU_FERROUI_RIDS="browser-wasm linux-x64 linux-arm64 osx-arm64 osx-x64 win-x64 win-arm64" \
+            ./eng/progpu-pack-ferroui-runtime.sh
+
       - name: Verify complete package set and dependency closure
         run: PROGPU_PACKAGE_GROUP=all ./eng/progpu-verify-packages.sh
 
       - name: Check every package and symbol upload size
-        run: python3 ./eng/progpu-verify-package-sizes.py artifacts/packages/Release artifacts/packages-avalonia/Release
+        run: python3 ./eng/progpu-verify-package-sizes.py artifacts/packages/Release artifacts/packages-avalonia/Release artifacts/packages-ferroui/Release
 
       - name: Upload complete NuGet release
         uses: actions/upload-artifact@v7
@@ -909,6 +1019,7 @@ jobs:
             artifacts/packages/Release/*.snupkg
             artifacts/packages-avalonia/Release/*.nupkg
             artifacts/packages-avalonia/Release/*.snupkg
+            artifacts/packages-ferroui/Release/*.nupkg
           if-no-files-found: error
 
       - name: Authenticate with NuGet.org Trusted Publishing (OIDC)
@@ -966,6 +1077,19 @@ jobs:
             dotnet nuget push "${package}" --api-key "${NUGET_PUSH_API_KEY}" --source https://api.nuget.org/v3/index.json --skip-duplicate
           done
 
+      - name: Publish FerroUI native runtime packages to NuGet.org
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.publish) || startsWith(github.ref, 'refs/tags/v') }}
+        shell: bash
+        env:
+          NUGET_PUSH_API_KEY: ${{ steps.nuget_auth.outputs.api_key }}
+        run: |
+          for package in artifacts/packages-ferroui/Release/*.nupkg; do
+            if [[ "${package}" == *.snupkg ]]; then
+              continue
+            fi
+            dotnet nuget push "${package}" --api-key "${NUGET_PUSH_API_KEY}" --source https://api.nuget.org/v3/index.json --skip-duplicate
+          done
+
       - name: Create GitHub Release
         if: ${{ (github.event_name == 'workflow_dispatch' && inputs.publish) || startsWith(github.ref, 'refs/tags/v') }}
         env:
@@ -980,6 +1104,7 @@ jobs:
             artifacts/packages/Release/*.snupkg \
             artifacts/packages-avalonia/Release/*.nupkg \
             artifacts/packages-avalonia/Release/*.snupkg \
+            artifacts/packages-ferroui/Release/*.nupkg \
             --repo "${GITHUB_REPOSITORY}" \
             --title "ProGPU ${{ env.PROGPU_PACKAGE_VERSION }}" \
             --generate-notes \
