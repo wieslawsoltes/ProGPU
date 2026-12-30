@@ -73,4 +73,19 @@ theorem ferroui_wasm_stub_returns_unsupported (s : LifecycleState) :
     (closeLifecycle (closeLifecycle s)).isOpen = false :=
   ⟨by decide, rfl, close_lifecycle_laws s⟩
 
+/-- `AppleStaticBootstrap` (`[DllImport("__Internal")]` on iOS/MacCatalyst) accepts the
+    static-linked `ferro_host_get_api` table iff `apiPtr ≠ 0` and `abiVersion = expectedAbi`
+    (fail-closed on null pointers or ABI version mismatches). -/
+def appleStaticBootstrapValid (apiPtr abiVersion expectedAbi : Nat) : Bool :=
+  apiPtr != 0 && abiVersion == expectedAbi
+
+theorem ferroui_apple_static_bootstrap_validates_abi_fail_closed (apiPtr abiVersion expectedAbi : Nat) :
+    (appleStaticBootstrapValid 0 abiVersion expectedAbi = false) ∧
+    (appleStaticBootstrapValid apiPtr abiVersion expectedAbi = true ↔
+      apiPtr ≠ 0 ∧ abiVersion = expectedAbi) := by
+  unfold appleStaticBootstrapValid
+  constructor
+  · simp
+  · simp [Bool.and_eq_true, bne_iff_ne]
+
 end ProGpuLean.Src.ProGPUFerroUIInterop.Root

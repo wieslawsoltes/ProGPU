@@ -26,4 +26,21 @@
       <Frameworks>Metal QuartzCore UIKit Foundation CoreGraphics CoreText</Frameworks>
     </NativeReference>
   </ItemGroup>
+  <!-- Preserve and export FerroUI Host C-ABI bootstrap symbols in mtouch-symbols.list so
+       Apple ld64 (-dead_strip -exported_symbols_list) and post-link strip retain them for
+       NativeLibrary.GetMainProgramHandle() and [DllImport("__Internal")] resolution. -->
+  <ItemGroup Condition="'$(TargetPlatformIdentifier)' == 'ios'">
+    <ReferenceNativeSymbol Include="ferro_host_get_api">
+      <SymbolType>Function</SymbolType>
+    </ReferenceNativeSymbol>
+    <ReferenceNativeSymbol Include="ferro_host_capabilities">
+      <SymbolType>Function</SymbolType>
+    </ReferenceNativeSymbol>
+    <ReferenceNativeSymbol Include="ferro_host_release_any">
+      <SymbolType>Function</SymbolType>
+    </ReferenceNativeSymbol>
+    <ReferenceNativeSymbol Include="ferro_host_last_error_utf8">
+      <SymbolType>Function</SymbolType>
+    </ReferenceNativeSymbol>
+  </ItemGroup>
 </Project>

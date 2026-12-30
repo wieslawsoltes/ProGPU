@@ -440,7 +440,18 @@ public static class FerroEventMapper
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static ProGpuModifiers MapModifiers(uint rawModifiers)
-        => (ProGpuModifiers)(rawModifiers & 0x3Fu);
+    {
+        // FerroUI C-ABI modifier bits: 1=Alt, 2=Control, 4=Shift, 8=Super/Meta, 16=CapsLock, 32=NumLock.
+        // ProGpuModifiers bits:        1=Shift, 2=Control, 4=Alt, 8=Super,      16=CapsLock, 32=NumLock.
+        ProGpuModifiers result = ProGpuModifiers.None;
+        if ((rawModifiers & 1u) != 0u) result |= ProGpuModifiers.Alt;
+        if ((rawModifiers & 2u) != 0u) result |= ProGpuModifiers.Control;
+        if ((rawModifiers & 4u) != 0u) result |= ProGpuModifiers.Shift;
+        if ((rawModifiers & 8u) != 0u) result |= ProGpuModifiers.Super;
+        if ((rawModifiers & 16u) != 0u) result |= ProGpuModifiers.CapsLock;
+        if ((rawModifiers & 32u) != 0u) result |= ProGpuModifiers.NumLock;
+        return result;
+    }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static ProGpuMouseButton MapMouseButton(int rawButton) => rawButton switch
@@ -456,19 +467,74 @@ public static class FerroEventMapper
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static ProGpuPointerDeviceKind MapPointerDeviceKind(int rawDeviceKind) => rawDeviceKind switch
     {
+        // FerroUI C-ABI InputDeviceKind: 0=Mouse, 1=Keyboard, 2=Touch, 3=Pen, 4=DragDrop.
         0 => ProGpuPointerDeviceKind.Mouse,
-        1 => ProGpuPointerDeviceKind.Touch,
-        2 => ProGpuPointerDeviceKind.Pen,
+        2 => ProGpuPointerDeviceKind.Touch,
+        3 => ProGpuPointerDeviceKind.Pen,
         _ => ProGpuPointerDeviceKind.Unknown,
     };
 
     public static ProGpuKey MapKey(int rawKey)
     {
-        var candidate = (ProGpuKey)rawKey;
-        if (Enum.IsDefined(candidate))
+        // Exact mapping from FerroUI Key enum ordinals (0..172) to ProGpuKey (GLFW-compatible codes).
+        if (rawKey >= 34 && rawKey <= 43) return (ProGpuKey)((int)ProGpuKey.D0 + (rawKey - 34));
+        if (rawKey >= 44 && rawKey <= 69) return (ProGpuKey)((int)ProGpuKey.A + (rawKey - 44));
+        if (rawKey >= 90 && rawKey <= 101) return (ProGpuKey)((int)ProGpuKey.F1 + (rawKey - 90));
+
+        return rawKey switch
         {
-            return candidate;
-        }
-        return ProGpuKey.Unknown;
+            2 => ProGpuKey.Backspace,
+            3 => ProGpuKey.Tab,
+            6 => ProGpuKey.Enter,
+            7 => ProGpuKey.Pause,
+            8 => ProGpuKey.CapsLock,
+            13 => ProGpuKey.Escape,
+            18 => ProGpuKey.Space,
+            19 => ProGpuKey.PageUp,
+            20 => ProGpuKey.PageDown,
+            21 => ProGpuKey.End,
+            22 => ProGpuKey.Home,
+            23 => ProGpuKey.Left,
+            24 => ProGpuKey.Up,
+            25 => ProGpuKey.Right,
+            26 => ProGpuKey.Down,
+            28 or 30 => ProGpuKey.PrintScreen,
+            31 => ProGpuKey.Insert,
+            32 => ProGpuKey.Delete,
+            70 => ProGpuKey.SuperLeft,
+            71 => ProGpuKey.SuperRight,
+            72 => ProGpuKey.Menu,
+            74 => ProGpuKey.D0,
+            75 => ProGpuKey.D1,
+            76 => ProGpuKey.D2,
+            77 => ProGpuKey.D3,
+            78 => ProGpuKey.D4,
+            79 => ProGpuKey.D5,
+            80 => ProGpuKey.D6,
+            81 => ProGpuKey.D7,
+            82 => ProGpuKey.D8,
+            83 => ProGpuKey.D9,
+            114 => ProGpuKey.NumLock,
+            115 => ProGpuKey.ScrollLock,
+            116 => ProGpuKey.ShiftLeft,
+            117 => ProGpuKey.ShiftRight,
+            118 => ProGpuKey.ControlLeft,
+            119 => ProGpuKey.ControlRight,
+            120 => ProGpuKey.AltLeft,
+            121 => ProGpuKey.AltRight,
+            140 => ProGpuKey.Semicolon,
+            141 => ProGpuKey.Equal,
+            142 => ProGpuKey.Comma,
+            143 => ProGpuKey.Minus,
+            144 => ProGpuKey.Period,
+            145 => ProGpuKey.Slash,
+            146 => ProGpuKey.GraveAccent,
+            149 => ProGpuKey.LeftBracket,
+            150 => ProGpuKey.Backslash,
+            151 => ProGpuKey.RightBracket,
+            152 => ProGpuKey.Apostrophe,
+            154 => ProGpuKey.Backslash,
+            _ => ProGpuKey.Unknown,
+        };
     }
 }

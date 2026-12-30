@@ -25316,6 +25316,18 @@
       "law": "ProGpuLean.Src.ProGPUBackendTests.RootFiles.ferro_host_v13_tests_abi_layout_exact"
     },
     {
+      "id": "src.pro_gpu_windowing_ferro_ui.modifier_bit_remap_and_key_map",
+      "file": "src/ProGPU.Windowing.FerroUI/FerroEventMapper.cs",
+      "law": "ProGpuLean.Src.ProGPUWindowingFerroUI.Root.ferro_event_mapper_modifier_bit_bijection_and_key_ranges",
+      "pattern": "if \\(\\(rawModifiers & 1u\\) != 0u\\) result \\|= ProGpuModifiers\\.Alt;"
+    },
+    {
+      "id": "src.pro_gpu_ferro_ui_interop.apple_static_bootstrap_internal_pinvoke",
+      "file": "src/ProGPU.FerroUI.Interop/FerroHostNative.cs",
+      "pattern": "internal static class AppleStaticBootstrap",
+      "law": "ProGpuLean.Src.ProGPUFerroUIInterop.Root.ferroui_apple_static_bootstrap_validates_abi_fail_closed"
+    },
+    {
       "id": "bindings.progpu_native_sys.wgpu_passthrough_feature",
       "file": "bindings/rust/progpu-native-sys/headers/wgpu.h",
       "pattern": "WGPUNativeFeature_PassthroughShaders = 0x00030041",
