@@ -72,6 +72,9 @@ void progpu_native_browser_bridge_set_async_pipelines(int enabled);
 /* Resets bridge state (e.g., after WebGPU device loss / recovery). */
 void progpu_native_browser_bridge_reset(void);
 
+/* Returns the monotonic per-thread reset generation (incremented on bridge reset). */
+uint64_t progpu_native_browser_bridge_generation(void);
+
 /* Returns non-zero if the browser JS WebGPU bridge has initialized `navigator.gpu` device. */
 int progpu_native_browser_bridge_is_ready(void);
 

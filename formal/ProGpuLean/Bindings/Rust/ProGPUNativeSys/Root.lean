@@ -71,4 +71,17 @@ theorem gaming_abi_constants_and_capabilities_disjoint :
     60 < 64 := by
   decide
 
+def browserBridgeLifecycleSymbols : List String := [
+  "progpu_native_browser_bridge_flush",
+  "progpu_native_browser_bridge_set_async_pipelines",
+  "progpu_native_browser_bridge_reset",
+  "progpu_native_browser_bridge_generation",
+  "progpu_native_browser_bridge_is_ready"
+]
+
+theorem browser_bridge_generation_ffi_symbol_distinct :
+    browserBridgeLifecycleSymbols.length = 5 ∧
+    browserBridgeLifecycleSymbols.Pairwise (· ≠ ·) := by
+  decide
+
 end ProGpuLean.Bindings.Rust.ProGPUNativeSys.Root

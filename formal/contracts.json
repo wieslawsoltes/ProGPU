@@ -25314,6 +25314,42 @@
       "file": "src/ProGPU.Backend.Tests/FerroHostV13Tests.cs",
       "pattern": "public sealed class FerroHostV13Tests",
       "law": "ProGpuLean.Src.ProGPUBackendTests.RootFiles.ferro_host_v13_tests_abi_layout_exact"
+    },
+    {
+      "id": "src.browser.browser_progpu_native_browser_bridge_generation",
+      "file": "src/ProGPU.Native/browser/Bridge/progpu_native_browser_bridge.cpp",
+      "pattern": "uint64_t progpu_native_browser_bridge_generation\\(void\\)",
+      "law": "ProGpuLean.Src.ProGPUNative.Browser.Bridge.browser_bridge_generation_monotonic_and_isolated"
+    },
+    {
+      "id": "src.backend.backend_progpu_native_pipeline_cache_browser_isolation",
+      "file": "src/ProGPU.Native/src/Backend/progpu_native_pipeline_cache.hpp",
+      "pattern": "if \\(bridge_generation_ != progpu_native_browser_bridge_generation\\(\\)\\)",
+      "law": "ProGpuLean.Src.ProGPUNative.Backend.Root.browser_pipeline_store_generation_release_guard"
+    },
+    {
+      "id": "bindings.rust_progpu_native_sys.browser_bridge_generation",
+      "file": "bindings/rust/progpu-native-sys/src/browser.rs",
+      "pattern": "pub fn progpu_native_browser_bridge_generation\\(\\) -> u64;",
+      "law": "ProGpuLean.Bindings.Rust.ProGPUNativeSys.Root.browser_bridge_generation_ffi_symbol_distinct"
+    },
+    {
+      "id": "src.pro_gpu_native.tests.browser_pipeline_store_tests",
+      "file": "src/ProGPU.Native/tests/progpu_native_browser_pipeline_store_tests.cpp",
+      "pattern": "test_reset_generation_prevents_stale_handle_release",
+      "law": "ProGpuLean.Src.ProGPUNative.Tests.Root.native_tests_browser_pipeline_store_isolation"
+    },
+    {
+      "id": "src.pro_gpu_native.cmake.browser_pipeline_store_tests",
+      "file": "src/ProGPU.Native/CMakeLists.txt",
+      "pattern": "add_executable\\(progpu_native_browser_pipeline_store_tests",
+      "law": "ProGpuLean.Src.ProGPUNative.Tests.Root.native_tests_browser_pipeline_store_isolation"
+    },
+    {
+      "id": "src.pro_gpu_native.include.browser_engine_recreate_abi",
+      "file": "src/ProGPU.Native/include/progpu_native_browser.h",
+      "pattern": "PROGPU_NATIVE_API progpu_native_status progpu_native_browser_engine_recreate\\(",
+      "law": "ProGpuLean.Api.NativeCoreCApi.native_browser_adapter_recreate_lifecycle"
     }
   ]
 }

@@ -2489,6 +2489,27 @@ if(BUILD_TESTING AND NOT EMSCRIPTEN)
     add_test(NAME progpu_native_process_synchronization_tests COMMAND progpu_native_process_synchronization_tests)
     set_tests_properties(progpu_native_process_synchronization_tests PROPERTIES TIMEOUT 60)
 
+    add_executable(progpu_native_browser_pipeline_store_tests
+        tests/progpu_native_browser_pipeline_store_tests.cpp
+        browser/Bridge/progpu_native_browser_bridge.cpp)
+    target_compile_features(progpu_native_browser_pipeline_store_tests PRIVATE cxx_std_20)
+    target_compile_definitions(progpu_native_browser_pipeline_store_tests PRIVATE
+        PROGPU_NATIVE_BUILD=1
+        PROGPU_NATIVE_DAWN_ABI=1
+        PROGPU_NATIVE_BROWSER=1
+        PROGPU_NATIVE_BROWSER_BRIDGE=1)
+    target_include_directories(progpu_native_browser_pipeline_store_tests PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Backend"
+        "${CMAKE_CURRENT_SOURCE_DIR}/browser/Bridge")
+    target_include_directories(progpu_native_browser_pipeline_store_tests SYSTEM PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/../../bindings/rust/progpu-native-sys/headers")
+    target_link_libraries(progpu_native_browser_pipeline_store_tests PRIVATE Threads::Threads)
+    progpu_native_enable_warnings(progpu_native_browser_pipeline_store_tests)
+    progpu_native_enable_sanitizers(progpu_native_browser_pipeline_store_tests)
+    add_test(NAME progpu_native_browser_pipeline_store_tests COMMAND progpu_native_browser_pipeline_store_tests)
+    set_tests_properties(progpu_native_browser_pipeline_store_tests PROPERTIES TIMEOUT 60)
+
     add_executable(progpu_native_direct2d_header_tests
         tests/progpu_native_direct2d_header_tests.cpp)
     target_compile_features(

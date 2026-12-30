@@ -2,6 +2,9 @@
 
 #include "progpu_native_pipeline_key.hpp"
 #include "progpu_webgpu_compat.hpp"
+#if defined(PROGPU_NATIVE_BROWSER_BRIDGE)
+#include "progpu_native_browser_bridge.h"
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -202,6 +205,9 @@ public:
 
     device_pipeline_store(WGPUDevice device, const webgpu::dispatch& dispatch) noexcept
         : device_(device), dispatch_(dispatch) {
+#if defined(PROGPU_NATIVE_BROWSER_BRIDGE)
+        bridge_generation_ = progpu_native_browser_bridge_generation();
+#endif
         dispatch_.counters = nullptr;
         dispatch_.store = nullptr;
         const webgpu::dispatch_scope scope(&dispatch_);
@@ -213,6 +219,13 @@ public:
 
     ~device_pipeline_store() {
         stop_prewarm();
+#if defined(PROGPU_NATIVE_BROWSER_BRIDGE)
+        // After a browser bridge reset, handle IDs restart at kFirstDynamicHandle; releasing
+        // handles cached from a superseded generation would alias and destroy fresh resources.
+        if (bridge_generation_ != progpu_native_browser_bridge_generation()) {
+            return;
+        }
+#endif
         const webgpu::dispatch_scope scope(&dispatch_);
         for (auto& entry : render_) {
             wgpuRenderPipelineRelease(entry.pipeline);
@@ -233,6 +246,38 @@ public:
     // The store of a device: the one its engines already share, or a new one.
     static std::shared_ptr<device_pipeline_store> acquire(
         WGPUDevice device, const webgpu::dispatch& dispatch) noexcept {
+#if defined(PROGPU_NATIVE_BROWSER_BRIDGE)
+        // The browser binary bridge keeps per-thread handle tables behind a constant synthetic
+        // WGPUDevice handle and resets handle IDs on device loss. Isolate stores per thread and
+        // per bridge reset generation so engines never share cross-thread or stale handle IDs.
+        struct browser_registry_entry final {
+            WGPUDevice device = nullptr;
+            std::uint64_t generation = 0U;
+            std::weak_ptr<device_pipeline_store> store;
+        };
+#if defined(__EMSCRIPTEN_PTHREADS__) || !defined(__EMSCRIPTEN__)
+        thread_local std::vector<browser_registry_entry> registry;
+#else
+        static std::vector<browser_registry_entry> registry;
+#endif
+        const std::uint64_t generation = progpu_native_browser_bridge_generation();
+        try {
+            for (auto entry = registry.begin(); entry != registry.end();) {
+                if (entry->store.expired()) {
+                    entry = registry.erase(entry);
+                } else if (entry->device == device && entry->generation == generation) {
+                    return entry->store.lock();
+                } else {
+                    ++entry;
+                }
+            }
+            auto created = std::make_shared<device_pipeline_store>(device, dispatch);
+            registry.push_back(browser_registry_entry{device, generation, created});
+            return created;
+        } catch (...) {
+            return {};
+        }
+#else
         static std::mutex registry_mutex;
         static std::vector<std::pair<WGPUDevice, std::weak_ptr<device_pipeline_store>>> registry;
         const std::lock_guard lock(registry_mutex);
@@ -252,6 +297,7 @@ public:
         } catch (...) {
             return {};
         }
+#endif
     }
 
     WGPURenderPipeline render(
@@ -553,6 +599,9 @@ private:
     static constexpr std::size_t prewarm_stack_bytes = 16U * 1024U * 1024U;
 
     WGPUDevice device_ = nullptr;
+#if defined(PROGPU_NATIVE_BROWSER_BRIDGE)
+    std::uint64_t bridge_generation_ = 0U;
+#endif
     webgpu::dispatch dispatch_{};
     std::mutex mutex_;
     std::condition_variable changed_;
