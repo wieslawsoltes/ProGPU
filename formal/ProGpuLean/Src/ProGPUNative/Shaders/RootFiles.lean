@@ -98,4 +98,17 @@ theorem native_path_raster_fallback_shader_channel_clamp_bounds (x y : Int) (hxy
     ProGpuLean.Core.Models.FileInvariants.clampInt 0 10000 x ≤ ProGpuLean.Core.Models.FileInvariants.clampInt 0 10000 y :=
   ⟨ProGpuLean.Core.Models.FileInvariants.clamp_int_bounds (by omega), ProGpuLean.Core.Models.FileInvariants.clamp_int_idempotent (by omega), ProGpuLean.Core.Models.FileInvariants.clamp_int_mono (by omega) hxy⟩
 
+/-- Fixed-point (scale `S = 255`) straight-alpha SrcOver blend:
+    `outC = (srcC * srcA + dstC * (S - srcA)) / S`, `outA = (srcA * S + dstA * (S - srcA)) / S`. -/
+def srcOverStraight255 (srcC srcA dstC dstA : Nat) : Nat × Nat :=
+  ((srcC * srcA + dstC * (255 - srcA)) / 255, (srcA * 255 + dstA * (255 - srcA)) / 255)
+
+/-- `NativeVectorGradientBox.wgsl` / `NativeVectorSolidPath.wgsl` (#688): replacing early `discard`
+    with `return vec4<f32>(0.0)` under depthless alpha blending preserves every destination color
+    and alpha channel identically (`srcA = 0` is an exact identity element of SrcOver). -/
+theorem native_vector_zero_alpha_return_preserves_dst (dstC dstA : Nat) :
+    srcOverStraight255 0 0 dstC dstA = (dstC, dstA) := by
+  unfold srcOverStraight255
+  simp
+
 end ProGpuLean.Src.ProGPUNative.Shaders.RootFiles

@@ -4969,6 +4969,7 @@ pub const WGPUNativeFeature_ShaderDrawIndex: WGPUNativeFeature = 196669;
 pub const WGPUNativeFeature_AccelerationStructureBindingArray: WGPUNativeFeature = 196670;
 pub const WGPUNativeFeature_MemoryDecorationCoherent: WGPUNativeFeature = 196671;
 pub const WGPUNativeFeature_MemoryDecorationVolatile: WGPUNativeFeature = 196672;
+pub const WGPUNativeFeature_PassthroughShaders: WGPUNativeFeature = 196673;
 pub const WGPUNativeFeature_Force32: WGPUNativeFeature = 2147483647;
 pub type WGPUNativeFeature = ::core::ffi::c_uint;
 pub const WGPULogLevel_Off: WGPULogLevel = 0;
@@ -5758,6 +5759,18 @@ unsafe extern "C" {
         device: WGPUDevice,
         descriptor: *const WGPUShaderModuleDescriptor,
         runtimeChecks: WGPUShaderRuntimeChecks,
+    ) -> WGPUShaderModule;
+}
+unsafe extern "C" {
+    pub fn wgpuDeviceCreateShaderModuleDxbcPassthrough(
+        device: WGPUDevice,
+        label: WGPUStringView,
+        entryPoint: WGPUStringView,
+        workgroupSizeX: u32,
+        workgroupSizeY: u32,
+        workgroupSizeZ: u32,
+        dxbcData: *const u8,
+        dxbcSize: usize,
     ) -> WGPUShaderModule;
 }
 unsafe extern "C" {

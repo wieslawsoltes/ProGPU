@@ -437,7 +437,7 @@ fn gradient_box_fs(input: VertexOutput, maskAlpha: f32) -> vec4<f32> {
         shapeAlpha = select(antialiasedAlpha, aliasedAlpha, aliasedEdge);
     }
     if (shapeAlpha <= 0.0) {
-        discard;
+        return vec4<f32>(0.0);
     }
 
     let brush = brushes[u32(round(input.brushIndex))];
@@ -518,7 +518,7 @@ fn fs_gradient_box_masked(input: VertexOutput) -> @location(0) vec4<f32> {
     let maskAlpha = sample_mask_alpha(input.position.xy);
     let color = gradient_box_fs(input, maskAlpha);
     if (maskAlpha <= 0.0) {
-        discard;
+        return vec4<f32>(0.0);
     }
     return color;
 }
@@ -529,7 +529,7 @@ fn fs_gradient_box_chain(input: VertexOutput) -> @location(0) vec4<f32> {
         sample_mask_chain_alpha(input.position.xy);
     let color = gradient_box_fs(input, maskAlpha);
     if (maskAlpha <= 0.0) {
-        discard;
+        return vec4<f32>(0.0);
     }
     return color;
 }

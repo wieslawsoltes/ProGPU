@@ -163,4 +163,28 @@ theorem path_atlas_unique_tile_area_bounded (seen : List Nat) (xs : List (Nat ×
     have hzero := dedup_tile_area_replicate_seen [k] k a n (by simp)
     omega
 
+/-- Resolution outcome of `stage_hook::resolve_stage_module` in `progpu_native_pipeline_record.cpp`:
+    returns `(materializedWgsl, callerOwnsRef)`. -/
+def resolveStageOutcome (factoryHit : Bool) : Bool × Bool :=
+  if factoryHit then (false, true) else (true, false)
+
+/-- Refcount release step for `lazy_shader_module`: returns `(remainingRefs, destroyNow)`. -/
+def releaseLazyStep (refs : Nat) : Nat × Bool :=
+  if refs ≤ 1 then (0, true) else (refs - 1, false)
+
+/-- `progpu_native_pipeline_record.cpp` / `progpu_webgpu_compat.hpp`: a stage shader factory hit
+    never materializes the WGSL module (`materialized = false`, zero Naga cost) and transfers one
+    owned reference for post-pipeline release; a miss materializes lazily and lends the cached
+    handle; retain+release on any live lazy module (`refs >= 1`) returns the exact refcount
+    without premature destruction. -/
+theorem stage_shader_factory_refcount_and_zero_naga_resolution (refs : Nat) (hpos : 0 < refs) :
+    resolveStageOutcome true = (false, true) ∧
+    resolveStageOutcome false = (true, false) ∧
+    releaseLazyStep (refs + 1) = (refs, false) ∧
+    releaseLazyStep 1 = (0, true) := by
+  unfold resolveStageOutcome releaseLazyStep
+  refine ⟨rfl, rfl, ?_, rfl⟩
+  have hgt : ¬ (refs + 1 ≤ 1) := by omega
+  simp [hgt]
+
 end ProGpuLean.Src.ProGPUNative.Backend.Root

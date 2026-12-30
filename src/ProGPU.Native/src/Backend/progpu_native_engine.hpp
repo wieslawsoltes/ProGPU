@@ -760,9 +760,14 @@ struct progpu_native_engine {
     WGPURenderPipeline borrowed_analytic_pipeline = nullptr;
     WGPURenderPipeline analytic_pipeline = nullptr;
     WGPURenderPipeline analytic_masked_pipeline = nullptr;
-    // The unmasked solid-box, gradient-box, and opaque fill programs of semantic analytic draws.
+    // The solid-box, gradient-box, solid-path, and opaque fill programs of semantic analytic/path draws.
     WGPURenderPipeline analytic_solid_box_pipeline = nullptr;
     WGPURenderPipeline analytic_gradient_box_pipeline = nullptr;
+    WGPURenderPipeline analytic_gradient_box_masked_pipeline = nullptr;
+    WGPURenderPipeline analytic_gradient_box_chain_pipeline = nullptr;
+    WGPURenderPipeline analytic_solid_path_pipeline = nullptr;
+    WGPURenderPipeline analytic_solid_path_masked_pipeline = nullptr;
+    WGPURenderPipeline analytic_solid_path_chain_pipeline = nullptr;
     WGPURenderPipeline analytic_opaque_pipeline = nullptr;
     WGPURenderPipeline analytic_mask_chain_pipeline = nullptr;
     WGPURenderPipeline analytic_brush_mask_pipeline = nullptr;
@@ -777,6 +782,7 @@ struct progpu_native_engine {
     WGPUShaderModule solid_rect_shader = nullptr;
     WGPUShaderModule solid_box_family_shader = nullptr;
     WGPUShaderModule gradient_box_shader = nullptr;
+    WGPUShaderModule solid_path_shader = nullptr;
     WGPUShaderModule image_unmasked_shader = nullptr;
     WGPUBindGroupLayout native_fast_uniform_layout = nullptr;
     WGPUBindGroupLayout native_text_clip_uniform_layout = nullptr;
@@ -3609,6 +3615,21 @@ struct progpu_native_engine {
         if (analytic_gradient_box_pipeline != nullptr) {
             wgpuRenderPipelineRelease(analytic_gradient_box_pipeline);
         }
+        if (analytic_gradient_box_masked_pipeline != nullptr) {
+            wgpuRenderPipelineRelease(analytic_gradient_box_masked_pipeline);
+        }
+        if (analytic_gradient_box_chain_pipeline != nullptr) {
+            wgpuRenderPipelineRelease(analytic_gradient_box_chain_pipeline);
+        }
+        if (analytic_solid_path_pipeline != nullptr) {
+            wgpuRenderPipelineRelease(analytic_solid_path_pipeline);
+        }
+        if (analytic_solid_path_masked_pipeline != nullptr) {
+            wgpuRenderPipelineRelease(analytic_solid_path_masked_pipeline);
+        }
+        if (analytic_solid_path_chain_pipeline != nullptr) {
+            wgpuRenderPipelineRelease(analytic_solid_path_chain_pipeline);
+        }
         if (analytic_opaque_pipeline != nullptr) {
             wgpuRenderPipelineRelease(analytic_opaque_pipeline);
         }
@@ -3677,6 +3698,9 @@ struct progpu_native_engine {
         }
         if (gradient_box_shader != nullptr) {
             wgpuShaderModuleRelease(gradient_box_shader);
+        }
+        if (solid_path_shader != nullptr) {
+            wgpuShaderModuleRelease(solid_path_shader);
         }
         if (image_unmasked_shader != nullptr) {
             wgpuShaderModuleRelease(image_unmasked_shader);

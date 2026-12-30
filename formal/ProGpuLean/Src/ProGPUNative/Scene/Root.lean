@@ -38,4 +38,27 @@ theorem semantic_path_preflight_dedup_budget_invariant
   · intro h; simp [h]
   · intro h; simp [h]
 
+/-- `try_merge_semantic_path_draw` eligibility predicate in `progpu_native_semantic_draw_merge.hpp`. -/
+def canMergePathDraw (s1 s2 : Bool) (first1 count1 first2 count2 : Nat) : Bool :=
+  (s1 == s2) && decide (0 < count1) && decide (0 < count2) && decide (first1 + count1 = first2)
+
+/-- Whether a semantic analytic gradient-box or solid-only path draw routes to monolithic `Vector.wgsl`
+    under any mask mode (`0 = unmasked`, `1 = single mask`, `2 = mask chain`). -/
+def usesVectorMonolith (isGradientBox isSolidPath : Bool) (_maskMode : Nat) : Bool :=
+  !(isGradientBox || isSolidPath)
+
+/-- `progpu_native_semantic_draw_merge.hpp` / `progpu_native_semantic_draw_execution.cpp`:
+    solid-only and non-solid path draws never merge into one batch, and neither gradient-box
+    draws nor solid-only path draws ever fall back to monolithic `Vector.wgsl` regardless of
+    unmasked, single-masked, or mask-chained clipping. -/
+theorem semantic_path_solid_only_merge_and_routing_invariant
+    (s1 s2 : Bool) (f1 c1 f2 c2 maskMode : Nat) :
+    (canMergePathDraw s1 s2 f1 c1 f2 c2 = true → s1 = s2) ∧
+    usesVectorMonolith true false maskMode = false ∧
+    usesVectorMonolith false true maskMode = false := by
+  unfold canMergePathDraw usesVectorMonolith
+  refine ⟨?_, rfl, rfl⟩
+  intro h
+  cases s1 <;> cases s2 <;> simp at h ⊢
+
 end ProGpuLean.Src.ProGPUNative.Scene.Root

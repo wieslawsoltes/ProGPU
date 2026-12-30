@@ -273,7 +273,7 @@ fn solid_path_fs(input: VertexOutput, maskAlpha: f32) -> vec4<f32> {
     let selectedCoverage = select(pow(max(coverage, 0.0), coverageGamma), coverage, coverageGamma == 1.0);
     let shapeAlpha = select(selectedCoverage, select(0.0, 1.0, coverage >= 0.5), aliasedEdge);
     if (shapeAlpha <= 0.0) {
-        discard;
+        return vec4<f32>(0.0);
     }
     let opacity = brushes[u32(round(input.brushIndex))].opacity;
     return vec4<f32>(input.color.rgb, input.color.a * opacity * shapeAlpha * maskAlpha);
@@ -289,7 +289,7 @@ fn fs_solid_path_masked(input: VertexOutput) -> @location(0) vec4<f32> {
     let maskAlpha = sample_mask_alpha(input.position.xy);
     let color = solid_path_fs(input, maskAlpha);
     if (maskAlpha <= 0.0) {
-        discard;
+        return vec4<f32>(0.0);
     }
     return color;
 }
@@ -300,7 +300,7 @@ fn fs_solid_path_chain(input: VertexOutput) -> @location(0) vec4<f32> {
         sample_mask_chain_alpha(input.position.xy);
     let color = solid_path_fs(input, maskAlpha);
     if (maskAlpha <= 0.0) {
-        discard;
+        return vec4<f32>(0.0);
     }
     return color;
 }

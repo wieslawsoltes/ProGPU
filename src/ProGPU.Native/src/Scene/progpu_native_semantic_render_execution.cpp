@@ -4815,6 +4815,7 @@ progpu_native_status render_scene(
                     }
                     compiled_boolean_nodes.push_back(node);
                 }
+                bool all_solid = true;
                 for (std::size_t path_index = 0U;
                      path_index < path_count;
                      ++path_index) {
@@ -4836,6 +4837,10 @@ progpu_native_status render_scene(
                         return engine->fail(
                             PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
                             "A validated semantic path brush map could not be resolved.");
+                    }
+                    if (brush != nullptr &&
+                        brush->type != PROGPU_NATIVE_SCENE_BRUSH_SOLID) {
+                        all_solid = false;
                     }
                     const bool per_point_guidelines =
                         state_cursor.has_per_point_guidelines(target_state);
@@ -4936,7 +4941,8 @@ progpu_native_status render_scene(
                 }
                 compiled_draws.push_back({
                     static_cast<std::uint32_t>(path_start * 6U),
-                    static_cast<std::uint32_t>(path_count * 6U)});
+                    static_cast<std::uint32_t>(path_count * 6U),
+                    all_solid});
                 compiled_draw_fast_kind.push_back(0U);
                 compiled_draw_fast_index.push_back(0U);
             }

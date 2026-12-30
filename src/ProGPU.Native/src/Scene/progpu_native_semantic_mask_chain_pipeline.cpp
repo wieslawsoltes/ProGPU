@@ -1,4 +1,6 @@
 #include "progpu_native_frame_execution_common.hpp"
+#include "NativeVectorGradientBoxWgsl.generated.hpp"
+#include "NativeVectorSolidPathWgsl.generated.hpp"
 
 namespace {
 
@@ -48,7 +50,8 @@ WGPURenderPipeline create_chain_pipeline(
     WGPUVertexStepMode step_mode,
     const char* fragment_entry,
     const char* label,
-    bool premultiplied_output = false) {
+    bool premultiplied_output = false,
+    const char* vertex_entry = "vs_main") {
     WGPUPipelineLayoutDescriptor layout_descriptor{};
     layout_descriptor.label = progpu::native::webgpu::string_view(label);
     layout_descriptor.bindGroupLayoutCount = layout_count;
@@ -68,7 +71,7 @@ WGPURenderPipeline create_chain_pipeline(
     WGPUVertexState vertex_state{};
     vertex_state.module = shader;
     vertex_state.entryPoint =
-        progpu::native::webgpu::string_view("vs_main");
+        progpu::native::webgpu::string_view(vertex_entry);
     vertex_state.bufferCount = 1U;
     vertex_state.buffers = &vertex_layout;
 
@@ -294,6 +297,116 @@ WGPUBindGroup create_semantic_mask_chain_bind_group(
 
 bool create_semantic_vector_mask_chain_pipeline(progpu_native_engine& engine) {
     return create_vector_chain_pipeline(engine);
+}
+
+bool create_analytic_gradient_box_chain_pipeline(progpu_native_engine& engine) {
+    if (engine.analytic_gradient_box_chain_pipeline != nullptr) {
+        return true;
+    }
+    if (!create_analytic_resources(engine) ||
+        !create_layer_mask_binding_resources(engine) ||
+        !create_chain_layouts(engine)) {
+        return false;
+    }
+    if (engine.gradient_box_shader == nullptr) {
+        progpu::native::webgpu::wgsl_source wgsl(
+            progpu::native::generated::native_vector_gradient_box_wgsl,
+            progpu::native::generated::native_vector_gradient_box_wgsl_size);
+        WGPUShaderModuleDescriptor shader_descriptor{};
+        shader_descriptor.nextInChain = wgsl.chain();
+        shader_descriptor.label = progpu::native::webgpu::string_view(
+            "ProGPU NativeVectorGradientBox.wgsl");
+        engine.gradient_box_shader = wgpuDeviceCreateShaderModule(
+            engine.device,
+            &shader_descriptor);
+        if (engine.gradient_box_shader == nullptr) {
+            return false;
+        }
+    }
+    const std::array<WGPUBindGroupLayout, 3U> layouts{{
+        engine.analytic_uniform_layout,
+        engine.analytic_atlas_layout,
+        engine.semantic_mask_chain_layout
+    }};
+    const std::array<WGPUVertexAttribute, 8U> attributes{{
+        progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Float32x2, 0U, 0U),
+        progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Float32x4, 8U, 1U),
+        progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Float32x2, 24U, 2U),
+        progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Float32, 32U, 3U),
+        progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Float32x2, 36U, 4U),
+        progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Float32, 44U, 5U),
+        progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Float32, 48U, 6U),
+        progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Float32, 52U, 7U)
+    }};
+    engine.analytic_gradient_box_chain_pipeline = create_chain_pipeline(
+        engine,
+        engine.gradient_box_shader,
+        layouts.data(),
+        layouts.size(),
+        attributes.data(),
+        attributes.size(),
+        sizeof(progpu::native::vector_vertex),
+        WGPUVertexStepMode_Vertex,
+        "fs_gradient_box_chain",
+        "ProGPU native bounded analytic mask-chain gradient-box pipeline",
+        false,
+        "vs_gradient_box");
+    return engine.analytic_gradient_box_chain_pipeline != nullptr;
+}
+
+bool create_analytic_solid_path_chain_pipeline(progpu_native_engine& engine) {
+    if (engine.analytic_solid_path_chain_pipeline != nullptr) {
+        return true;
+    }
+    if (!create_analytic_resources(engine) ||
+        !create_layer_mask_binding_resources(engine) ||
+        !create_chain_layouts(engine)) {
+        return false;
+    }
+    if (engine.solid_path_shader == nullptr) {
+        progpu::native::webgpu::wgsl_source wgsl(
+            progpu::native::generated::native_vector_solid_path_wgsl,
+            progpu::native::generated::native_vector_solid_path_wgsl_size);
+        WGPUShaderModuleDescriptor shader_descriptor{};
+        shader_descriptor.nextInChain = wgsl.chain();
+        shader_descriptor.label = progpu::native::webgpu::string_view(
+            "ProGPU NativeVectorSolidPath.wgsl");
+        engine.solid_path_shader = wgpuDeviceCreateShaderModule(
+            engine.device,
+            &shader_descriptor);
+        if (engine.solid_path_shader == nullptr) {
+            return false;
+        }
+    }
+    const std::array<WGPUBindGroupLayout, 3U> layouts{{
+        engine.analytic_uniform_layout,
+        engine.analytic_atlas_layout,
+        engine.semantic_mask_chain_layout
+    }};
+    const std::array<WGPUVertexAttribute, 8U> attributes{{
+        progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Float32x2, 0U, 0U),
+        progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Float32x4, 8U, 1U),
+        progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Float32x2, 24U, 2U),
+        progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Float32, 32U, 3U),
+        progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Float32x2, 36U, 4U),
+        progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Float32, 44U, 5U),
+        progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Float32, 48U, 6U),
+        progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Float32, 52U, 7U)
+    }};
+    engine.analytic_solid_path_chain_pipeline = create_chain_pipeline(
+        engine,
+        engine.solid_path_shader,
+        layouts.data(),
+        layouts.size(),
+        attributes.data(),
+        attributes.size(),
+        sizeof(progpu::native::vector_vertex),
+        WGPUVertexStepMode_Vertex,
+        "fs_solid_path_chain",
+        "ProGPU native bounded analytic mask-chain solid-path pipeline",
+        false,
+        "vs_solid_path");
+    return engine.analytic_solid_path_chain_pipeline != nullptr;
 }
 
 bool create_semantic_text_mask_chain_pipeline(progpu_native_engine& engine) {

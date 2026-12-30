@@ -59,12 +59,14 @@ inline bool try_merge_semantic_analytic_draw(
 struct semantic_path_draw {
     std::uint32_t first_index = 0U;
     std::uint32_t index_count = 0U;
+    bool solid_only = false;
 };
 
 inline bool try_merge_semantic_path_draw(
     semantic_path_draw& retained,
     const semantic_path_draw& next) noexcept {
-    if (retained.index_count == 0U || next.index_count == 0U ||
+    if (retained.solid_only != next.solid_only ||
+        retained.index_count == 0U || next.index_count == 0U ||
         retained.index_count >
             std::numeric_limits<std::uint32_t>::max() - next.index_count ||
         retained.first_index + retained.index_count != next.first_index) {

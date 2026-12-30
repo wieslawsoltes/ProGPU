@@ -750,6 +750,13 @@ typedef enum WGPUNativeFeature
      * This is a native only feature.
      */
     WGPUNativeFeature_MemoryDecorationVolatile = 0x00030040,
+    /**
+     * Enables creation of precompiled backend-native passthrough shader modules
+     * (e.g. DX12 SM 5.1 DXBC / DXIL via @ref wgpuDeviceCreateShaderModuleDxbcPassthrough).
+     *
+     * This is a native only feature.
+     */
+    WGPUNativeFeature_PassthroughShaders = 0x00030041,
 
     WGPUNativeFeature_Force32 = 0x7FFFFFFF
 } WGPUNativeFeature;
@@ -1543,6 +1550,21 @@ extern "C"
     void wgpuCommandEncoderClearTexture(WGPUCommandEncoder commandEncoder, WGPUTexture texture, WGPUImageSubresourceRange const * range);
 
     WGPUShaderModule wgpuDeviceCreateShaderModuleTrusted(WGPUDevice device, WGPUShaderModuleDescriptor const * descriptor, WGPUShaderRuntimeChecks runtimeChecks);
+
+/**
+ * Creates a precompiled Direct3D 12 DXBC / DXIL passthrough shader module for a single stage
+ * entry point when @ref WGPUNativeFeature_PassthroughShaders is enabled on the device.
+ * Returns NULL on failure or when passthrough shaders are unsupported.
+ */
+WGPU_EXPORT WGPUShaderModule wgpuDeviceCreateShaderModuleDxbcPassthrough(
+    WGPUDevice device,
+    WGPUStringView label,
+    WGPUStringView entryPoint,
+    uint32_t workgroupSizeX,
+    uint32_t workgroupSizeY,
+    uint32_t workgroupSizeZ,
+    uint8_t const * dxbcData,
+    size_t dxbcSize);
 
 /**
  * Native-object interop (FerroUI/wgpu-native, branch progpu/wgpu-30).
