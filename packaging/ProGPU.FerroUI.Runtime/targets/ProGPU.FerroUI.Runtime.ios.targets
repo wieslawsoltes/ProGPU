@@ -1,0 +1,29 @@
+<Project>
+  <PropertyGroup Condition="'$(TargetPlatformIdentifier)' == 'ios' And '$(ProGpuFerroUiIosNativeRoot)' == ''">
+    <ProGpuFerroUiIosNativeRoot>$(MSBuildThisFileDirectory)..\runtimes</ProGpuFerroUiIosNativeRoot>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(TargetPlatformIdentifier)' == 'ios' And Exists('$(ProGpuFerroUiIosNativeRoot)\ios\native\ferroui_host_capi.xcframework')">
+    <NativeReference Include="$(ProGpuFerroUiIosNativeRoot)\ios\native\ferroui_host_capi.xcframework">
+      <Kind>Static</Kind>
+      <ForceLoad>true</ForceLoad>
+      <SmartLink>false</SmartLink>
+      <Frameworks>Metal QuartzCore UIKit Foundation CoreGraphics CoreText</Frameworks>
+    </NativeReference>
+  </ItemGroup>
+  <ItemGroup Condition="'$(TargetPlatformIdentifier)' == 'ios' And !Exists('$(ProGpuFerroUiIosNativeRoot)\ios\native\ferroui_host_capi.xcframework') And '$(RuntimeIdentifier)' == 'ios-arm64' And Exists('$(ProGpuFerroUiIosNativeRoot)\ios-arm64\native\libferroui_host_capi.a')">
+    <NativeReference Include="$(ProGpuFerroUiIosNativeRoot)\ios-arm64\native\libferroui_host_capi.a">
+      <Kind>Static</Kind>
+      <ForceLoad>true</ForceLoad>
+      <SmartLink>false</SmartLink>
+      <Frameworks>Metal QuartzCore UIKit Foundation CoreGraphics CoreText</Frameworks>
+    </NativeReference>
+  </ItemGroup>
+  <ItemGroup Condition="'$(TargetPlatformIdentifier)' == 'ios' And !Exists('$(ProGpuFerroUiIosNativeRoot)\ios\native\ferroui_host_capi.xcframework') And '$(RuntimeIdentifier)' == 'iossimulator-arm64' And Exists('$(ProGpuFerroUiIosNativeRoot)\iossimulator-arm64\native\libferroui_host_capi.a')">
+    <NativeReference Include="$(ProGpuFerroUiIosNativeRoot)\iossimulator-arm64\native\libferroui_host_capi.a">
+      <Kind>Static</Kind>
+      <ForceLoad>true</ForceLoad>
+      <SmartLink>false</SmartLink>
+      <Frameworks>Metal QuartzCore UIKit Foundation CoreGraphics CoreText</Frameworks>
+    </NativeReference>
+  </ItemGroup>
+</Project>

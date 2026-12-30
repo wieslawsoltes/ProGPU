@@ -219,9 +219,22 @@ public sealed class PluggableWindowHost : IWindowHost, IWindowActivationHost, ID
         return processed;
     }
 
+    /// <summary>
+    /// Steps one non-blocking externally driven frame (suitable for Android Choreographer,
+    /// iOS CADisplayLink, and Browser requestAnimationFrame loops without calling Thread.Sleep).
+    /// </summary>
+    public int StepFrame(double deltaSeconds)
+        => PumpOnce(timeoutMs: 0u, deltaSeconds: Math.Clamp(deltaSeconds, 0.0, 0.25));
+
     public Task RunAsync(CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        if (OperatingSystem.IsBrowser() || OperatingSystem.IsAndroid() || OperatingSystem.IsIOS())
+        {
+            StepFrame(1.0 / 60.0);
+            return Task.CompletedTask;
+        }
+
         long lastTick = Stopwatch.GetTimestamp();
 
         while (_windows.Count > 0 && !cancellationToken.IsCancellationRequested)

@@ -6,7 +6,7 @@ namespace ProGPU.Windowing.FerroUI;
 /// <summary>
 /// Silk.NET-free <see cref="IProGpuWindow"/> implementation backed directly by <see cref="FerroWindow"/>.
 /// </summary>
-public sealed class FerroWindowAdapter : IProGpuWindow
+public sealed class FerroWindowAdapter : IProGpuWindow, IProGpuWindowInsetsProvider, IProGpuSoftKeyboardService, IProGpuBackNavigationProvider, IProGpuHapticFeedbackProvider
 {
     private readonly FerroWindow _window;
     private readonly ProGpuWindowBackendKind _backendKind;
@@ -100,6 +100,56 @@ public sealed class FerroWindowAdapter : IProGpuWindow
         => _window.PointToScreen(clientX, clientY, out screenX, out screenY);
 
     public void BeginMoveDrag() => _window.BeginMoveDrag();
+
+    public ProGpuWindowInsets GetInsets()
+    {
+        FerroHostInsets native = _window.GetInsets();
+        return new ProGpuWindowInsets(
+            native.SafeLeft,
+            native.SafeTop,
+            native.SafeRight,
+            native.SafeBottom,
+            native.ImeX,
+            native.ImeY,
+            native.ImeWidth,
+            native.ImeHeight,
+            (native.Flags & FerroHostInsetsFlags.EdgeToEdge) != 0,
+            (native.Flags & FerroHostInsetsFlags.SystemBarVisible) != 0,
+            (native.Flags & FerroHostInsetsFlags.InputPaneOpen) != 0,
+            native.SystemBarRgba8);
+    }
+
+    public void SetTextInputOptions(in ProGpuTextInputOptions options)
+    {
+        FerroHostTextInputFlags flags = FerroHostTextInputFlags.None;
+        if (options.Multiline) flags |= FerroHostTextInputFlags.Multiline;
+        if (options.Lowercase) flags |= FerroHostTextInputFlags.Lowercase;
+        if (options.Uppercase) flags |= FerroHostTextInputFlags.Uppercase;
+        if (options.AutoCapitalization) flags |= FerroHostTextInputFlags.AutoCapitalization;
+        if (options.IsSensitive) flags |= FerroHostTextInputFlags.Sensitive;
+        if (options.ShowSuggestions.HasValue)
+        {
+            flags |= FerroHostTextInputFlags.HasSuggestions;
+            if (options.ShowSuggestions.Value)
+            {
+                flags |= FerroHostTextInputFlags.ShowSuggestions;
+            }
+        }
+        FerroHostTextInputOptions native = FerroHostTextInputOptions.CreateDefault();
+        native.ContentType = options.ContentType;
+        native.ReturnKeyType = options.ReturnKeyType;
+        native.Flags = flags;
+        native.CaretX = options.CaretX;
+        native.CaretY = options.CaretY;
+        native.CaretW = options.CaretWidth;
+        native.CaretH = options.CaretHeight;
+        _window.SetTextInputOptions(in native);
+    }
+
+    public void SetBackHandled(bool canGoBack) => _window.SetBackHandled(canGoBack);
+
+    public void TriggerFeedback(uint actionCode = 0u, uint feedbackType = 3u)
+        => _window.TriggerHapticFeedback(actionCode, feedbackType);
 
     public ProGpuWindowMetrics GetMetrics()
     {

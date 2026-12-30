@@ -131,6 +131,24 @@ public sealed class FerroRenderTargetAdapter : IProGpuRenderTarget
         _scaleFactor = safeScale;
     }
 
+    public void SetRawHandle(ProGPU.Windowing.Abstractions.ProGpuSurfaceHandle? surface)
+    {
+        if (!surface.HasValue || surface.Value.Kind == ProGPU.Windowing.Abstractions.ProGpuSurfaceKind.None)
+        {
+            _target.SetRawHandle(null, _width, _height, _scaleFactor);
+            return;
+        }
+        ProGPU.Windowing.Abstractions.ProGpuSurfaceHandle s = surface.Value;
+        uint safeW = Math.Max(1u, s.Width);
+        uint safeH = Math.Max(1u, s.Height);
+        float safeScale = s.EffectiveScaleFactor;
+        FerroHostRawHandles raw = ProGPU.Windowing.FerroUI.FerroSurfaceHandleMapper.ToHostRawHandles(in s);
+        _target.SetRawHandle(raw, safeW, safeH, safeScale);
+        _width = safeW;
+        _height = safeH;
+        _scaleFactor = safeScale;
+    }
+
     public bool TryReadPixelsRgba(Span<byte> destination, out uint width, out uint height, out uint stride)
         => _target.TryReadPixelsRgba(destination, out width, out height, out stride);
 

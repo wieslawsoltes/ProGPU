@@ -4,6 +4,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <IsAotCompatible>true</IsAotCompatible>
+    <IsTrimmable>true</IsTrimmable>
     <Description>Silk.NET-free standalone FerroUI windowing, event loop, FHE1 event ring, raw-window-handle 0.6 surface, and clipboard provider for ProGPU.</Description>
     <PackageTags>progpu;windowing;ferroui;fhe1;raw-window-handle;standalone</PackageTags>
   </PropertyGroup>

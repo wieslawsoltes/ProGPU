@@ -1,0 +1,39 @@
+<Project>
+  <!-- Stage libferroui_host_capi.so into Android APK/AAB before Xamarin/Android library categorization. -->
+  <Target Name="ProGpuFerroUiStageAndroidNativeLibraries"
+          BeforeTargets="_CategorizeAndroidLibraries;PrepareForBuild;_CheckProjectItems;_BuildLibraryImportsCache"
+          Condition="'$(TargetPlatformIdentifier)' == 'android'">
+    <PropertyGroup Condition="'$(ProGpuFerroUiAndroidNativeRoot)' == ''">
+      <ProGpuFerroUiAndroidNativeRoot>$(MSBuildThisFileDirectory)..\runtimes</ProGpuFerroUiAndroidNativeRoot>
+    </PropertyGroup>
+    <ItemGroup>
+      <_ProGpuFerroUiAndroidRid Include="$(RuntimeIdentifier)"
+                                Condition="'$(RuntimeIdentifier)' != '' And ('$(RuntimeIdentifiers)' == '' Or '$(_ComputeFilesToPublishForRuntimeIdentifiers)' == 'true')" />
+      <_ProGpuFerroUiAndroidRid Include="$([MSBuild]::Unescape('$(RuntimeIdentifiers)'))"
+                                Condition="'$(RuntimeIdentifiers)' != '' And ('$(_ComputeFilesToPublishForRuntimeIdentifiers)' != 'true' Or '$(RuntimeIdentifier)' == '')"
+                                KeepDuplicates="false" />
+      <_ProGpuFerroUiAndroidRid Include="android-arm64;android-x64"
+                                Condition="'$(RuntimeIdentifier)' == '' And '$(RuntimeIdentifiers)' == ''" />
+      <_ProGpuFerroUiAndroidRid Update="@(_ProGpuFerroUiAndroidRid)">
+        <Abi Condition="'%(_ProGpuFerroUiAndroidRid.Identity)' == 'android-arm64'">arm64-v8a</Abi>
+        <Abi Condition="'%(_ProGpuFerroUiAndroidRid.Identity)' == 'android-x64'">x86_64</Abi>
+      </_ProGpuFerroUiAndroidRid>
+    </ItemGroup>
+    <ItemGroup>
+      <_ProGpuFerroUiAndroidRid Update="@(_ProGpuFerroUiAndroidRid)">
+        <HostLib Condition="Exists('$(ProGpuFerroUiAndroidNativeRoot)/%(_ProGpuFerroUiAndroidRid.Identity)/native/libferroui_host_capi.so')">$([System.IO.Path]::GetFullPath('$(ProGpuFerroUiAndroidNativeRoot)/%(_ProGpuFerroUiAndroidRid.Identity)/native/libferroui_host_capi.so'))</HostLib>
+      </_ProGpuFerroUiAndroidRid>
+      <_ProGpuFerroUiAndroidRid Update="@(_ProGpuFerroUiAndroidRid)">
+        <HostLib Condition="'%(_ProGpuFerroUiAndroidRid.HostLib)' == '' And Exists('$(ProGpuFerroUiAndroidNativeRoot)/%(_ProGpuFerroUiAndroidRid.Identity)/libferroui_host_capi.so')">$([System.IO.Path]::GetFullPath('$(ProGpuFerroUiAndroidNativeRoot)/%(_ProGpuFerroUiAndroidRid.Identity)/libferroui_host_capi.so'))</HostLib>
+      </_ProGpuFerroUiAndroidRid>
+      <_ProGpuFerroUiAndroidStaged Include="%(_ProGpuFerroUiAndroidRid.HostLib)"
+                                   Condition="'%(_ProGpuFerroUiAndroidRid.HostLib)' != ''">
+        <Abi>%(_ProGpuFerroUiAndroidRid.Abi)</Abi>
+        <RuntimeIdentifier>%(_ProGpuFerroUiAndroidRid.Identity)</RuntimeIdentifier>
+      </_ProGpuFerroUiAndroidStaged>
+      <AndroidNativeLibrary Include="@(_ProGpuFerroUiAndroidStaged)"
+                            Exclude="@(AndroidNativeLibrary)"
+                            KeepDuplicates="false" />
+    </ItemGroup>
+  </Target>
+</Project>

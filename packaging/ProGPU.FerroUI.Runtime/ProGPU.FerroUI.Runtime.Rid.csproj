@@ -1,0 +1,92 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <IncludeSymbols>false</IncludeSymbols>
+    <NoWarn>$(NoWarn);NU5128;NU5100</NoWarn>
+    <IsPackable>true</IsPackable>
+    <ProGpuFerroUiRuntimeRid Condition="'$(ProGpuFerroUiRuntimeRid)' == ''">osx-arm64</ProGpuFerroUiRuntimeRid>
+    <PackageId>ProGPU.FerroUI.Runtime.$(ProGpuFerroUiRuntimeRid)</PackageId>
+    <Title>ProGPU FerroUI Host Native Runtime ($(ProGpuFerroUiRuntimeRid))</Title>
+    <Description>Size-optimized native FerroUI Host C ABI v1.3 runtime payload (ferroui_host_capi) for $(ProGpuFerroUiRuntimeRid).</Description>
+    <PackageTags>progpu;ferroui;native;runtime;$(ProGpuFerroUiRuntimeRid)</PackageTags>
+    <ProGpuFerroUiNativeStagingRoot Condition="'$(ProGpuFerroUiNativeStagingRoot)' == ''">$(MSBuildThisFileDirectory)../../artifacts/ferroui-host-capi</ProGpuFerroUiNativeStagingRoot>
+    <_RidStageDir>$(ProGpuFerroUiNativeStagingRoot)/$(ProGpuFerroUiRuntimeRid)</_RidStageDir>
+    <_IsAndroid>$([System.String]::Equals('$(ProGpuFerroUiRuntimeRid)', 'android', System.StringComparison.OrdinalIgnoreCase))</_IsAndroid>
+    <_IsIos>$([System.String]::Equals('$(ProGpuFerroUiRuntimeRid)', 'ios', System.StringComparison.OrdinalIgnoreCase))</_IsIos>
+    <_IsBrowser>$([System.String]::Equals('$(ProGpuFerroUiRuntimeRid)', 'browser-wasm', System.StringComparison.OrdinalIgnoreCase))</_IsBrowser>
+    <_IsDesktop Condition="'$(_IsAndroid)' != 'true' And '$(_IsIos)' != 'true' And '$(_IsBrowser)' != 'true'">true</_IsDesktop>
+  </PropertyGroup>
+
+  <!-- Desktop RID payloads: win-x64, win-arm64, linux-x64, linux-arm64, osx-arm64, osx-x64 -->
+  <ItemGroup Condition="'$(_IsDesktop)' == 'true'">
+    <None Include="$(_RidStageDir)/ferroui_host_capi.dll"
+          Condition="Exists('$(_RidStageDir)/ferroui_host_capi.dll')"
+          Pack="true"
+          PackagePath="runtimes/$(ProGpuFerroUiRuntimeRid)/native/ferroui_host_capi.dll" />
+    <None Include="$(_RidStageDir)/libferroui_host_capi.so"
+          Condition="Exists('$(_RidStageDir)/libferroui_host_capi.so')"
+          Pack="true"
+          PackagePath="runtimes/$(ProGpuFerroUiRuntimeRid)/native/libferroui_host_capi.so" />
+    <None Include="$(_RidStageDir)/libferroui_host_capi.dylib"
+          Condition="Exists('$(_RidStageDir)/libferroui_host_capi.dylib')"
+          Pack="true"
+          PackagePath="runtimes/$(ProGpuFerroUiRuntimeRid)/native/libferroui_host_capi.dylib" />
+    <None Include="targets/ProGPU.FerroUI.Runtime.desktop.targets"
+          Pack="true"
+          PackagePath="buildTransitive/$(PackageId).targets" />
+  </ItemGroup>
+
+  <!-- Android multi-ABI payload: arm64-v8a and optional x86_64 -->
+  <ItemGroup Condition="'$(_IsAndroid)' == 'true'">
+    <None Include="$(ProGpuFerroUiNativeStagingRoot)/android-arm64/libferroui_host_capi.so"
+          Condition="Exists('$(ProGpuFerroUiNativeStagingRoot)/android-arm64/libferroui_host_capi.so')"
+          Pack="true"
+          PackagePath="runtimes/android-arm64/native/libferroui_host_capi.so" />
+    <None Include="$(ProGpuFerroUiNativeStagingRoot)/android-x64/libferroui_host_capi.so"
+          Condition="Exists('$(ProGpuFerroUiNativeStagingRoot)/android-x64/libferroui_host_capi.so')"
+          Pack="true"
+          PackagePath="runtimes/android-x64/native/libferroui_host_capi.so" />
+    <None Include="targets/ProGPU.FerroUI.Runtime.android.targets"
+          Pack="true"
+          PackagePath="buildTransitive/$(PackageId).targets" />
+  </ItemGroup>
+
+  <!-- iOS static archive / xcframework payload -->
+  <ItemGroup Condition="'$(_IsIos)' == 'true'">
+    <None Include="$(ProGpuFerroUiNativeStagingRoot)/ios-arm64/libferroui_host_capi.a"
+          Condition="Exists('$(ProGpuFerroUiNativeStagingRoot)/ios-arm64/libferroui_host_capi.a')"
+          Pack="true"
+          PackagePath="runtimes/ios-arm64/native/libferroui_host_capi.a" />
+    <None Include="$(ProGpuFerroUiNativeStagingRoot)/iossimulator-arm64/libferroui_host_capi.a"
+          Condition="Exists('$(ProGpuFerroUiNativeStagingRoot)/iossimulator-arm64/libferroui_host_capi.a')"
+          Pack="true"
+          PackagePath="runtimes/iossimulator-arm64/native/libferroui_host_capi.a" />
+    <None Include="$(ProGpuFerroUiNativeStagingRoot)/ios/ferroui_host_capi.xcframework/**/*"
+          Condition="Exists('$(ProGpuFerroUiNativeStagingRoot)/ios/ferroui_host_capi.xcframework')"
+          Pack="true"
+          PackagePath="runtimes/ios/native/ferroui_host_capi.xcframework/%(RecursiveDir)%(Filename)%(Extension)" />
+    <None Include="targets/ProGPU.FerroUI.Runtime.ios.targets"
+          Pack="true"
+          PackagePath="buildTransitive/$(PackageId).targets" />
+  </ItemGroup>
+
+  <!-- Browser WebAssembly static archive payload (Emscripten) -->
+  <ItemGroup Condition="'$(_IsBrowser)' == 'true'">
+    <None Include="$(_RidStageDir)/libferroui_host_capi.a"
+          Condition="Exists('$(_RidStageDir)/libferroui_host_capi.a')"
+          Pack="true"
+          PackagePath="runtimes/browser-wasm/native/libferroui_host_capi.a" />
+    <None Include="targets/ProGPU.FerroUI.Runtime.browser-wasm.targets"
+          Pack="true"
+          PackagePath="buildTransitive/$(PackageId).targets" />
+  </ItemGroup>
+
+  <!-- Provenance manifest receipt if produced by host_capi_package.py -->
+  <ItemGroup>
+    <None Include="$(_RidStageDir)/manifest.json"
+          Condition="Exists('$(_RidStageDir)/manifest.json')"
+          Pack="true"
+          PackagePath="build/native/$(ProGpuFerroUiRuntimeRid)/manifest.json" />
+  </ItemGroup>
+</Project>

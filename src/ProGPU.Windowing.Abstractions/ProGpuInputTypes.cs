@@ -159,6 +159,11 @@ public enum ProGpuEventKind : uint
     Suspended = 28,
     MemoryWarning = 29,
     ThemeChanged = 30,
+    InsetsChanged = 31,
+    InputPaneChanged = 32,
+    BackRequested = 33,
+    AsyncResult = 34,
+    DragDrop = 35,
 }
 
 /// <summary>
@@ -202,6 +207,18 @@ public readonly record struct ProGpuInputEvent
     public float Pressure { get; init; }
     public uint TouchPhase { get; init; }
     public bool ThemeIsDark { get; init; }
+
+    public float InsetLeft { get; init; }
+    public float InsetTop { get; init; }
+    public float InsetRight { get; init; }
+    public float InsetBottom { get; init; }
+    public ulong AsyncRequestId { get; init; }
+    public int AsyncStatus { get; init; }
+    public int AsyncByteLength { get; init; }
+    public uint BackPhase { get; init; }
+    public float BackProgress { get; init; }
+    public uint DragDropKind { get; init; }
+    public uint DragDropEffects { get; init; }
 
     public string? Text { get; init; }
 }

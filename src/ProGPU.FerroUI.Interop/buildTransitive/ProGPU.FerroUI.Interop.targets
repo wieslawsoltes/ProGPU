@@ -1,0 +1,7 @@
+<Project>
+  <ItemGroup Condition="'$(RuntimeIdentifier)' == 'browser-wasm' And '$(WasmBuildNative)' == 'true' And '$(ProGpuFerroUiWasmNativeSupplied)' != 'true'">
+    <NativeFileReference Include="$(MSBuildThisFileDirectory)../native/progpu-ferroui-wasm-stub.c"
+                         Condition="Exists('$(MSBuildThisFileDirectory)../native/progpu-ferroui-wasm-stub.c')" />
+    <DirectPInvoke Include="ferroui_host_capi" />
+  </ItemGroup>
+</Project>

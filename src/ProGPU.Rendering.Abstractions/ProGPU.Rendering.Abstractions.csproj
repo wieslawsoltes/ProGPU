@@ -3,6 +3,8 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <IsAotCompatible>true</IsAotCompatible>
+    <IsTrimmable>true</IsTrimmable>
     <Description>Silk.NET-free pluggable rendering, retained visual-tree compositor, scene encoder, and rendering backend registry abstractions for ProGPU.</Description>
     <PackageTags>progpu;rendering;compositor;abstractions;ferroui;scene</PackageTags>
   </PropertyGroup>

@@ -1,0 +1,11 @@
+<Project>
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' == 'browser-wasm'">
+    <ProGpuFerroUiWasmNativeSupplied>true</ProGpuFerroUiWasmNativeSupplied>
+    <WasmBuildNative Condition="'$(WasmBuildNative)' == ''">true</WasmBuildNative>
+    <ProGpuFerroUiWasmArchivePath Condition="'$(ProGpuFerroUiWasmArchivePath)' == ''">$(MSBuildThisFileDirectory)..\runtimes\browser-wasm\native\libferroui_host_capi.a</ProGpuFerroUiWasmArchivePath>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(RuntimeIdentifier)' == 'browser-wasm' And Exists('$(ProGpuFerroUiWasmArchivePath)')">
+    <NativeFileReference Include="$(ProGpuFerroUiWasmArchivePath)" />
+    <DirectPInvoke Include="ferroui_host_capi" />
+  </ItemGroup>
+</Project>

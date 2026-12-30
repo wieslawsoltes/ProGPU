@@ -14,6 +14,7 @@ public interface IProGpuRenderTarget : IDisposable
     bool IsDisposed { get; }
 
     void Resize(uint width, uint height, float scale = 1f);
+    void SetRawHandle(ProGpuSurfaceHandle? surface) { }
     bool TryReadPixelsRgba(Span<byte> destination, out uint width, out uint height, out uint stride);
     byte[] ReadPixelsRgba(out uint width, out uint height, out uint stride);
     bool TryEncodePng(Span<byte> destination, out int bytesWritten);
@@ -31,6 +32,8 @@ public interface IProGpuCompositorBackend : IDisposable
 
     IProGpuRenderTarget CreateWindowTarget(IProGpuWindow window);
     IProGpuRenderTarget CreateOffscreenTarget(uint width, uint height, float scale = 1f);
+    IProGpuRenderTarget CreateRawHandleTarget(in ProGpuSurfaceHandle surface)
+        => throw new NotSupportedException($"CreateRawHandleTarget is not supported by {GetType().Name}.");
     IProGpuSceneEncoder CreateSceneEncoder(int initialCapacity = 16 * 1024);
 
     void SubmitScene(IProGpuRenderTarget target, IProGpuSceneEncoder encoder);

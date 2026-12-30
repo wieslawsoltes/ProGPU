@@ -80,7 +80,9 @@ public static class FerroSurfaceHandleMapper
             FerroHostRawWindowKind.Xcb => ProGpuSurfaceKind.Xcb,
             FerroHostRawWindowKind.AndroidNdk => ProGpuSurfaceKind.Android,
             FerroHostRawWindowKind.WebCanvas => ProGpuSurfaceKind.Web,
+            FerroHostRawWindowKind.WebSelector => ProGpuSurfaceKind.Web,
             FerroHostRawWindowKind.DrmGbm => ProGpuSurfaceKind.DrmGbm,
+            FerroHostRawWindowKind.MetalLayer => ProGpuSurfaceKind.MetalLayer,
             FerroHostRawWindowKind.None => displayKind == FerroHostRawDisplayKind.None
                 ? ProGpuSurfaceKind.Headless
                 : ProGpuSurfaceKind.None,
@@ -148,6 +150,21 @@ public static class FerroSurfaceHandleMapper
             safeH,
             scale);
     }
+
+    public static FerroHostRawHandles ToHostRawHandles(in ProGpuSurfaceHandle surface) => surface.Kind switch
+    {
+        ProGpuSurfaceKind.Win32 => new FerroHostRawHandles { WindowKind = FerroHostRawWindowKind.Win32, DisplayKind = FerroHostRawDisplayKind.Windows, WindowPtr = unchecked((ulong)surface.WindowHandle), ExtraPtr = unchecked((ulong)surface.ExtraHandle), DisplayPtr = unchecked((ulong)surface.DisplayHandle) },
+        ProGpuSurfaceKind.AppKit => new FerroHostRawHandles { WindowKind = FerroHostRawWindowKind.AppKit, DisplayKind = FerroHostRawDisplayKind.AppKit, WindowPtr = unchecked((ulong)surface.WindowHandle), ExtraPtr = unchecked((ulong)surface.ExtraHandle) },
+        ProGpuSurfaceKind.UiKit => new FerroHostRawHandles { WindowKind = FerroHostRawWindowKind.UiKit, DisplayKind = FerroHostRawDisplayKind.UiKit, WindowPtr = unchecked((ulong)surface.WindowHandle), ExtraPtr = unchecked((ulong)surface.ExtraHandle) },
+        ProGpuSurfaceKind.MetalLayer => new FerroHostRawHandles { WindowKind = FerroHostRawWindowKind.MetalLayer, DisplayKind = FerroHostRawDisplayKind.UiKit, WindowPtr = unchecked((ulong)surface.WindowHandle), ExtraPtr = unchecked((ulong)surface.ExtraHandle) },
+        ProGpuSurfaceKind.Wayland => new FerroHostRawHandles { WindowKind = FerroHostRawWindowKind.Wayland, DisplayKind = FerroHostRawDisplayKind.Wayland, WindowPtr = unchecked((ulong)surface.WindowHandle), DisplayPtr = unchecked((ulong)surface.DisplayHandle) },
+        ProGpuSurfaceKind.Xlib => new FerroHostRawHandles { WindowKind = FerroHostRawWindowKind.Xlib, DisplayKind = FerroHostRawDisplayKind.Xlib, WindowPtr = unchecked((ulong)surface.WindowHandle), ExtraPtr = unchecked((ulong)surface.ExtraHandle), DisplayPtr = unchecked((ulong)surface.DisplayHandle) },
+        ProGpuSurfaceKind.Xcb => new FerroHostRawHandles { WindowKind = FerroHostRawWindowKind.Xcb, DisplayKind = FerroHostRawDisplayKind.Xcb, WindowPtr = unchecked((ulong)surface.WindowHandle), ExtraPtr = unchecked((ulong)surface.ExtraHandle), DisplayPtr = unchecked((ulong)surface.DisplayHandle) },
+        ProGpuSurfaceKind.Android => new FerroHostRawHandles { WindowKind = FerroHostRawWindowKind.AndroidNdk, DisplayKind = FerroHostRawDisplayKind.Android, WindowPtr = unchecked((ulong)surface.WindowHandle) },
+        ProGpuSurfaceKind.Web => new FerroHostRawHandles { WindowKind = FerroHostRawWindowKind.WebCanvas, DisplayKind = FerroHostRawDisplayKind.Web, WindowPtr = unchecked((ulong)(surface.WindowHandle == nint.Zero ? 1 : surface.WindowHandle)) },
+        ProGpuSurfaceKind.DrmGbm => new FerroHostRawHandles { WindowKind = FerroHostRawWindowKind.DrmGbm, DisplayKind = FerroHostRawDisplayKind.Drm, WindowPtr = unchecked((ulong)surface.WindowHandle), DisplayPtr = unchecked((ulong)surface.DisplayHandle) },
+        _ => default,
+    };
 
     public static ProGpuWindowMetrics ToWindowMetrics(in FerroHostWindowMetrics metrics) => new(
         metrics.LogicalWidth,
