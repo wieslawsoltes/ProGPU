@@ -150,10 +150,12 @@ public sealed unsafe class SceneRingAndEventRingTests
             new() { Kind = FerroHostEventKind.CloseRequested, Flags = 3u, Window = 10UL, TimestampMs = 104UL },
             new() { Kind = FerroHostEventKind.RedrawRequested, Window = 10UL, TimestampMs = 105UL, F32_0 = 1f, F32_1 = 2f, F32_2 = 30f, F32_3 = 40f },
             new() { Kind = FerroHostEventKind.WindowStateChanged, Flags = (uint)FerroHostWindowState.Maximized, Window = 10UL, TimestampMs = 106UL, I32_0 = 1 },
-            new() { Kind = FerroHostEventKind.Key, Flags = 1u | ((uint)ProGpuModifiers.Control << 4), Window = 10UL, TimestampMs = 107UL, I32_0 = (int)ProGpuKey.A, I32_1 = 30, U64_1 = 99UL },
+            // FerroUI C-ABI wire encoding: KeyModifiers (1=Alt, 2=Control, 4=Shift, 8=Super),
+            // Key ordinals (44=A, 6=Enter, 13=Escape), InputDeviceKind (0=Mouse, 1=Keyboard, 2=Touch, 3=Pen).
+            new() { Kind = FerroHostEventKind.Key, Flags = 1u | (2u << 4), Window = 10UL, TimestampMs = 107UL, I32_0 = 44, I32_1 = 30, U64_1 = 99UL },
             CreateTextRecord(FerroHostEventKind.TextInput, 10UL, 108UL, "Hi Ł!"),
-            new() { Kind = FerroHostEventKind.PointerMoved, Flags = (uint)ProGpuModifiers.Shift, Window = 10UL, TimestampMs = 109UL, F32_0 = 42.5f, F32_1 = 84.25f, U64_0 = 7UL, I32_0 = 1 },
-            new() { Kind = FerroHostEventKind.PointerButton, Flags = 1u | ((uint)ProGpuModifiers.Alt << 4), Window = 10UL, TimestampMs = 110UL, F32_0 = 10f, F32_1 = 20f, I32_0 = 1, U64_0 = 7UL },
+            new() { Kind = FerroHostEventKind.PointerMoved, Flags = 4u, Window = 10UL, TimestampMs = 109UL, F32_0 = 42.5f, F32_1 = 84.25f, U64_0 = 7UL, I32_0 = 2 },
+            new() { Kind = FerroHostEventKind.PointerButton, Flags = 1u | (1u << 4), Window = 10UL, TimestampMs = 110UL, F32_0 = 10f, F32_1 = 20f, I32_0 = 1, U64_0 = 7UL },
             new() { Kind = FerroHostEventKind.PointerWheel, Flags = 0u, Window = 10UL, TimestampMs = 111UL, F32_0 = 10f, F32_1 = 20f, F32_2 = -1.5f, F32_3 = 3.0f, U64_0 = 7UL },
             new() { Kind = FerroHostEventKind.PointerEntered, Window = 10UL, TimestampMs = 112UL, F32_0 = 5f, F32_1 = 6f, U64_0 = 7UL },
             new() { Kind = FerroHostEventKind.PointerLeft, Window = 10UL, TimestampMs = 113UL, F32_0 = 5f, F32_1 = 6f, U64_0 = 7UL },
@@ -162,9 +164,9 @@ public sealed unsafe class SceneRingAndEventRingTests
             new() { Kind = FerroHostEventKind.Destroyed, Window = 10UL, TimestampMs = 116UL },
             new() { Kind = FerroHostEventKind.Resumed, Window = 10UL, TimestampMs = 117UL },
             new() { Kind = FerroHostEventKind.Exiting, Window = 0UL, TimestampMs = 118UL },
-            new() { Kind = FerroHostEventKind.PointerCancel, Flags = (uint)ProGpuModifiers.Shift, Window = 10UL, TimestampMs = 119UL, F32_0 = 12f, F32_1 = 34f, U64_0 = 7UL },
-            new() { Kind = FerroHostEventKind.Touch, Flags = 1u | ((uint)ProGpuModifiers.Control << 4), Window = 10UL, TimestampMs = 120UL, F32_0 = 50f, F32_1 = 60f, F32_2 = 0.75f, U64_0 = 9UL },
-            new() { Kind = FerroHostEventKind.PinchGesture, Flags = (uint)ProGpuModifiers.Alt, Window = 10UL, TimestampMs = 121UL, F32_0 = 100f, F32_1 = 120f, F32_2 = 1.25f, F32_3 = 0.5f, I32_0 = 1 },
+            new() { Kind = FerroHostEventKind.PointerCancel, Flags = 4u, Window = 10UL, TimestampMs = 119UL, F32_0 = 12f, F32_1 = 34f, U64_0 = 7UL },
+            new() { Kind = FerroHostEventKind.Touch, Flags = 1u | (2u << 4), Window = 10UL, TimestampMs = 120UL, F32_0 = 50f, F32_1 = 60f, F32_2 = 0.75f, U64_0 = 9UL },
+            new() { Kind = FerroHostEventKind.PinchGesture, Flags = 1u, Window = 10UL, TimestampMs = 121UL, F32_0 = 100f, F32_1 = 120f, F32_2 = 1.25f, F32_3 = 0.5f, I32_0 = 1 },
             new() { Kind = FerroHostEventKind.Suspended, Window = 10UL, TimestampMs = 122UL },
             new() { Kind = FerroHostEventKind.MemoryWarning, Window = 0UL, TimestampMs = 123UL },
             new() { Kind = FerroHostEventKind.ThemeChanged, Flags = 1u, Window = 10UL, TimestampMs = 124UL },
@@ -199,8 +201,10 @@ public sealed unsafe class SceneRingAndEventRingTests
         Assert.Equal(ProGpuModifiers.Control, mapped[7].Modifiers);
         Assert.Equal("Hi Ł!", mapped[8].Text);
         Assert.Equal(ProGpuPointerDeviceKind.Touch, mapped[9].PointerDeviceKind);
+        Assert.Equal(ProGpuModifiers.Shift, mapped[9].Modifiers);
         Assert.Equal(ProGpuEventKind.PointerPressed, mapped[10].Kind);
         Assert.Equal(ProGpuMouseButton.Right, mapped[10].MouseButton);
+        Assert.Equal(ProGpuModifiers.Alt, mapped[10].Modifiers);
         Assert.Equal(3.0f, mapped[11].DeltaY);
         Assert.Equal(ProGpuEventKind.PointerEntered, mapped[12].Kind);
         Assert.Equal(ProGpuEventKind.PointerLeft, mapped[13].Kind);
@@ -249,6 +253,50 @@ public sealed unsafe class SceneRingAndEventRingTests
         BinaryPrimitives.WriteUInt32LittleEndian(truncated.AsSpan(8, 4), 1u);
         BinaryPrimitives.WriteUInt32LittleEndian(truncated.AsSpan(12, 4), (uint)truncated.Length);
         Assert.False(new FerroEventReader(truncated).IsValid);
+    }
+
+    [Fact]
+    public void FerroEventMapper_RemapsFerroModifiersKeysAndDeviceKindsAccurately()
+    {
+        // Alt (bit 0 in FerroUI) != Shift (bit 2 in FerroUI)
+        Assert.Equal(ProGpuModifiers.Alt, FerroEventMapper.MapModifiers(1u));
+        Assert.Equal(ProGpuModifiers.Control, FerroEventMapper.MapModifiers(2u));
+        Assert.Equal(ProGpuModifiers.Shift, FerroEventMapper.MapModifiers(4u));
+        Assert.Equal(ProGpuModifiers.Super, FerroEventMapper.MapModifiers(8u));
+        Assert.Equal(ProGpuModifiers.CapsLock, FerroEventMapper.MapModifiers(16u));
+        Assert.Equal(ProGpuModifiers.NumLock, FerroEventMapper.MapModifiers(32u));
+        Assert.Equal(
+            ProGpuModifiers.Alt | ProGpuModifiers.Shift | ProGpuModifiers.Control,
+            FerroEventMapper.MapModifiers(1u | 2u | 4u));
+
+        // Pointer device kind: 0=Mouse, 1=Keyboard->Unknown, 2=Touch, 3=Pen
+        Assert.Equal(ProGpuPointerDeviceKind.Mouse, FerroEventMapper.MapPointerDeviceKind(0));
+        Assert.Equal(ProGpuPointerDeviceKind.Unknown, FerroEventMapper.MapPointerDeviceKind(1));
+        Assert.Equal(ProGpuPointerDeviceKind.Touch, FerroEventMapper.MapPointerDeviceKind(2));
+        Assert.Equal(ProGpuPointerDeviceKind.Pen, FerroEventMapper.MapPointerDeviceKind(3));
+
+        // FerroUI Key ordinals -> GLFW-compatible ProGpuKey
+        Assert.Equal(ProGpuKey.Backspace, FerroEventMapper.MapKey(2));
+        Assert.Equal(ProGpuKey.Tab, FerroEventMapper.MapKey(3));
+        Assert.Equal(ProGpuKey.Enter, FerroEventMapper.MapKey(6));
+        Assert.Equal(ProGpuKey.Escape, FerroEventMapper.MapKey(13));
+        Assert.Equal(ProGpuKey.Space, FerroEventMapper.MapKey(18));
+        Assert.Equal(ProGpuKey.Left, FerroEventMapper.MapKey(23));
+        Assert.Equal(ProGpuKey.Up, FerroEventMapper.MapKey(24));
+        Assert.Equal(ProGpuKey.Right, FerroEventMapper.MapKey(25));
+        Assert.Equal(ProGpuKey.Down, FerroEventMapper.MapKey(26));
+        Assert.Equal(ProGpuKey.Delete, FerroEventMapper.MapKey(32));
+        Assert.Equal(ProGpuKey.D0, FerroEventMapper.MapKey(34));
+        Assert.Equal(ProGpuKey.D9, FerroEventMapper.MapKey(43));
+        Assert.Equal(ProGpuKey.A, FerroEventMapper.MapKey(44));
+        Assert.Equal(ProGpuKey.Z, FerroEventMapper.MapKey(69));
+        Assert.Equal(ProGpuKey.F1, FerroEventMapper.MapKey(90));
+        Assert.Equal(ProGpuKey.F12, FerroEventMapper.MapKey(101));
+        Assert.Equal(ProGpuKey.ShiftLeft, FerroEventMapper.MapKey(116));
+        Assert.Equal(ProGpuKey.ControlLeft, FerroEventMapper.MapKey(118));
+        Assert.Equal(ProGpuKey.AltLeft, FerroEventMapper.MapKey(120));
+        Assert.Equal(ProGpuKey.Unknown, FerroEventMapper.MapKey(0));
+        Assert.Equal(ProGpuKey.Unknown, FerroEventMapper.MapKey(999));
     }
 
     private static FerroHostEventRecord CreateTextRecord(
