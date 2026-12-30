@@ -178,6 +178,7 @@ void keep_shared_shader_module(
     store.keep_module(source, module);
 }
 
+#if !defined(PROGPU_NATIVE_BROWSER)
 namespace webgpu::stage_hook {
 
 namespace {
@@ -575,6 +576,7 @@ void* resolve_stage_module(
 }
 
 } // namespace webgpu::stage_hook
+#endif
 
 } // namespace progpu::native
 
@@ -582,6 +584,12 @@ extern "C" progpu_native_status progpu_native_device_set_stage_shader_factory(
     void* device,
     progpu_native_stage_shader_factory_fn factory,
     void* user_data) {
+#if defined(PROGPU_NATIVE_BROWSER)
+    (void)device;
+    (void)factory;
+    (void)user_data;
+    return PROGPU_NATIVE_STATUS_UNSUPPORTED;
+#else
     if (device == nullptr) {
         return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
     }
@@ -609,6 +617,7 @@ extern "C" progpu_native_status progpu_native_device_set_stage_shader_factory(
     } catch (...) {
         return PROGPU_NATIVE_STATUS_OUT_OF_MEMORY;
     }
+#endif
 }
 
 namespace progpu::native {

@@ -794,6 +794,45 @@ using materialize_module_fn = WGPUShaderModule (*)(
     const char* wgsl,
     std::size_t wgsl_size) noexcept;
 
+#if defined(PROGPU_NATIVE_BROWSER)
+inline bool any_factory_registered() noexcept { return false; }
+inline bool has_factory(void*) noexcept { return false; }
+inline void register_bind_group_layout(
+    void*,
+    void*,
+    const progpu_native_bind_group_entry_desc*,
+    std::size_t,
+    bool) noexcept {}
+inline void unregister_bind_group_layout(void*) noexcept {}
+inline void register_pipeline_layout(
+    void*,
+    void*,
+    void* const*,
+    std::size_t) noexcept {}
+inline void unregister_pipeline_layout(void*) noexcept {}
+inline void* create_lazy_shader_module(
+    void*,
+    std::string_view,
+    std::string_view) noexcept {
+    return nullptr;
+}
+inline bool retain_lazy_shader_module(void*) noexcept { return false; }
+inline bool release_lazy_shader_module(void*, void**) noexcept { return false; }
+inline void* resolve_stage_module(
+    void*,
+    void*,
+    void* module_handle,
+    progpu_native_shader_stage,
+    std::string_view,
+    std::string_view,
+    std::uint32_t,
+    device_pipeline_store*,
+    bool& out_caller_owns_ref,
+    materialize_module_fn) noexcept {
+    out_caller_owns_ref = false;
+    return module_handle;
+}
+#else
 bool any_factory_registered() noexcept;
 bool has_factory(void* device) noexcept;
 void register_bind_group_layout(
@@ -828,6 +867,7 @@ void* resolve_stage_module(
     device_pipeline_store* store,
     bool& out_caller_owns_ref,
     materialize_module_fn materialize) noexcept;
+#endif
 
 } // namespace stage_hook
 
