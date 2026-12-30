@@ -475,3 +475,65 @@ pub struct progpu_native_video_surface_desc {
     pub y_plane_handle: u64,
     pub uv_plane_handle: u64,
 }
+
+pub const PROGPU_NATIVE_SHADER_STAGE_VERTEX: u32 = 0;
+pub const PROGPU_NATIVE_SHADER_STAGE_FRAGMENT: u32 = 1;
+pub const PROGPU_NATIVE_SHADER_STAGE_COMPUTE: u32 = 2;
+
+pub const PROGPU_NATIVE_BINDING_INVALID: u32 = 0;
+pub const PROGPU_NATIVE_BINDING_UNIFORM_BUFFER: u32 = 1;
+pub const PROGPU_NATIVE_BINDING_UNIFORM_BUFFER_DYNAMIC: u32 = 2;
+pub const PROGPU_NATIVE_BINDING_STORAGE_BUFFER_READ_ONLY: u32 = 3;
+pub const PROGPU_NATIVE_BINDING_STORAGE_BUFFER_READ_ONLY_DYNAMIC: u32 = 4;
+pub const PROGPU_NATIVE_BINDING_STORAGE_BUFFER_READ_WRITE: u32 = 5;
+pub const PROGPU_NATIVE_BINDING_STORAGE_BUFFER_READ_WRITE_DYNAMIC: u32 = 6;
+pub const PROGPU_NATIVE_BINDING_SAMPLED_TEXTURE: u32 = 7;
+pub const PROGPU_NATIVE_BINDING_STORAGE_TEXTURE_READ_ONLY: u32 = 8;
+pub const PROGPU_NATIVE_BINDING_STORAGE_TEXTURE_READ_WRITE: u32 = 9;
+pub const PROGPU_NATIVE_BINDING_SAMPLER: u32 = 10;
+pub const PROGPU_NATIVE_BINDING_ACCELERATION_STRUCTURE: u32 = 11;
+pub const PROGPU_NATIVE_BINDING_EXTERNAL_TEXTURE: u32 = 12;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct progpu_native_bind_group_entry_desc {
+    pub group_index: u32,
+    pub binding: u32,
+    pub kind: u32,
+    pub count: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct progpu_native_stage_shader_request {
+    pub struct_size: u32,
+    pub stage: u32,
+    pub zero_initialize_workgroup_memory: u32,
+    pub bind_group_count: u32,
+    pub device: *mut c_void,
+    pub wgsl_source: *const core::ffi::c_char,
+    pub wgsl_source_size: usize,
+    pub shader_label: *const core::ffi::c_char,
+    pub shader_label_size: usize,
+    pub entry_point: *const core::ffi::c_char,
+    pub entry_point_size: usize,
+    pub fragment_entry_point: *const core::ffi::c_char,
+    pub fragment_entry_point_size: usize,
+    pub bindings: *const progpu_native_bind_group_entry_desc,
+    pub binding_count: usize,
+}
+
+pub type progpu_native_stage_shader_factory_fn = Option<
+    unsafe extern "C" fn(
+        user_data: *mut c_void,
+        request: *const progpu_native_stage_shader_request,
+    ) -> *mut c_void,
+>;
+
+extern "C" {
+    pub fn progpu_native_device_set_stage_shader_factory(
+        device: *mut c_void,
+        factory: progpu_native_stage_shader_factory_fn,
+        user_data: *mut c_void,
+    ) -> progpu_native_status;
+}

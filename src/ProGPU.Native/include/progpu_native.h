@@ -4866,6 +4866,70 @@ progpu_native_text_context_layout_paragraph(
     size_t scratch_size,
     progpu_native_text_paragraph_result* result);
 
+/*
+ * Optional per-device precompiled stage shader module factory (e.g. DX12 SM 5.1
+ * DXBC passthrough). When registered for a WGPUDevice, ProGPU.Native defers
+ * WGSL shader-module compilation and asks the host callback for a precompiled
+ * single-stage WGPUShaderModule when creating render/compute pipelines with an
+ * explicit pipeline layout, falling back transparently to embedded WGSL on NULL.
+ */
+typedef enum progpu_native_shader_stage {
+    PROGPU_NATIVE_SHADER_STAGE_VERTEX = 0U,
+    PROGPU_NATIVE_SHADER_STAGE_FRAGMENT = 1U,
+    PROGPU_NATIVE_SHADER_STAGE_COMPUTE = 2U
+} progpu_native_shader_stage;
+
+typedef enum progpu_native_binding_kind {
+    PROGPU_NATIVE_BINDING_INVALID = 0U,
+    PROGPU_NATIVE_BINDING_UNIFORM_BUFFER = 1U,
+    PROGPU_NATIVE_BINDING_UNIFORM_BUFFER_DYNAMIC = 2U,
+    PROGPU_NATIVE_BINDING_STORAGE_BUFFER_READ_ONLY = 3U,
+    PROGPU_NATIVE_BINDING_STORAGE_BUFFER_READ_ONLY_DYNAMIC = 4U,
+    PROGPU_NATIVE_BINDING_STORAGE_BUFFER_READ_WRITE = 5U,
+    PROGPU_NATIVE_BINDING_STORAGE_BUFFER_READ_WRITE_DYNAMIC = 6U,
+    PROGPU_NATIVE_BINDING_SAMPLED_TEXTURE = 7U,
+    PROGPU_NATIVE_BINDING_STORAGE_TEXTURE_READ_ONLY = 8U,
+    PROGPU_NATIVE_BINDING_STORAGE_TEXTURE_READ_WRITE = 9U,
+    PROGPU_NATIVE_BINDING_SAMPLER = 10U,
+    PROGPU_NATIVE_BINDING_ACCELERATION_STRUCTURE = 11U,
+    PROGPU_NATIVE_BINDING_EXTERNAL_TEXTURE = 12U
+} progpu_native_binding_kind;
+
+typedef struct progpu_native_bind_group_entry_desc {
+    uint32_t group_index;
+    uint32_t binding;
+    uint32_t kind;
+    uint32_t count;
+} progpu_native_bind_group_entry_desc;
+
+typedef struct progpu_native_stage_shader_request {
+    uint32_t struct_size;
+    uint32_t stage;
+    uint32_t zero_initialize_workgroup_memory;
+    uint32_t bind_group_count;
+    void* device;
+    const char* wgsl_source;
+    size_t wgsl_source_size;
+    const char* shader_label;
+    size_t shader_label_size;
+    const char* entry_point;
+    size_t entry_point_size;
+    const char* fragment_entry_point;
+    size_t fragment_entry_point_size;
+    const progpu_native_bind_group_entry_desc* bindings;
+    size_t binding_count;
+} progpu_native_stage_shader_request;
+
+typedef void* (*progpu_native_stage_shader_factory_fn)(
+    void* user_data,
+    const progpu_native_stage_shader_request* request);
+
+PROGPU_NATIVE_API progpu_native_status
+progpu_native_device_set_stage_shader_factory(
+    void* device,
+    progpu_native_stage_shader_factory_fn factory,
+    void* user_data);
+
 #ifdef __cplusplus
 }
 #endif

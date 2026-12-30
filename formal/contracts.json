@@ -25362,6 +25362,36 @@
       "file": "src/ProGPU.Native/include/progpu_native_browser.h",
       "pattern": "PROGPU_NATIVE_API progpu_native_status progpu_native_browser_engine_recreate\\(",
       "law": "ProGpuLean.Api.NativeCoreCApi.native_browser_adapter_recreate_lifecycle"
+    },
+    {
+      "id": "bindings.progpu_native_sys.wgpu_passthrough_feature",
+      "file": "bindings/rust/progpu-native-sys/headers/wgpu.h",
+      "pattern": "WGPUNativeFeature_PassthroughShaders = 0x00030041",
+      "law": "ProGpuLean.Bindings.Rust.ProGPUNativeSys.Headers.wgpu_native_passthrough_feature_disjoint"
+    },
+    {
+      "id": "src.pro_gpu_native.shaders.gradient_box_zero_alpha_return",
+      "file": "src/ProGPU.Native/Shaders/NativeVectorGradientBox.wgsl",
+      "pattern": "return vec4<f32>\\(0\\.0\\);",
+      "law": "ProGpuLean.Src.ProGPUNative.Shaders.RootFiles.native_vector_zero_alpha_return_preserves_dst"
+    },
+    {
+      "id": "src.pro_gpu_native.include.stage_shader_factory_abi",
+      "file": "src/ProGPU.Native/include/progpu_native.h",
+      "pattern": "progpu_native_device_set_stage_shader_factory\\(",
+      "law": "ProGpuLean.Src.ProGPUNative.Include.RootFiles.progpu_native_stage_shader_abi_tags_disjoint"
+    },
+    {
+      "id": "src.pro_gpu_native.backend.stage_shader_factory_impl",
+      "file": "src/ProGPU.Native/src/Backend/progpu_native_pipeline_record.cpp",
+      "pattern": "progpu_native_device_set_stage_shader_factory\\(",
+      "law": "ProGpuLean.Src.ProGPUNative.Backend.Root.stage_shader_factory_refcount_and_zero_naga_resolution"
+    },
+    {
+      "id": "src.pro_gpu_native.scene.semantic_path_solid_only_merge",
+      "file": "src/ProGPU.Native/src/Scene/progpu_native_semantic_draw_merge.hpp",
+      "pattern": "retained\\.solid_only != next\\.solid_only",
+      "law": "ProGpuLean.Src.ProGPUNative.Scene.Root.semantic_path_solid_only_merge_and_routing_invariant"
     }
   ]
 }

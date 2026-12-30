@@ -236,6 +236,9 @@ public:
         for (auto& entry : modules_) {
             wgpuShaderModuleRelease(entry.module);
         }
+        for (auto& entry : stage_modules_) {
+            wgpuShaderModuleRelease(entry.module);
+        }
         for (auto& entry : shader_effects_) {
             wgpuRenderPipelineRelease(entry.pipeline);
             wgpuShaderModuleRelease(entry.module);
@@ -348,6 +351,34 @@ public:
         }
         try {
             modules_.push_back({source, module});
+            wgpuShaderModuleAddRef(module);
+        } catch (...) {
+        }
+    }
+
+    WGPUShaderModule find_stage_module(std::uint64_t key_lo, std::uint64_t key_hi) noexcept {
+        const std::lock_guard lock(mutex_);
+        for (const auto& entry : stage_modules_) {
+            if (entry.key_lo == key_lo && entry.key_hi == key_hi) {
+                wgpuShaderModuleAddRef(entry.module);
+                return entry.module;
+            }
+        }
+        return nullptr;
+    }
+
+    void keep_stage_module(std::uint64_t key_lo, std::uint64_t key_hi, WGPUShaderModule module) noexcept {
+        if (module == nullptr) {
+            return;
+        }
+        const std::lock_guard lock(mutex_);
+        for (const auto& entry : stage_modules_) {
+            if (entry.key_lo == key_lo && entry.key_hi == key_hi) {
+                return;
+            }
+        }
+        try {
+            stage_modules_.push_back({key_lo, key_hi, module});
             wgpuShaderModuleAddRef(module);
         } catch (...) {
         }
@@ -521,6 +552,12 @@ private:
         WGPUShaderModule module = nullptr;
     };
 
+    struct stage_module_entry final {
+        std::uint64_t key_lo = 0U;
+        std::uint64_t key_hi = 0U;
+        WGPUShaderModule module = nullptr;
+    };
+
     struct shader_effect_entry final {
         std::vector<std::byte> bytecode;
         std::uint32_t source_sampler = 0U;
@@ -608,6 +645,7 @@ private:
     std::vector<entry<WGPURenderPipeline>> render_;
     std::vector<entry<WGPUComputePipeline>> compute_;
     std::vector<module_entry> modules_;
+    std::vector<stage_module_entry> stage_modules_;
     std::vector<shader_effect_entry> shader_effects_;
     std::vector<pipeline_key> in_flight_;
     std::unique_ptr<prewarm_job> job_;

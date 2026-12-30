@@ -330,38 +330,53 @@ progpu_native_status encode_semantic_analytic_draw(
     const bool masked = mask_bind_group != nullptr ||
         mask_chain_bind_group != nullptr;
     const bool chained = mask_chain_bind_group != nullptr;
-    // A masked draw keeps the general program: its mask multiplies the coverage
-    // of every family alike.
-    const bool family_program = !masked &&
-        draw.family != semantic_analytic_family::general;
-    const bool gradient_box_program = !masked &&
+    // Gradient boxes always stay on the lean split NativeVectorGradientBox.wgsl
+    // shader (unmasked, single-masked, and mask-chained) so they never pull in
+    // monolithic Vector.wgsl. Other masked draws keep the general program.
+    const bool gradient_box_program =
         draw.family == semantic_analytic_family::gradient_box;
-    const bool solid_family_program = family_program && !gradient_box_program;
-    if ((!masked && !family_program && engine.analytic_pipeline == nullptr &&
-            !create_analytic_pipeline(engine)) ||
+    const bool solid_family_program = !masked && !gradient_box_program &&
+        draw.family != semantic_analytic_family::general;
+    const bool general_program = !gradient_box_program && !solid_family_program;
+    if ((gradient_box_program && !masked &&
+            !create_analytic_gradient_box_pipeline(engine)) ||
+        (gradient_box_program && masked && !chained &&
+            !create_analytic_gradient_box_masked_pipeline(engine)) ||
+        (gradient_box_program && chained &&
+            !create_analytic_gradient_box_chain_pipeline(engine)) ||
         (solid_family_program && !create_analytic_family_pipelines(engine)) ||
-        (gradient_box_program && !create_analytic_gradient_box_pipeline(engine)) ||
-        (masked && !chained && engine.analytic_masked_pipeline == nullptr &&
+        (general_program && !masked && engine.analytic_pipeline == nullptr &&
+            !create_analytic_pipeline(engine)) ||
+        (general_program && masked && !chained &&
+            engine.analytic_masked_pipeline == nullptr &&
             !create_analytic_masked_pipeline(engine)) ||
-        (chained && engine.analytic_mask_chain_pipeline == nullptr &&
+        (general_program && chained &&
+            engine.analytic_mask_chain_pipeline == nullptr &&
             !create_semantic_vector_mask_chain_pipeline(engine))) {
         return engine.fail(
             PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
             "The semantic analytic WebGPU pipeline could not be created.");
     }
 
-    WGPURenderPipeline unmasked_pipeline = engine.analytic_pipeline;
+    WGPURenderPipeline selected_pipeline = nullptr;
     if (gradient_box_program) {
-        unmasked_pipeline = engine.analytic_gradient_box_pipeline;
+        selected_pipeline = chained
+            ? engine.analytic_gradient_box_chain_pipeline
+            : masked
+                ? engine.analytic_gradient_box_masked_pipeline
+                : engine.analytic_gradient_box_pipeline;
     } else if (solid_family_program) {
-        unmasked_pipeline = draw.family == semantic_analytic_family::opaque
+        selected_pipeline = draw.family == semantic_analytic_family::opaque
             ? engine.analytic_opaque_pipeline
             : engine.analytic_solid_box_pipeline;
+    } else {
+        selected_pipeline = chained
+            ? engine.analytic_mask_chain_pipeline
+            : masked
+                ? engine.analytic_masked_pipeline
+                : engine.analytic_pipeline;
     }
-    Commands::set_pipeline(
-        encoder,
-        chained ? engine.analytic_mask_chain_pipeline :
-        masked ? engine.analytic_masked_pipeline : unmasked_pipeline);
+    Commands::set_pipeline(encoder, selected_pipeline);
     Commands::set_bind_group(
         encoder, 0U, uniform_group);
     Commands::set_bind_group(
@@ -419,28 +434,48 @@ progpu_native_status encode_semantic_path_draw(
     const bool masked = mask_bind_group != nullptr ||
         mask_chain_bind_group != nullptr;
     const bool chained = mask_chain_bind_group != nullptr;
-    if (!masked && engine.analytic_pipeline == nullptr &&
-        !create_analytic_pipeline(engine)) {
-        return engine.fail(
-            PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
-            "The semantic path pipeline could not be created.");
+    WGPURenderPipeline selected_pipeline = nullptr;
+    if (draw.solid_only) {
+        if ((!masked && !create_analytic_solid_path_pipeline(engine)) ||
+            (masked && !chained &&
+                !create_analytic_solid_path_masked_pipeline(engine)) ||
+            (chained &&
+                !create_analytic_solid_path_chain_pipeline(engine))) {
+            return engine.fail(
+                PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+                "The semantic solid-path pipeline could not be created.");
+        }
+        selected_pipeline = chained
+            ? engine.analytic_solid_path_chain_pipeline
+            : masked
+                ? engine.analytic_solid_path_masked_pipeline
+                : engine.analytic_solid_path_pipeline;
+    } else {
+        if (!masked && engine.analytic_pipeline == nullptr &&
+            !create_analytic_pipeline(engine)) {
+            return engine.fail(
+                PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+                "The semantic path pipeline could not be created.");
+        }
+        if (masked && !chained && engine.analytic_masked_pipeline == nullptr &&
+            !create_analytic_masked_pipeline(engine)) {
+            return engine.fail(
+                PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+                "The semantic masked path pipeline could not be created.");
+        }
+        if (chained && engine.analytic_mask_chain_pipeline == nullptr &&
+            !create_semantic_vector_mask_chain_pipeline(engine)) {
+            return engine.fail(
+                PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+                "The semantic mask-chain path pipeline could not be created.");
+        }
+        selected_pipeline = chained
+            ? engine.analytic_mask_chain_pipeline
+            : masked
+                ? engine.analytic_masked_pipeline
+                : engine.analytic_pipeline;
     }
-    if (masked && !chained && engine.analytic_masked_pipeline == nullptr &&
-        !create_analytic_masked_pipeline(engine)) {
-        return engine.fail(
-            PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
-            "The semantic masked path pipeline could not be created.");
-    }
-    if (chained && engine.analytic_mask_chain_pipeline == nullptr &&
-        !create_semantic_vector_mask_chain_pipeline(engine)) {
-        return engine.fail(
-            PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
-            "The semantic mask-chain path pipeline could not be created.");
-    }
-    Commands::set_pipeline(
-        encoder,
-        chained ? engine.analytic_mask_chain_pipeline :
-        masked ? engine.analytic_masked_pipeline : engine.analytic_pipeline);
+    Commands::set_pipeline(encoder, selected_pipeline);
     Commands::set_bind_group(
         encoder, 0U, uniform_group);
     Commands::set_bind_group(

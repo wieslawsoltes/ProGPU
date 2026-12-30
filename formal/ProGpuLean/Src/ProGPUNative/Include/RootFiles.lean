@@ -206,4 +206,14 @@ theorem progpu_native_direct2d_portable_status_discriminants_valid (raw : Nat) :
     ProGpuLean.Core.Models.FileInvariants.clampNat 0 6 (ProGpuLean.Core.Models.FileInvariants.clampNat 0 6 raw) = ProGpuLean.Core.Models.FileInvariants.clampNat 0 6 raw :=
   ⟨by decide, ProGpuLean.Core.Models.FileInvariants.clamp_nat_bounds (by omega), ProGpuLean.Core.Models.FileInvariants.clamp_nat_idempotent (by omega)⟩
 
+/-- `src/ProGPU.Native/include/progpu_native.h`: `progpu_native_shader_stage` (`0..=2`) and
+    `progpu_native_binding_kind` (`0..=12`, with `0 = INVALID` disjoint from valid tags `1..=12`)
+    are pairwise distinct and cleanly partition DX12 SM 5.1 binding tags. -/
+theorem progpu_native_stage_shader_abi_tags_disjoint (raw : Nat) :
+    ProGpuLean.Core.Models.FileInvariants.allDistinctNat [0, 1, 2] = true ∧
+    ProGpuLean.Core.Models.FileInvariants.allDistinctNat [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] = true ∧
+    (0 ∉ ([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : List Nat)) ∧
+    ProGpuLean.Core.Models.FileInvariants.clampNat 0 12 (ProGpuLean.Core.Models.FileInvariants.clampNat 0 12 raw) = ProGpuLean.Core.Models.FileInvariants.clampNat 0 12 raw :=
+  ⟨by decide, by decide, by decide, ProGpuLean.Core.Models.FileInvariants.clamp_nat_idempotent (by omega)⟩
+
 end ProGpuLean.Src.ProGPUNative.Include.RootFiles

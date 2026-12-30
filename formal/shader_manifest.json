@@ -2351,7 +2351,7 @@
         ]
       ],
       "maxWorkgroupInvocations": 0,
-      "entryPoints": 4,
+      "entryPoints": 5,
       "primaryLaw": "ProGpuLean.Src.ProGPUNative.Shaders.RootFiles.native_vector_gradient_box_shader_stage_std140_and_clamp"
     },
     {
@@ -2417,7 +2417,7 @@
         ]
       ],
       "maxWorkgroupInvocations": 0,
-      "entryPoints": 4,
+      "entryPoints": 5,
       "primaryLaw": "ProGpuLean.Src.ProGPUNative.Shaders.RootFiles.native_vector_solid_path_shader_stage_std140_and_clamp"
     },
     {

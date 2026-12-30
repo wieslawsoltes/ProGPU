@@ -4815,6 +4815,7 @@ progpu_native_status render_scene(
                     }
                     compiled_boolean_nodes.push_back(node);
                 }
+                bool all_solid = !source_frame.physical;
                 for (std::size_t path_index = 0U;
                      path_index < path_count;
                      ++path_index) {
@@ -4836,6 +4837,16 @@ progpu_native_status render_scene(
                         return engine->fail(
                             PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
                             "A validated semantic path brush map could not be resolved.");
+                    }
+                    const auto* material = brush != nullptr
+                        ? brush
+                        : try_get_packed_brush(
+                            semantic_brush_page,
+                            brush_index);
+                    if (material == nullptr ||
+                        material->type != PROGPU_NATIVE_SCENE_BRUSH_SOLID ||
+                        (path.sample_grid >> 8U) != 0U) {
+                        all_solid = false;
                     }
                     const bool per_point_guidelines =
                         state_cursor.has_per_point_guidelines(target_state);
@@ -4936,7 +4947,8 @@ progpu_native_status render_scene(
                 }
                 compiled_draws.push_back({
                     static_cast<std::uint32_t>(path_start * 6U),
-                    static_cast<std::uint32_t>(path_count * 6U)});
+                    static_cast<std::uint32_t>(path_count * 6U),
+                    all_solid});
                 compiled_draw_fast_kind.push_back(0U);
                 compiled_draw_fast_index.push_back(0U);
             }
@@ -8185,15 +8197,16 @@ progpu_native_status render_scene(
             }
             if (reorder && !one_state) {
                 // The batch key of a draw of a run with more than one state names
-                // the state: the 7 primary families (0=general, 1=path, 2=glyph,
-                // 3=solid_box, 4=opaque, 5=stroke, 6=monotone_area) get state * 7 + family;
+                // the state: the 9 primary families (0=general, 1=path, 2=glyph,
+                // 3=solid_box, 4=opaque, 5=stroke, 6=monotone_area,
+                // 7=gradient_box, 8=solid_path) get state * 9 + family;
                 // painted runs get one key for each state and paint from 0x40000000;
                 // images already have unique keys.
                 bool painted = false;
                 bool has_layer_composites = false;
                 for (auto& draw : span_draws) {
-                    if (draw.key < 7U) {
-                        draw.key = draw.state * 7U + draw.key;
+                    if (draw.key < 9U) {
+                        draw.key = draw.state * 9U + draw.key;
                     } else if (draw.kind == pending_draw_kind::layer_composite) {
                         has_layer_composites = true;
                     } else if (draw.key < 0x80000000U) {
@@ -8319,7 +8332,7 @@ progpu_native_status render_scene(
                     return false;
                 };
                 // Batches of one level touch no common pixel, so they may go in any
-                // order: by level, then the 7 primary families, then draws that bind
+                // order: by level, then the 9 primary families, then draws that bind
                 // their own resources (images, painted runs), each in drawing order.
                 if (!one_state) {
                     run_sort.resize(span_draws.size());
@@ -8327,8 +8340,8 @@ progpu_native_status render_scene(
                         const auto& draw = span_draws[index];
                         const std::uint32_t level = span_levels[index];
                         std::uint32_t family = draw.key < 0x40000000U
-                            ? (draw.key % 7U)
-                            : (draw.key < 0x80000000U ? 7U : 8U);
+                            ? (draw.key % 9U)
+                            : (draw.key < 0x80000000U ? 9U : 10U);
                         // Co-locate NativeUiBatch-eligible boxes and upright glyphs in
                         // the same primary family so per-state solid boxes and text on
                         // the same level land back-to-back and merge into a single
@@ -8359,10 +8372,10 @@ progpu_native_status render_scene(
                     if (can_ui_batch &&
                         run_at(draw.state).mask_resource_index == PROGPU_NATIVE_SCENE_NO_INDEX &&
                         ui_batch_eligible(draw)) {
-                        return span_levels[index] * 8U + 2U;
+                        return span_levels[index] * 10U + 2U;
                     }
                     const auto key = draw.key;
-                    return span_levels[index] * 8U + (key < 7U ? key : 7U);
+                    return span_levels[index] * 10U + (key < 9U ? key : 9U);
                 };
                 std::uint32_t groups = 0U;
                 for (std::size_t index = 0U; one_state && index < span_draws.size(); ++index) {
@@ -8517,7 +8530,7 @@ progpu_native_status render_scene(
                 entry.key = 6U;
             } else if constexpr (std::is_same_v<draw_type, semantic_path_draw>) {
                 entry.path = draw;
-                entry.key = 1U;
+                entry.key = draw.solid_only ? 8U : 1U;
             } else if constexpr (std::is_same_v<draw_type, semantic_glyph_draw>) {
                 entry.glyph = draw;
                 // Painted runs bind their paint: a batch for each paint.

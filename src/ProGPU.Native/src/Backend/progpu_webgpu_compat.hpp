@@ -1,5 +1,6 @@
 #pragma once
 
+#include "progpu_native.h"
 #include "progpu_native_webgpu_synchronization.hpp"
 #include "progpu_native_frame_counters.hpp"
 #include "progpu_native_pipeline_trace.hpp"
@@ -295,6 +296,12 @@ inline WGPUStringView string_view(
     };
 }
 
+inline WGPUStringView make_string_view(
+    const char* value,
+    std::size_t size) noexcept {
+    return WGPUStringView{value, size};
+}
+
 inline std::string_view label_text(WGPUStringView label) noexcept {
     if (label.data == nullptr) {
         return {};
@@ -523,6 +530,12 @@ inline const char* string_view(
     return reinterpret_cast<const char*>(value);
 }
 
+inline const char* make_string_view(
+    const char* value,
+    std::size_t size) noexcept {
+    return size != 0U ? value : nullptr;
+}
+
 inline std::string_view label_text(const char* label) noexcept {
     return label != nullptr ? std::string_view(label) : std::string_view{};
 }
@@ -727,6 +740,137 @@ inline WGPUVertexAttribute vertex_attribute(
     return result;
 }
 
+inline std::uint32_t classify_bind_group_entry(
+    const WGPUBindGroupLayoutEntry& entry) noexcept {
+    if (entry.buffer.type == WGPUBufferBindingType_Uniform) {
+        return entry.buffer.hasDynamicOffset != 0U
+            ? static_cast<std::uint32_t>(PROGPU_NATIVE_BINDING_UNIFORM_BUFFER_DYNAMIC)
+            : static_cast<std::uint32_t>(PROGPU_NATIVE_BINDING_UNIFORM_BUFFER);
+    }
+    if (entry.buffer.type == WGPUBufferBindingType_ReadOnlyStorage) {
+        return entry.buffer.hasDynamicOffset != 0U
+            ? static_cast<std::uint32_t>(PROGPU_NATIVE_BINDING_STORAGE_BUFFER_READ_ONLY_DYNAMIC)
+            : static_cast<std::uint32_t>(PROGPU_NATIVE_BINDING_STORAGE_BUFFER_READ_ONLY);
+    }
+    if (entry.buffer.type == WGPUBufferBindingType_Storage) {
+        return entry.buffer.hasDynamicOffset != 0U
+            ? static_cast<std::uint32_t>(PROGPU_NATIVE_BINDING_STORAGE_BUFFER_READ_WRITE_DYNAMIC)
+            : static_cast<std::uint32_t>(PROGPU_NATIVE_BINDING_STORAGE_BUFFER_READ_WRITE);
+    }
+    if (entry.sampler.type == WGPUSamplerBindingType_Filtering ||
+        entry.sampler.type == WGPUSamplerBindingType_NonFiltering ||
+        entry.sampler.type == WGPUSamplerBindingType_Comparison) {
+        return static_cast<std::uint32_t>(PROGPU_NATIVE_BINDING_SAMPLER);
+    }
+    if (entry.texture.sampleType == WGPUTextureSampleType_Float ||
+        entry.texture.sampleType == WGPUTextureSampleType_UnfilterableFloat ||
+        entry.texture.sampleType == WGPUTextureSampleType_Depth ||
+        entry.texture.sampleType == WGPUTextureSampleType_Sint ||
+        entry.texture.sampleType == WGPUTextureSampleType_Uint) {
+        return static_cast<std::uint32_t>(PROGPU_NATIVE_BINDING_SAMPLED_TEXTURE);
+    }
+#if defined(PROGPU_NATIVE_DAWN_ABI)
+    if (entry.storageTexture.access == WGPUStorageTextureAccess_ReadOnly) {
+        return static_cast<std::uint32_t>(PROGPU_NATIVE_BINDING_STORAGE_TEXTURE_READ_ONLY);
+    }
+    if (entry.storageTexture.access == WGPUStorageTextureAccess_WriteOnly ||
+        entry.storageTexture.access == WGPUStorageTextureAccess_ReadWrite) {
+        return static_cast<std::uint32_t>(PROGPU_NATIVE_BINDING_STORAGE_TEXTURE_READ_WRITE);
+    }
+#else
+    if (entry.storageTexture.access == WGPUStorageTextureAccess_WriteOnly) {
+        return static_cast<std::uint32_t>(PROGPU_NATIVE_BINDING_STORAGE_TEXTURE_READ_WRITE);
+    }
+#endif
+    return static_cast<std::uint32_t>(PROGPU_NATIVE_BINDING_INVALID);
+}
+
+namespace stage_hook {
+
+using materialize_module_fn = WGPUShaderModule (*)(
+    void* device,
+    const char* label,
+    std::size_t label_size,
+    const char* wgsl,
+    std::size_t wgsl_size) noexcept;
+
+#if defined(PROGPU_NATIVE_BROWSER)
+inline bool any_factory_registered() noexcept { return false; }
+inline bool has_factory(void*) noexcept { return false; }
+inline void register_bind_group_layout(
+    void*,
+    void*,
+    const progpu_native_bind_group_entry_desc*,
+    std::size_t,
+    bool) noexcept {}
+inline void unregister_bind_group_layout(void*) noexcept {}
+inline void register_pipeline_layout(
+    void*,
+    void*,
+    void* const*,
+    std::size_t) noexcept {}
+inline void unregister_pipeline_layout(void*) noexcept {}
+inline void* create_lazy_shader_module(
+    void*,
+    std::string_view,
+    std::string_view) noexcept {
+    return nullptr;
+}
+inline bool retain_lazy_shader_module(void*) noexcept { return false; }
+inline bool release_lazy_shader_module(void*, void**) noexcept { return false; }
+inline void* resolve_stage_module(
+    void*,
+    void*,
+    void* module_handle,
+    progpu_native_shader_stage,
+    std::string_view,
+    std::string_view,
+    std::uint32_t,
+    device_pipeline_store*,
+    bool& out_caller_owns_ref,
+    materialize_module_fn) noexcept {
+    out_caller_owns_ref = false;
+    return module_handle;
+}
+#else
+bool any_factory_registered() noexcept;
+bool has_factory(void* device) noexcept;
+void register_bind_group_layout(
+    void* device,
+    void* layout,
+    const progpu_native_bind_group_entry_desc* entries,
+    std::size_t entry_count,
+    bool valid) noexcept;
+void unregister_bind_group_layout(void* layout) noexcept;
+void register_pipeline_layout(
+    void* device,
+    void* pipeline_layout,
+    void* const* group_layouts,
+    std::size_t group_count) noexcept;
+void unregister_pipeline_layout(void* pipeline_layout) noexcept;
+void* create_lazy_shader_module(
+    void* device,
+    std::string_view label,
+    std::string_view wgsl) noexcept;
+bool retain_lazy_shader_module(void* module) noexcept;
+bool release_lazy_shader_module(
+    void* module,
+    void** out_materialized_to_release) noexcept;
+void* resolve_stage_module(
+    void* device,
+    void* pipeline_layout,
+    void* module_handle,
+    progpu_native_shader_stage stage,
+    std::string_view entry_point,
+    std::string_view fragment_entry_point,
+    std::uint32_t zero_initialize_workgroup_memory,
+    device_pipeline_store* store,
+    bool& out_caller_owns_ref,
+    materialize_module_fn materialize) noexcept;
+#endif
+
+} // namespace stage_hook
+
 } // namespace progpu::native::webgpu
 
 #if defined(PROGPU_NATIVE_DAWN_ABI)
@@ -915,12 +1059,166 @@ inline WGPUVertexAttribute vertex_attribute(
 // scope of an engine nothing is counted.
 namespace progpu::native::webgpu::counted {
 
+inline WGPUShaderModule materialize_raw_wgsl_module(
+    void* device,
+    const char* label,
+    std::size_t label_size,
+    const char* wgsl,
+    std::size_t wgsl_size) noexcept {
+    if (device == nullptr || wgsl == nullptr || wgsl_size == 0U) {
+        return nullptr;
+    }
+    wgsl_source source(reinterpret_cast<const std::uint8_t*>(wgsl), wgsl_size);
+    WGPUShaderModuleDescriptor desc{};
+    desc.nextInChain = source.chain();
+    desc.label = make_string_view(label, label_size);
+    return wgpuDeviceCreateShaderModule(static_cast<WGPUDevice>(device), &desc);
+}
+
+template<class Device, class Descriptor>
+inline auto device_create_bind_group_layout(Device device, Descriptor descriptor) noexcept {
+    auto layout = wgpuDeviceCreateBindGroupLayout(device, descriptor);
+    if (layout != nullptr && descriptor != nullptr && stage_hook::has_factory(device)) {
+        constexpr std::size_t stack_limit = 32U;
+        progpu_native_bind_group_entry_desc stack_entries[stack_limit]{};
+        bool valid = descriptor->entryCount <= stack_limit;
+        std::size_t count = valid ? descriptor->entryCount : 0U;
+        for (std::size_t i = 0U; i < count; ++i) {
+            const auto kind = classify_bind_group_entry(descriptor->entries[i]);
+            if (kind == PROGPU_NATIVE_BINDING_INVALID) {
+                valid = false;
+                break;
+            }
+            stack_entries[i].group_index = 0U;
+            stack_entries[i].binding = descriptor->entries[i].binding;
+            stack_entries[i].kind = kind;
+            stack_entries[i].count = 0U;
+        }
+        stage_hook::register_bind_group_layout(device, layout, stack_entries, count, valid);
+    }
+    return layout;
+}
+
+template<class Layout>
+inline void bind_group_layout_release(Layout layout) noexcept {
+    if (layout != nullptr) {
+        stage_hook::unregister_bind_group_layout(layout);
+    }
+    wgpuBindGroupLayoutRelease(layout);
+}
+
+template<class Device, class Descriptor>
+inline auto device_create_pipeline_layout(Device device, Descriptor descriptor) noexcept {
+    auto layout = wgpuDeviceCreatePipelineLayout(device, descriptor);
+    if (layout != nullptr && descriptor != nullptr && stage_hook::has_factory(device)) {
+        constexpr std::size_t max_groups = 16U;
+        void* groups[max_groups]{};
+        const std::size_t group_count = descriptor->bindGroupLayoutCount;
+        if (group_count <= max_groups) {
+            for (std::size_t i = 0U; i < group_count; ++i) {
+                groups[i] = descriptor->bindGroupLayouts[i];
+            }
+            stage_hook::register_pipeline_layout(device, layout, groups, group_count);
+        }
+    }
+    return layout;
+}
+
+template<class Layout>
+inline void pipeline_layout_release(Layout layout) noexcept {
+    if (layout != nullptr) {
+        stage_hook::unregister_pipeline_layout(layout);
+    }
+    wgpuPipelineLayoutRelease(layout);
+}
+
+template<class Module>
+inline void shader_module_add_ref(Module module) noexcept {
+    if (module == nullptr) {
+        return;
+    }
+    if (stage_hook::retain_lazy_shader_module(module)) {
+        return;
+    }
+    wgpuShaderModuleAddRef(module);
+}
+
+template<class Module>
+inline void shader_module_release(Module module) noexcept {
+    if (module == nullptr) {
+        return;
+    }
+    void* materialized = nullptr;
+    if (stage_hook::release_lazy_shader_module(module, &materialized)) {
+        if (materialized != nullptr) {
+            wgpuShaderModuleRelease(static_cast<WGPUShaderModule>(materialized));
+        }
+        return;
+    }
+    wgpuShaderModuleRelease(module);
+}
+
 template<class Device, class Descriptor>
 inline auto device_create_render_pipeline(Device device, Descriptor descriptor) noexcept {
     auto* counters = active_frame_counters;
     auto* trace = pipeline_trace::active();
     const bool timed = counters != nullptr || trace != nullptr;
     const auto start = timed ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+    WGPURenderPipelineDescriptor local_descriptor{};
+    WGPUFragmentState local_fragment{};
+    const WGPURenderPipelineDescriptor* effective_descriptor = descriptor;
+    WGPUShaderModule owned_vs = nullptr;
+    WGPUShaderModule owned_fs = nullptr;
+    if (descriptor != nullptr && stage_hook::any_factory_registered()) {
+        bool vs_owns = false;
+        bool fs_owns = false;
+        const std::string_view vs_entry = label_text(descriptor->vertex.entryPoint);
+        const std::string_view fs_entry = descriptor->fragment != nullptr
+            ? label_text(descriptor->fragment->entryPoint)
+            : std::string_view{};
+        auto* resolved_vs = static_cast<WGPUShaderModule>(stage_hook::resolve_stage_module(
+            device,
+            descriptor->layout,
+            descriptor->vertex.module,
+            PROGPU_NATIVE_SHADER_STAGE_VERTEX,
+            vs_entry,
+            fs_entry,
+            1U,
+            active_pipeline_store,
+            vs_owns,
+            &materialize_raw_wgsl_module));
+        WGPUShaderModule resolved_fs = descriptor->fragment != nullptr ? descriptor->fragment->module : nullptr;
+        if (descriptor->fragment != nullptr) {
+            resolved_fs = static_cast<WGPUShaderModule>(stage_hook::resolve_stage_module(
+                device,
+                descriptor->layout,
+                descriptor->fragment->module,
+                PROGPU_NATIVE_SHADER_STAGE_FRAGMENT,
+                fs_entry,
+                {},
+                1U,
+                active_pipeline_store,
+                fs_owns,
+                &materialize_raw_wgsl_module));
+        }
+        if (vs_owns) {
+            owned_vs = resolved_vs;
+        }
+        if (fs_owns) {
+            owned_fs = resolved_fs;
+        }
+        if (resolved_vs != descriptor->vertex.module ||
+            (descriptor->fragment != nullptr && resolved_fs != descriptor->fragment->module)) {
+            local_descriptor = *descriptor;
+            local_descriptor.vertex.module = resolved_vs;
+            if (descriptor->fragment != nullptr) {
+                local_fragment = *descriptor->fragment;
+                local_fragment.module = resolved_fs;
+                local_descriptor.fragment = &local_fragment;
+            }
+            effective_descriptor = &local_descriptor;
+        }
+    }
     WGPURenderPipeline pipeline = nullptr;
 #if defined(PROGPU_NATIVE_DAWN_ABI) && !defined(PROGPU_NATIVE_BROWSER)
     if (dawn_prewarm_thread && active_dispatch().wgpuDeviceCreateRenderPipelineAsync != nullptr) {
@@ -948,14 +1246,20 @@ inline auto device_create_render_pipeline(Device device, Descriptor descriptor) 
             }
             pending->ready.notify_one();
         };
-        active_dispatch().wgpuDeviceCreateRenderPipelineAsync(device, descriptor, callback);
+        active_dispatch().wgpuDeviceCreateRenderPipelineAsync(device, effective_descriptor, callback);
         std::unique_lock lock(state.mutex);
         state.ready.wait(lock, [&state] { return state.done; });
         pipeline = state.result;
     } else
 #endif
     {
-        pipeline = wgpuDeviceCreateRenderPipeline(device, descriptor);
+        pipeline = wgpuDeviceCreateRenderPipeline(device, effective_descriptor);
+    }
+    if (owned_vs != nullptr) {
+        wgpuShaderModuleRelease(owned_vs);
+    }
+    if (owned_fs != nullptr) {
+        wgpuShaderModuleRelease(owned_fs);
     }
     const std::uint64_t nanoseconds = timed ? elapsed_nanoseconds(start) : 0U;
     if (counters != nullptr) {
@@ -976,6 +1280,32 @@ inline auto device_create_compute_pipeline(Device device, Descriptor descriptor)
     auto* trace = pipeline_trace::active();
     const bool timed = counters != nullptr || trace != nullptr;
     const auto start = timed ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+    WGPUComputePipelineDescriptor local_descriptor{};
+    const WGPUComputePipelineDescriptor* effective_descriptor = descriptor;
+    WGPUShaderModule owned_cs = nullptr;
+    if (descriptor != nullptr && stage_hook::any_factory_registered()) {
+        bool cs_owns = false;
+        const std::string_view cs_entry = label_text(descriptor->compute.entryPoint);
+        auto* resolved_cs = static_cast<WGPUShaderModule>(stage_hook::resolve_stage_module(
+            device,
+            descriptor->layout,
+            descriptor->compute.module,
+            PROGPU_NATIVE_SHADER_STAGE_COMPUTE,
+            cs_entry,
+            {},
+            0U,
+            active_pipeline_store,
+            cs_owns,
+            &materialize_raw_wgsl_module));
+        if (cs_owns) {
+            owned_cs = resolved_cs;
+        }
+        if (resolved_cs != descriptor->compute.module) {
+            local_descriptor = *descriptor;
+            local_descriptor.compute.module = resolved_cs;
+            effective_descriptor = &local_descriptor;
+        }
+    }
     WGPUComputePipeline pipeline = nullptr;
 #if defined(PROGPU_NATIVE_DAWN_ABI) && !defined(PROGPU_NATIVE_BROWSER)
     if (dawn_prewarm_thread && active_dispatch().wgpuDeviceCreateComputePipelineAsync != nullptr) {
@@ -1003,14 +1333,17 @@ inline auto device_create_compute_pipeline(Device device, Descriptor descriptor)
             }
             pending->ready.notify_one();
         };
-        active_dispatch().wgpuDeviceCreateComputePipelineAsync(device, descriptor, callback);
+        active_dispatch().wgpuDeviceCreateComputePipelineAsync(device, effective_descriptor, callback);
         std::unique_lock lock(state.mutex);
         state.ready.wait(lock, [&state] { return state.done; });
         pipeline = state.result;
     } else
 #endif
     {
-        pipeline = wgpuDeviceCreateComputePipeline(device, descriptor);
+        pipeline = wgpuDeviceCreateComputePipeline(device, effective_descriptor);
+    }
+    if (owned_cs != nullptr) {
+        wgpuShaderModuleRelease(owned_cs);
     }
     const std::uint64_t nanoseconds = timed ? elapsed_nanoseconds(start) : 0U;
     if (counters != nullptr) {
@@ -1047,7 +1380,14 @@ inline auto device_create_shader_module(Device device, Descriptor descriptor) no
             return found;
         }
     }
-    auto module = wgpuDeviceCreateShaderModule(device, descriptor);
+    WGPUShaderModule module = nullptr;
+    if (!wgsl.empty() && stage_hook::has_factory(device)) {
+        module = static_cast<WGPUShaderModule>(
+            stage_hook::create_lazy_shader_module(device, label, wgsl));
+    }
+    if (module == nullptr) {
+        module = wgpuDeviceCreateShaderModule(device, descriptor);
+    }
     if (shared && module != nullptr) {
         keep_shared_shader_module(*store, source, label, module);
     }
@@ -1181,6 +1521,18 @@ inline void compute_pass_dispatch_indirect(Pass pass, Buffer buffer, std::uint64
 
 } // namespace progpu::native::webgpu::counted
 
+#undef wgpuDeviceCreateBindGroupLayout
+#define wgpuDeviceCreateBindGroupLayout ::progpu::native::webgpu::counted::device_create_bind_group_layout
+#undef wgpuBindGroupLayoutRelease
+#define wgpuBindGroupLayoutRelease ::progpu::native::webgpu::counted::bind_group_layout_release
+#undef wgpuDeviceCreatePipelineLayout
+#define wgpuDeviceCreatePipelineLayout ::progpu::native::webgpu::counted::device_create_pipeline_layout
+#undef wgpuPipelineLayoutRelease
+#define wgpuPipelineLayoutRelease ::progpu::native::webgpu::counted::pipeline_layout_release
+#undef wgpuShaderModuleAddRef
+#define wgpuShaderModuleAddRef ::progpu::native::webgpu::counted::shader_module_add_ref
+#undef wgpuShaderModuleRelease
+#define wgpuShaderModuleRelease ::progpu::native::webgpu::counted::shader_module_release
 #undef wgpuDeviceCreateRenderPipeline
 #define wgpuDeviceCreateRenderPipeline ::progpu::native::webgpu::counted::device_create_render_pipeline
 #undef wgpuDeviceCreateComputePipeline
