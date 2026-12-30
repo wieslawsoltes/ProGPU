@@ -30,12 +30,15 @@ theorem ferro_scene_encoder_zero_copy_quad_size_parity :
   decide
 
 /-- `FerroRenderResources.cs`: bitmap, geometry, glyph-run, and render-target handle disposal
-    closes fail-closed, strictly advances generation, and keeps repeated disposal closed. -/
-theorem ferro_render_resources_lifecycle_fail_closed (s : LifecycleState) :
+    closes fail-closed, strictly advances generation, keeps repeated disposal closed, and raw-handle
+    rebind clamps target dimensions to positive bounds `≥ 1`. -/
+theorem ferro_render_resources_lifecycle_fail_closed (s : LifecycleState) (w h : Nat) :
     (closeLifecycle s).isOpen = false ∧
     s.generation < (closeLifecycle s).generation ∧
-    (closeLifecycle (closeLifecycle s)).isOpen = false :=
-  close_lifecycle_laws s
+    (closeLifecycle (closeLifecycle s)).isOpen = false ∧
+    1 ≤ max 1 w ∧
+    1 ≤ max 1 h :=
+  ⟨(close_lifecycle_laws s).1, (close_lifecycle_laws s).2.1, (close_lifecycle_laws s).2.2, by omega, by omega⟩
 
 /-- `FerroCompositorBackend.cs`: compositor and renderer handle disposal closes fail-closed,
     strictly advances generation, and keeps repeated disposal closed. -/

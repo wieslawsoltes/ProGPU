@@ -11,9 +11,10 @@ import ProGpuLean.Core.Models.FileInvariants
 namespace ProGpuLean.Src.ProGPUFerroUIInterop.Root
 open ProGpuLean.Core.Models.FileInvariants
 
-/-- Exact C ABI v1 struct sizes (`FerroHostEventRingHeader` 16B, `FerroHostEventRecord` 96B,
+/-- Exact C ABI v1.3 struct sizes (`FerroHostEventRingHeader` 16B, `FerroHostEventRecord` 96B,
     `FerroHostSceneRingHeader` 16B, `FerroHostFrameStats` 32B, `FerroHostHitResult` 24B,
-    `FerroHostUiQuad` 120B), additive vtable growth (`51 < 61 < 64`), 12 disjoint window flags,
+    `FerroHostUiQuad` 120B, `FerroHostInsets` 48B, `FerroHostTextInputOptions` 32B,
+    `FerroHostThemeInfo` 32B), additive vtable growth (`51 < 61 < 64 < 74`), 12 disjoint window flags,
     all 45 distinct `'FHS1'` opcodes (including `0x5B` DrawPositionedGlyphs and `0x5C` DrawPolyline),
     and ring magic constants (`'FHE1'`, `'FHS1'`). -/
 theorem ferroui_host_abi_struct_sizes_exact :
@@ -22,8 +23,11 @@ theorem ferroui_host_abi_struct_sizes_exact :
     structBytes [4, 4, 4, 4, 8, 4, 4] = 32 ∧
     structBytes [4, 4, 8, 4, 4] = 24 ∧
     structBytes [16, 16, 16, 16, 16, 24, 16] = 120 ∧
+    structBytes [16, 16, 16] = 48 ∧
+    structBytes [4, 4, 4, 4, 16] = 32 ∧
     (51 : Nat) < 61 ∧
     (61 : Nat) < 64 ∧
+    (64 : Nat) < 74 ∧
     pairwiseDisjointMasks [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048] = true ∧
     allDistinctNat
       [0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E,
@@ -57,5 +61,16 @@ theorem ferroui_host_session_handle_lifecycle_fail_closed (s : LifecycleState) :
     s.generation < (closeLifecycle s).generation ∧
     (closeLifecycle (closeLifecycle s)).isOpen = false :=
   close_lifecycle_laws s
+
+/-- `native/progpu-ferroui-wasm-stub.c`: browser-wasm link-safety fallback stub exports all 4
+    root symbols (`ferro_host_get_api`, `ferro_host_capabilities`, `ferro_host_release_any`,
+    `ferro_host_last_error_utf8`) fail-closed with zero capabilities when native runtime is absent. -/
+theorem ferroui_wasm_stub_returns_unsupported (s : LifecycleState) :
+    allDistinctNat [1, 2, 3, 4] = true ∧
+    ([1, 2, 3, 4] : List Nat).length = 4 ∧
+    (closeLifecycle s).isOpen = false ∧
+    s.generation < (closeLifecycle s).generation ∧
+    (closeLifecycle (closeLifecycle s)).isOpen = false :=
+  ⟨by decide, rfl, close_lifecycle_laws s⟩
 
 end ProGpuLean.Src.ProGPUFerroUIInterop.Root

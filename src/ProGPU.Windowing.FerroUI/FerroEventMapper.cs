@@ -359,6 +359,75 @@ public static class FerroEventMapper
                     ThemeIsDark = FerroEventReader.UnpackThemeIsDark(in record),
                 };
 
+            case FerroHostEventKind.InsetsChanged:
+                FerroEventReader.UnpackInsetsChanged(in record, out float il, out float it, out float ir, out float ib, out bool edge);
+                return new ProGpuInputEvent
+                {
+                    Kind = ProGpuEventKind.InsetsChanged,
+                    WindowId = record.Window,
+                    TimestampMs = record.TimestampMs,
+                    InsetLeft = il,
+                    InsetTop = it,
+                    InsetRight = ir,
+                    InsetBottom = ib,
+                    Reason = edge ? 1u : 0u,
+                };
+
+            case FerroHostEventKind.InputPaneChanged:
+                FerroEventReader.UnpackInputPaneChanged(in record, out bool paneOpen, out float px, out float py, out float pw, out float ph);
+                return new ProGpuInputEvent
+                {
+                    Kind = ProGpuEventKind.InputPaneChanged,
+                    WindowId = record.Window,
+                    TimestampMs = record.TimestampMs,
+                    X = px,
+                    Y = py,
+                    Width = pw,
+                    Height = ph,
+                    Occluded = paneOpen,
+                };
+
+            case FerroHostEventKind.BackRequested:
+                FerroEventReader.UnpackBackRequested(in record, out uint bPhase, out float bProg, out float bx, out float by, out int bEdge);
+                return new ProGpuInputEvent
+                {
+                    Kind = ProGpuEventKind.BackRequested,
+                    WindowId = record.Window,
+                    TimestampMs = record.TimestampMs,
+                    BackPhase = bPhase,
+                    BackProgress = bProg,
+                    X = bx,
+                    Y = by,
+                    Reason = unchecked((uint)bEdge),
+                };
+
+            case FerroHostEventKind.AsyncResult:
+                FerroEventReader.UnpackAsyncResult(in record, out ulong reqId, out int statusCode, out int byteLen);
+                return new ProGpuInputEvent
+                {
+                    Kind = ProGpuEventKind.AsyncResult,
+                    WindowId = record.Window,
+                    TimestampMs = record.TimestampMs,
+                    AsyncRequestId = reqId,
+                    AsyncStatus = statusCode,
+                    AsyncByteLength = byteLen,
+                };
+
+            case FerroHostEventKind.DragDrop:
+                FerroEventReader.UnpackDragDrop(in record, out uint ddKind, out uint ddEffects, out float ddx, out float ddy, out uint ddMods);
+                return new ProGpuInputEvent
+                {
+                    Kind = ProGpuEventKind.DragDrop,
+                    WindowId = record.Window,
+                    TimestampMs = record.TimestampMs,
+                    DragDropKind = ddKind,
+                    DragDropEffects = ddEffects,
+                    X = ddx,
+                    Y = ddy,
+                    Modifiers = MapModifiers(ddMods),
+                    Text = record.TextLen > 0u ? FerroEventReader.DecodeInlineString(in record) : null,
+                };
+
             default:
                 return new ProGpuInputEvent
                 {

@@ -93,7 +93,7 @@
     {
       "path": "src/ProGPU.Backend.Tests",
       "domain": "samplesTestsBench",
-      "fileCount": 2,
+      "fileCount": 3,
       "primaryLaw": "ProGpuLean.Src.ProGPUBackendTests.Root.backend_tests_frame_insets_valid_nonneg_sums"
     },
     {
@@ -135,7 +135,7 @@
     {
       "path": "src/ProGPU.FerroUI.Interop",
       "domain": "backendsRuntime",
-      "fileCount": 4,
+      "fileCount": 5,
       "primaryLaw": "ProGpuLean.Src.ProGPUFerroUIInterop.Root.ferroui_host_abi_struct_sizes_exact"
     },
     {
@@ -627,7 +627,7 @@
     {
       "path": "src/ProGPU.Windowing.Abstractions",
       "domain": "backendsRuntime",
-      "fileCount": 5,
+      "fileCount": 6,
       "primaryLaw": "ProGpuLean.Src.ProGPUWindowingAbstractions.Root.progpu_surface_kind_discriminants_and_dimensions_valid"
     },
     {
@@ -656,5 +656,5 @@
     }
   ],
   "unitCount": 108,
-  "totalSourceFiles": 3964
+  "totalSourceFiles": 3967
 }

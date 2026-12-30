@@ -1,0 +1,7 @@
+<Project>
+  <!-- Desktop NuGet RID native assets are automatically resolved by .NET SDK from runtimes/<rid>/native/.
+       Expose ProGpuFerroUiNativeDir when developers want to locate the staged library explicitly. -->
+  <PropertyGroup Condition="'$(ProGpuFerroUiNativeDir)' == '' And '$(RuntimeIdentifier)' != '' And Exists('$(MSBuildThisFileDirectory)..\runtimes\$(RuntimeIdentifier)\native')">
+    <ProGpuFerroUiNativeDir>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\runtimes\$(RuntimeIdentifier)\native'))</ProGpuFerroUiNativeDir>
+  </PropertyGroup>
+</Project>

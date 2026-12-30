@@ -9,7 +9,7 @@ namespace ProGPU.Windowing.FerroUI;
 /// Silk.NET-free <see cref="IProGpuEventLoop"/> implementation backed by <see cref="FerroEventLoop"/>
 /// and a pooled zero-allocation <c>'FHE1'</c> event ring buffer.
 /// </summary>
-public sealed unsafe class FerroEventLoopAdapter : IProGpuEventLoop
+public sealed unsafe class FerroEventLoopAdapter : IProGpuEventLoop, IProGpuSystemThemeProvider, IProGpuLauncher, IProGpuStorageDialogProvider
 {
     private const int DefaultRingCapacity = 16 * 1024;
     private const int MaxRingCapacity = 4 * 1024 * 1024;
@@ -205,6 +205,74 @@ public sealed unsafe class FerroEventLoopAdapter : IProGpuEventLoop
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         _eventLoop.PostUserEvent(tag, payload);
+    }
+
+    public void InjectEvents(ReadOnlySpan<FerroHostEventRecord> events)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        _eventLoop.InjectEvents(events);
+    }
+
+    public ProGpuSystemThemeInfo GetTheme()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        FerroHostThemeInfo info = _eventLoop.GetTheme();
+        return new ProGpuSystemThemeInfo(
+            IsDark: (info.Flags & FerroHostThemeFlags.Dark) != 0,
+            IsHighContrast: (info.Flags & FerroHostThemeFlags.HighContrast) != 0,
+            ReducedMotion: (info.Flags & FerroHostThemeFlags.ReducedMotion) != 0,
+            TransparencyEnabled: (info.Flags & FerroHostThemeFlags.TransparencyEnabled) != 0,
+            BoldText: (info.Flags & FerroHostThemeFlags.BoldText) != 0,
+            AutoHideScrollBars: (info.Flags & FerroHostThemeFlags.AutoHideScrollBars) != 0,
+            EnergySaver: (info.Flags & FerroHostThemeFlags.EnergySaver) != 0,
+            AccentRgba8: info.AccentRgba8,
+            Accent2Rgba8: info.Accent2Rgba8,
+            Accent3Rgba8: info.Accent3Rgba8,
+            TextScaleFactor: info.TextScaleFactor,
+            ContrastLevel: info.ContrastLevel);
+    }
+
+    public bool TryLaunchUri(string uri)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (string.IsNullOrWhiteSpace(uri))
+        {
+            return false;
+        }
+        return _eventLoop.TryLaunchUri(uri.AsSpan());
+    }
+
+    public ulong TryOpenFileDialogAsync(IProGpuWindow? owner, in ProGpuFileDialogRequest request)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        FerroWindow? nativeOwner = owner is FerroWindowAdapter fw ? fw.NativeWindow : null;
+        FerroHostFileDialogDesc desc = FerroHostFileDialogDesc.CreateDefault((FerroHostFileDialogKind)request.Kind);
+        desc.Flags = request.AllowMultiple ? 1u : 0u;
+        byte[]? titleBytes = string.IsNullOrEmpty(request.Title) ? null : Encoding.UTF8.GetBytes(request.Title);
+        byte[]? suggestedBytes = string.IsNullOrEmpty(request.SuggestedFileName) ? null : Encoding.UTF8.GetBytes(request.SuggestedFileName);
+        byte[]? filtersBytes = string.IsNullOrEmpty(request.Filters) ? null : Encoding.UTF8.GetBytes(request.Filters);
+        byte[]? initialDirBytes = string.IsNullOrEmpty(request.InitialDirectory) ? null : Encoding.UTF8.GetBytes(request.InitialDirectory);
+        fixed (byte* tPtr = titleBytes)
+        fixed (byte* sPtr = suggestedBytes)
+        fixed (byte* fPtr = filtersBytes)
+        fixed (byte* dPtr = initialDirBytes)
+        {
+            desc.TitleUtf8 = tPtr;
+            desc.TitleLen = (uint)(titleBytes?.Length ?? 0);
+            desc.SuggestedNameUtf8 = sPtr;
+            desc.SuggestedNameLen = (uint)(suggestedBytes?.Length ?? 0);
+            desc.FiltersUtf8 = fPtr;
+            desc.FiltersLen = (uint)(filtersBytes?.Length ?? 0);
+            desc.InitialDirUtf8 = dPtr;
+            desc.InitialDirLen = (uint)(initialDirBytes?.Length ?? 0);
+            return _eventLoop.TryOpenFileDialogAsync(nativeOwner, in desc);
+        }
+    }
+
+    public string ReadAsyncResultUtf8(ulong requestId)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return _eventLoop.ReadAsyncResultUtf8(requestId);
     }
 
     public IReadOnlyList<ProGpuScreenInfo> EnumerateScreens()

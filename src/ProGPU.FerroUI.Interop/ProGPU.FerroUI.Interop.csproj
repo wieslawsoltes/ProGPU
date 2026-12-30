@@ -15,4 +15,8 @@
     <InternalsVisibleTo Include="ProGPU.Rendering.FerroUI, PublicKey=$(ProGPUPublicKey)" />
     <InternalsVisibleTo Include="ProGPU.FerroUI.Tests, PublicKey=$(ProGPUPublicKey)" />
   </ItemGroup>
+  <ItemGroup>
+    <None Include="buildTransitive/ProGPU.FerroUI.Interop.targets" Pack="true" PackagePath="buildTransitive/ProGPU.FerroUI.Interop.targets" />
+    <None Include="native/progpu-ferroui-wasm-stub.c" Pack="true" PackagePath="native/progpu-ferroui-wasm-stub.c" />
+  </ItemGroup>
 </Project>

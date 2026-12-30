@@ -14244,6 +14244,12 @@
       "pattern": "public\\ int\\ Width\\ \\{\\ get;\\ set;\\ \\}\\ =\\ 5;"
     },
     {
+      "id": "src.pro_gpu_text.font_api_mobile_browser_search_dirs",
+      "file": "src/ProGPU.Text/FontApi.cs",
+      "law": "ProGpuLean.Src.ProGPUText.Root.font_api_mobile_browser_search_dirs_nonempty",
+      "pattern": "OperatingSystem\\.IsAndroid\\(\\)"
+    },
+    {
       "id": "src.pro_gpu_text.pro_gpu_text_font_manager",
       "file": "src/ProGPU.Text/FontManager.cs",
       "law": "ProGpuLean.Src.ProGPUText.RootFilesPart01.font_manager_font_slant_discriminants_valid",
@@ -25254,6 +25260,24 @@
       "file": "src/ProGPU.Rust/src/native_scene/execution/draw_plan/path.rs",
       "pattern": "path_tiles\\.try_insert\\(",
       "law": "ProGpuLean.Src.ProGPURust.NativeScene.ExecutionFiles.execution_draw_plan_path_preflight_tile_dedup_invariant"
+    },
+    {
+      "id": "src.pro_gpu_ferroui_interop.wasm_stub",
+      "file": "src/ProGPU.FerroUI.Interop/native/progpu-ferroui-wasm-stub.c",
+      "pattern": "const void\\* ferro_host_get_api\\(uint32_t abi_version\\)",
+      "law": "ProGpuLean.Src.ProGPUFerroUIInterop.Root.ferroui_wasm_stub_returns_unsupported"
+    },
+    {
+      "id": "src.pro_gpu_windowing_abstractions.platform_services",
+      "file": "src/ProGPU.Windowing.Abstractions/ProGpuPlatformServices.cs",
+      "pattern": "public readonly record struct ProGpuWindowInsets\\(",
+      "law": "ProGpuLean.Src.ProGPUWindowingAbstractions.Root.progpu_platform_services_contracts_valid"
+    },
+    {
+      "id": "src.pro_gpu_backend_tests.ferro_host_v13_tests",
+      "file": "src/ProGPU.Backend.Tests/FerroHostV13Tests.cs",
+      "pattern": "public sealed class FerroHostV13Tests",
+      "law": "ProGpuLean.Src.ProGPUBackendTests.RootFiles.ferro_host_v13_tests_abi_layout_exact"
     }
   ]
 }

@@ -52,6 +52,7 @@ public interface IProGpuWindow : IDisposable
 
     ProGpuWindowMetrics GetMetrics();
     ProGpuSurfaceHandle GetSurfaceHandle();
+    TService? TryGetService<TService>() where TService : class => this as TService;
 }
 
 /// <summary>
@@ -78,6 +79,7 @@ public interface IProGpuEventLoop : IDisposable
     void Wake();
     void PostUserEvent(ulong tag, ulong payload);
     IReadOnlyList<ProGpuScreenInfo> EnumerateScreens();
+    TService? TryGetService<TService>() where TService : class => this as TService;
 }
 
 /// <summary>

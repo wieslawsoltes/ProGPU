@@ -63,6 +63,21 @@ public sealed class FerroCompositorBackend : IProGpuCompositorBackend
         return new FerroRenderTargetAdapter(target, safeW, safeH, safeScale);
     }
 
+    public IProGpuRenderTarget CreateRawHandleTarget(in ProGpuSurfaceHandle surface)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        uint safeW = Math.Max(1u, surface.Width);
+        uint safeH = Math.Max(1u, surface.Height);
+        float safeScale = surface.EffectiveScaleFactor;
+        FerroHostRawHandles raw = FerroSurfaceHandleMapper.ToHostRawHandles(in surface);
+        if (raw.WindowKind == FerroHostRawWindowKind.None)
+        {
+            return CreateOffscreenTarget(safeW, safeH, safeScale);
+        }
+        FerroRenderTarget target = _compositor.CreateRawHandleTarget(in raw, safeW, safeH, safeScale);
+        return new FerroRenderTargetAdapter(target, safeW, safeH, safeScale);
+    }
+
     public IProGpuSceneEncoder CreateSceneEncoder(int initialCapacity = 16 * 1024)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);

@@ -12,6 +12,9 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\ProGPU.Backend\ProGPU.Backend.csproj" />
+    <ProjectReference Include="..\ProGPU.FerroUI.Interop\ProGPU.FerroUI.Interop.csproj" />
+    <ProjectReference Include="..\ProGPU.Windowing.FerroUI\ProGPU.Windowing.FerroUI.csproj" />
+    <ProjectReference Include="..\ProGPU.Rendering.FerroUI\ProGPU.Rendering.FerroUI.csproj" />
     <ProjectReference Include="$(ProGpuWpfInteropProject)" />
   </ItemGroup>
 </Project>

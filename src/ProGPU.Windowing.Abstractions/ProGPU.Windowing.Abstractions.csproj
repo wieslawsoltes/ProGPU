@@ -3,6 +3,8 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <IsAotCompatible>true</IsAotCompatible>
+    <IsTrimmable>true</IsTrimmable>
     <Description>Silk.NET-free platform-neutral windowing, input, surface handle, and pluggable windowing registry abstractions for ProGPU.</Description>
     <PackageTags>progpu;windowing;abstractions;surfaces;input;ferroui</PackageTags>
   </PropertyGroup>

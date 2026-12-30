@@ -17,6 +17,7 @@ public enum ProGpuSurfaceKind : uint
     Web = 8,
     DrmGbm = 9,
     Headless = 10,
+    MetalLayer = 11,
 }
 
 /// <summary>
@@ -69,6 +70,7 @@ public readonly record struct ProGpuSurfaceHandle(
         ProGpuSurfaceKind.Android => WindowHandle != nint.Zero,
         ProGpuSurfaceKind.Web => WindowHandle != nint.Zero,
         ProGpuSurfaceKind.DrmGbm => WindowHandle != nint.Zero,
+        ProGpuSurfaceKind.MetalLayer => WindowHandle != nint.Zero,
         _ => false,
     };
 
