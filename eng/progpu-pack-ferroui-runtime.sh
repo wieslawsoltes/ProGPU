@@ -8,7 +8,7 @@ if [[ ! -x "${dotnet}" ]]; then
 fi
 
 staging_root="${PROGPU_FERROUI_NATIVE_STAGING:-${repo_root}/artifacts/ferroui-host-capi}"
-package_version="${PROGPU_PACKAGE_VERSION:-0.1.0-preview.74}"
+package_version="${PROGPU_PACKAGE_VERSION:-0.1.0-preview.75}"
 package_output="${PROGPU_PACKAGE_OUTPUT:-${repo_root}/artifacts/packages/Release}"
 requested_rids="${PROGPU_FERROUI_RIDS:-win-x64 win-arm64 linux-x64 linux-arm64 osx-arm64 osx-x64 android ios browser-wasm}"
 
