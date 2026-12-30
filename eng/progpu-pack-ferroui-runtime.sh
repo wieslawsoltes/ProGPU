@@ -19,22 +19,38 @@ for rid in ${requested_rids}; do
   has_payload=0
   case "${rid}" in
     android)
-      if [[ -f "${staging_root}/android-arm64/libferroui_host_capi.so" || -f "${staging_root}/android-x64/libferroui_host_capi.so" ]]; then
+      if [[ -f "${staging_root}/android-arm64/libferroui_host_capi.so" \
+         || -f "${staging_root}/android-arm64/lib/arm64-v8a/libferroui_host_capi.so" \
+         || -f "${staging_root}/android-arm64/runtimes/android-arm64/native/libferroui_host_capi.so" \
+         || -f "${staging_root}/android-x64/libferroui_host_capi.so" \
+         || -f "${staging_root}/android-x64/lib/x86_64/libferroui_host_capi.so" \
+         || -f "${staging_root}/android-x64/runtimes/android-x64/native/libferroui_host_capi.so" ]]; then
         has_payload=1
       fi
       ;;
     ios)
-      if [[ -d "${staging_root}/ios/ferroui_host_capi.xcframework" || -f "${staging_root}/ios-arm64/libferroui_host_capi.a" || -f "${staging_root}/iossimulator-arm64/libferroui_host_capi.a" ]]; then
+      if [[ -d "${staging_root}/ios/ferroui_host_capi.xcframework" \
+         || -f "${staging_root}/ios-arm64/libferroui_host_capi.a" \
+         || -f "${staging_root}/ios-arm64/runtimes/ios-arm64/native/libferroui_host_capi.a" \
+         || -f "${staging_root}/iossimulator-arm64/libferroui_host_capi.a" \
+         || -f "${staging_root}/iossimulator-arm64/runtimes/iossimulator-arm64/native/libferroui_host_capi.a" ]]; then
         has_payload=1
       fi
       ;;
     browser-wasm)
-      if [[ -f "${staging_root}/browser-wasm/libferroui_host_capi.a" ]]; then
+      if [[ -f "${staging_root}/browser-wasm/libferroui_host_capi.a" \
+         || -f "${staging_root}/browser-wasm/buildTransitive/browser-wasm/libferroui_host_capi.a" \
+         || -f "${staging_root}/browser-wasm/runtimes/browser-wasm/native/libferroui_host_capi.a" ]]; then
         has_payload=1
       fi
       ;;
     *)
-      if [[ -f "${staging_root}/${rid}/ferroui_host_capi.dll" || -f "${staging_root}/${rid}/libferroui_host_capi.so" || -f "${staging_root}/${rid}/libferroui_host_capi.dylib" ]]; then
+      if [[ -f "${staging_root}/${rid}/ferroui_host_capi.dll" \
+         || -f "${staging_root}/${rid}/runtimes/${rid}/native/ferroui_host_capi.dll" \
+         || -f "${staging_root}/${rid}/libferroui_host_capi.so" \
+         || -f "${staging_root}/${rid}/runtimes/${rid}/native/libferroui_host_capi.so" \
+         || -f "${staging_root}/${rid}/libferroui_host_capi.dylib" \
+         || -f "${staging_root}/${rid}/runtimes/${rid}/native/libferroui_host_capi.dylib" ]]; then
         has_payload=1
       fi
       ;;

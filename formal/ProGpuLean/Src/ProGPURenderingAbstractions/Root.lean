@@ -33,14 +33,16 @@ theorem progpu_scene_encoder_contract_types_distinct (s : PropSlot Nat) (v : Nat
   ⟨by decide, rfl, prop_slot_laws s v⟩
 
 /-- `IProGpuRenderBackend.cs`: 3 distinct backend/compositor/target contracts satisfy
-    `PropSlot` state-update and reset laws. -/
-theorem progpu_render_backend_interfaces_distinct (s : PropSlot Nat) (v : Nat) :
+    `PropSlot` state-update and reset laws, and raw-handle target dimensions (`max 1 w`, `max 1 h`) stay positive. -/
+theorem progpu_render_backend_interfaces_distinct (s : PropSlot Nat) (v w h : Nat) :
     allDistinctNat [1, 2, 3] = true ∧
     ([1, 2, 3] : List Nat).length = 3 ∧
+    1 ≤ max 1 w ∧
+    1 ≤ max 1 h ∧
     (s.setLocal v).effective = v ∧
     (s.setLocal v).clearLocal.effective = s.defaultVal ∧
     s.clearLocal.clearLocal = s.clearLocal :=
-  ⟨by decide, rfl, prop_slot_laws s v⟩
+  ⟨by decide, rfl, by omega, by omega, prop_slot_laws s v⟩
 
 /-- `ProGpuRenderingRegistry.cs`: explicit backend selection overrides default fallback,
     clearing restores the default backend, and repeated clear is idempotent. -/

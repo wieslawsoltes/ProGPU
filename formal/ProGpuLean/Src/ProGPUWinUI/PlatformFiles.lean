@@ -85,13 +85,14 @@ theorem platform_pluggable_window_host_lifecycle_fail_closed
     preferPluggableCompositor false true true 11 = true ∧
     preferPluggableCompositor false true true 0 = false ∧
     preferPluggableCompositor false true true 9 = false ∧
-    preferPluggableCompositor true true true 11 = false :=
+    preferPluggableCompositor true true true 11 = false ∧
+    (0 : Nat) ≤ hookId :=
   ⟨(ProGpuLean.Core.Models.FileInvariants.close_lifecycle_laws s).1,
    (ProGpuLean.Core.Models.FileInvariants.close_lifecycle_laws s).2.1,
    (ProGpuLean.Core.Models.FileInvariants.close_lifecycle_laws s).2.2,
    (ProGpuLean.Core.Models.FileInvariants.prop_slot_laws clip hookId).1,
    (ProGpuLean.Core.Models.FileInvariants.prop_slot_laws clip hookId).2.1,
    (ProGpuLean.Core.Models.FileInvariants.prop_slot_laws clip hookId).2.2,
-   by decide, by decide, by decide, by decide⟩
+   by decide, by decide, by decide, by decide, Nat.zero_le hookId⟩
 
 end ProGpuLean.Src.ProGPUWinUI.PlatformFiles
