@@ -2161,21 +2161,24 @@ fn native_engine_solid_path_and_masked_gradient_box_avoid_vector_wgsl() {
 
     let seen = observed.lock().unwrap();
     assert!(
-        seen.iter().any(|(lbl, st, ep)| lbl.contains("NativeVectorSolidPath")
-            && *st == ShaderStageKind::Fragment
-            && ep == "fs_solid_path_unmasked"),
+        seen.iter()
+            .any(|(lbl, st, ep)| lbl.contains("NativeVectorSolidPath")
+                && *st == ShaderStageKind::Fragment
+                && ep == "fs_solid_path_unmasked"),
         "expected fs_solid_path_unmasked, saw {seen:?}"
     );
     assert!(
-        seen.iter().any(|(lbl, st, ep)| lbl.contains("NativeVectorSolidPath")
-            && *st == ShaderStageKind::Fragment
-            && ep == "fs_solid_path_masked"),
+        seen.iter()
+            .any(|(lbl, st, ep)| lbl.contains("NativeVectorSolidPath")
+                && *st == ShaderStageKind::Fragment
+                && ep == "fs_solid_path_masked"),
         "expected fs_solid_path_masked, saw {seen:?}"
     );
     assert!(
-        seen.iter().any(|(lbl, st, ep)| lbl.contains("NativeVectorGradientBox")
-            && *st == ShaderStageKind::Fragment
-            && ep == "fs_gradient_box_masked"),
+        seen.iter()
+            .any(|(lbl, st, ep)| lbl.contains("NativeVectorGradientBox")
+                && *st == ShaderStageKind::Fragment
+                && ep == "fs_gradient_box_masked"),
         "expected fs_gradient_box_masked, saw {seen:?}"
     );
     assert!(
@@ -2183,7 +2186,9 @@ fn native_engine_solid_path_and_masked_gradient_box_avoid_vector_wgsl() {
         "solid paths and masked gradient boxes must NOT compile monolithic Vector.wgsl, saw {seen:?}"
     );
     assert!(
-        !seen.iter().any(|(lbl, _, _)| lbl.contains("NativeSolidBox")),
+        !seen
+            .iter()
+            .any(|(lbl, _, _)| lbl.contains("NativeSolidBox")),
         "lazy SolidBox pipelines must not compile when span has zero solid boxes, saw {seen:?}"
     );
 }
@@ -2238,17 +2243,21 @@ fn native_layer_effects_routes_through_stage_shader_factory_and_parallel_prewarm
     {
         let seen = observed.lock().unwrap();
         assert!(
-            seen.iter().any(|(lbl, st, ep, lk)| lbl.contains("NativeLayerEffectColorMatrix")
-                && *st == ShaderStageKind::Vertex
-                && ep == "vs_layer_effect"
-                && *lk == EnginePipelineLayoutKind::LayerEffect),
+            seen.iter().any(
+                |(lbl, st, ep, lk)| lbl.contains("NativeLayerEffectColorMatrix")
+                    && *st == ShaderStageKind::Vertex
+                    && ep == "vs_layer_effect"
+                    && *lk == EnginePipelineLayoutKind::LayerEffect
+            ),
             "expected LayerEffect vertex stage request, saw {seen:?}"
         );
         assert!(
-            seen.iter().any(|(lbl, st, ep, lk)| lbl.contains("NativeLayerEffectColorMatrix")
-                && *st == ShaderStageKind::Fragment
-                && ep == "fs_color_matrix"
-                && *lk == EnginePipelineLayoutKind::LayerEffect),
+            seen.iter().any(
+                |(lbl, st, ep, lk)| lbl.contains("NativeLayerEffectColorMatrix")
+                    && *st == ShaderStageKind::Fragment
+                    && ep == "fs_color_matrix"
+                    && *lk == EnginePipelineLayoutKind::LayerEffect
+            ),
             "expected LayerEffect fragment stage request, saw {seen:?}"
         );
     }

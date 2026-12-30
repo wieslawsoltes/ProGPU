@@ -3127,7 +3127,9 @@ impl NativeEngine {
                         self.path_vertex_buf.buffer(),
                         self.path_index_buf.buffer(),
                     ) {
-                        if use_mask || last_family != target_family || last_atlas_page != *atlas_page
+                        if use_mask
+                            || last_family != target_family
+                            || last_atlas_page != *atlas_page
                         {
                             pass.set_pipeline(pipe);
                             pass.set_bind_group(0, bg, &[]);

@@ -669,12 +669,13 @@ impl NativeGlyphPageEngine {
                 )),
             ),
             None => {
-                let m = Arc::new(self.device.create_shader_module(
-                    wgpu::ShaderModuleDescriptor {
-                        label: Some("ProGPU canonical BinaryGlyphRasterizer"),
-                        source: wgpu::ShaderSource::Wgsl(crate::shaders::BINARY_GLYPH.into()),
-                    },
-                ));
+                let m = Arc::new(
+                    self.device
+                        .create_shader_module(wgpu::ShaderModuleDescriptor {
+                            label: Some("ProGPU canonical BinaryGlyphRasterizer"),
+                            source: wgpu::ShaderSource::Wgsl(crate::shaders::BINARY_GLYPH.into()),
+                        }),
+                );
                 (m.clone(), m)
             }
         };

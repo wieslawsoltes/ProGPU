@@ -440,12 +440,9 @@ impl NativeAdvancedBlendEngine {
         } else {
             self.coverage.clone()
         };
-        let resources = self
-            .resources
-            .clone()
-            .unwrap_or_else(|| {
-                Resources::new(&self.device, self.format, self.shared_pipelines.as_deref())
-            });
+        let resources = self.resources.clone().unwrap_or_else(|| {
+            Resources::new(&self.device, self.format, self.shared_pipelines.as_deref())
+        });
         if self.resources.is_none() {
             metrics.pipelines_created += 1;
         }

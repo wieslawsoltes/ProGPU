@@ -1625,7 +1625,10 @@ impl SharedPipelineCache {
             );
         }
         for (label, source) in [
-            ("ProGPU PathSignedWindingLeaf.wgsl", shaders::PATH_SIGNED_LEAF),
+            (
+                "ProGPU PathSignedWindingLeaf.wgsl",
+                shaders::PATH_SIGNED_LEAF,
+            ),
             (
                 "ProGPU PathSignedWindingEvaluate.wgsl",
                 shaders::PATH_SIGNED_ROWS,
@@ -3812,11 +3815,15 @@ mod tests {
     #[test]
     fn enumerate_ordinary_stage_requests_covers_fast_paths_layer_effects_and_aux() {
         let requests = SharedPipelineCache::enumerate_ordinary_stage_requests();
-        assert!(requests.len() >= 80, "expected >= 80 stages, got {}", requests.len());
+        assert!(
+            requests.len() >= 80,
+            "expected >= 80 stages, got {}",
+            requests.len()
+        );
         let has = |needle: &str, ep: &str, kind: EnginePipelineLayoutKind| {
-            requests.iter().any(|r| {
-                r.label.contains(needle) && r.entry_point == ep && r.layout_kind == kind
-            })
+            requests
+                .iter()
+                .any(|r| r.label.contains(needle) && r.entry_point == ep && r.layout_kind == kind)
         };
         assert!(has(
             "NativeVectorSolidPath",
