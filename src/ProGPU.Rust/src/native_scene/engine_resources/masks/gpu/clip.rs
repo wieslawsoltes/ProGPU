@@ -118,10 +118,10 @@ async fn pipelines(engine: &mut NativeMaskEngine) -> Result<Pipelines, Error> {
         bind_group_layouts: &[Some(&layout)],
         immediate_size: 0,
     });
-    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("Native canonical raw clip transfer"),
-        source: wgpu::ShaderSource::Wgsl(crate::shaders::CLIP_COMPOSE.into()),
-    });
+    let pipeline_cache = engine
+        .shared_pipelines
+        .as_ref()
+        .and_then(|shared| shared.pipeline_cache());
     let attributes = wgpu::vertex_attr_array![0=>Float32x2,1=>Float32x2];
     let buffers = [Some(wgpu::VertexBufferLayout {
         array_stride: 16,
@@ -129,18 +129,39 @@ async fn pipelines(engine: &mut NativeMaskEngine) -> Result<Pipelines, Error> {
         attributes: &attributes,
     })];
     let make = |path| {
+        let (vs_entry, fs_entry) = if path {
+            ("vs_path", "fs_path")
+        } else {
+            ("vs_compose", "fs_compose")
+        };
+        let (vs_module, fs_module) = match &engine.shared_pipelines {
+            Some(shared) => shared.create_render_stage_modules(
+                "Native canonical raw clip transfer",
+                crate::shaders::CLIP_COMPOSE,
+                EnginePipelineLayoutKind::ClipRaw,
+                vs_entry,
+                fs_entry,
+            ),
+            None => {
+                let m = Arc::new(device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some("Native canonical raw clip transfer"),
+                    source: wgpu::ShaderSource::Wgsl(crate::shaders::CLIP_COMPOSE.into()),
+                }));
+                (m.clone(), m)
+            }
+        };
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("Native clip node and accumulation"),
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
-                module: &module,
-                entry_point: Some(if path { "vs_path" } else { "vs_compose" }),
+                module: &vs_module,
+                entry_point: Some(vs_entry),
                 compilation_options: Default::default(),
                 buffers: if path { &buffers } else { &[] },
             },
             fragment: Some(wgpu::FragmentState {
-                module: &module,
-                entry_point: Some(if path { "fs_path" } else { "fs_compose" }),
+                module: &fs_module,
+                entry_point: Some(fs_entry),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: wgpu::TextureFormat::R8Unorm,
@@ -152,7 +173,7 @@ async fn pipelines(engine: &mut NativeMaskEngine) -> Result<Pipelines, Error> {
             depth_stencil: None,
             multisample: Default::default(),
             multiview_mask: None,
-            cache: None,
+            cache: pipeline_cache.as_deref(),
         })
     };
     let result = Pipelines {

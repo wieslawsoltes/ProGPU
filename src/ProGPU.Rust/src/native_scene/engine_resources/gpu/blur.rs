@@ -54,17 +54,35 @@ impl NativeImagePageEngine {
         let device = &self.device;
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let layout = layout::blur_layout(device, unfilterable);
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Native original view-preserving Gaussian"),
-            source: wgpu::ShaderSource::Wgsl(
-                if unfilterable {
-                    crate::shaders::IMAGE_BLUR_UNFILTERABLE
-                } else {
-                    crate::shaders::IMAGE_BLUR
-                }
-                .into(),
-            ),
-        });
+        let (label, source, layout_kind) = if unfilterable {
+            (
+                "Native original view-preserving Gaussian",
+                crate::shaders::IMAGE_BLUR_UNFILTERABLE,
+                EnginePipelineLayoutKind::ImageBlurUnfilterable,
+            )
+        } else {
+            (
+                "Native original view-preserving Gaussian",
+                crate::shaders::IMAGE_BLUR,
+                EnginePipelineLayoutKind::ImageBlur,
+            )
+        };
+        let (vs_shader, fs_shader) = match &self.shared_pipelines {
+            Some(shared) => {
+                shared.create_render_stage_modules(label, source, layout_kind, "vs_main", "fs_main")
+            }
+            None => {
+                let m = Arc::new(device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some(label),
+                    source: wgpu::ShaderSource::Wgsl(source.into()),
+                }));
+                (m.clone(), m)
+            }
+        };
+        let pipeline_cache = self
+            .shared_pipelines
+            .as_ref()
+            .and_then(|shared| shared.pipeline_cache());
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Native Gaussian pipeline layout"),
             bind_group_layouts: &[Some(&layout)],
@@ -74,7 +92,7 @@ impl NativeImagePageEngine {
             label: Some("Native Gaussian pipeline"),
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
-                module: &shader,
+                module: &vs_shader,
                 entry_point: Some("vs_main"),
                 compilation_options: Default::default(),
                 buffers: &[],
@@ -83,7 +101,7 @@ impl NativeImagePageEngine {
             depth_stencil: None,
             multisample: Default::default(),
             fragment: Some(wgpu::FragmentState {
-                module: &shader,
+                module: &fs_shader,
                 entry_point: Some("fs_main"),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
@@ -93,7 +111,7 @@ impl NativeImagePageEngine {
                 })],
             }),
             multiview_mask: None,
-            cache: None,
+            cache: pipeline_cache.as_deref(),
         });
         let filter = if unfilterable {
             wgpu::FilterMode::Nearest

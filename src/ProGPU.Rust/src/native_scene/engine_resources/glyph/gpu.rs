@@ -1,5 +1,6 @@
 //! Native actual atlas capture: unchanged compute/binary/fragment kernels.
 use super::*;
+use crate::native_scene::engine::{EnginePipelineLayoutKind, SharedPipelineCache};
 use crate::native_scene::engine_gpu::{GpuMemoryOwner, NativeGpuMemoryInventory};
 use crate::native_scene::engine_resources::path::gpu::{
     self as common, NativeRasterResourceMetrics,
@@ -26,6 +27,7 @@ struct Fragment {
 pub struct NativeGlyphPageEngine {
     device: wgpu::Device,
     queue: wgpu::Queue,
+    shared_pipelines: Option<Arc<SharedPipelineCache>>,
     compute: Option<Compute>,
     binary: Option<Binary>,
     fragment: Option<Fragment>,
@@ -88,10 +90,16 @@ impl NativeGlyphPageEngine {
         Self {
             device: device.clone(),
             queue: queue.clone(),
+            shared_pipelines: None,
             compute: None,
             binary: None,
             fragment: None,
         }
+    }
+    /// Attaches a shared pipeline cache so glyph raster pipelines route through host AOT/disk
+    /// shader factories and `wgpu::PipelineCache`.
+    pub fn set_shared_pipelines(&mut self, cache: Option<Arc<SharedPipelineCache>>) {
+        self.shared_pipelines = cache;
     }
     /// Borrow the device owning glyph coverage resources.
     pub fn device(&self) -> &wgpu::Device {
@@ -542,20 +550,36 @@ impl NativeGlyphPageEngine {
                 bind_group_layouts: &[Some(&layout)],
                 immediate_size: 0,
             });
-        let module = self
-            .device
-            .create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("ProGPU canonical GlyphRasterizer"),
-                source: wgpu::ShaderSource::Wgsl(crate::shaders::GLYPH.into()),
-            });
+        let pipeline_cache = self
+            .shared_pipelines
+            .as_ref()
+            .and_then(|shared| shared.pipeline_cache());
         if fragment {
+            let (vs_module, fs_module) = match &self.shared_pipelines {
+                Some(shared) => shared.create_render_stage_modules(
+                    "ProGPU canonical GlyphRasterizer",
+                    crate::shaders::GLYPH,
+                    EnginePipelineLayoutKind::GlyphFragmentFallback,
+                    "vs_raster_fallback",
+                    "fs_raster_fallback",
+                ),
+                None => {
+                    let m = Arc::new(self.device.create_shader_module(
+                        wgpu::ShaderModuleDescriptor {
+                            label: Some("ProGPU canonical GlyphRasterizer"),
+                            source: wgpu::ShaderSource::Wgsl(crate::shaders::GLYPH.into()),
+                        },
+                    ));
+                    (m.clone(), m)
+                }
+            };
             let pipeline = self
                 .device
                 .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                     label: Some("ProGPU native glyph raster shader"),
                     layout: Some(&pipeline_layout),
                     vertex: wgpu::VertexState {
-                        module: &module,
+                        module: &vs_module,
                         entry_point: Some("vs_raster_fallback"),
                         compilation_options: Default::default(),
                         buffers: &[],
@@ -564,7 +588,7 @@ impl NativeGlyphPageEngine {
                     depth_stencil: None,
                     multisample: Default::default(),
                     fragment: Some(wgpu::FragmentState {
-                        module: &module,
+                        module: &fs_module,
                         entry_point: Some("fs_raster_fallback"),
                         compilation_options: Default::default(),
                         targets: &[Some(wgpu::ColorTargetState {
@@ -574,14 +598,35 @@ impl NativeGlyphPageEngine {
                         })],
                     }),
                     multiview_mask: None,
-                    cache: None,
+                    cache: pipeline_cache.as_deref(),
                 });
             if let Some(error) = scope.pop().await {
                 return Err(error.into());
             }
             self.fragment = Some(Fragment { layout, pipeline });
         } else {
-            let pipeline = compute(&self.device, &pipeline_layout, &module, "cs_main");
+            let module = match &self.shared_pipelines {
+                Some(shared) => shared.create_compute_stage_module(
+                    "ProGPU canonical GlyphRasterizer",
+                    crate::shaders::GLYPH,
+                    EnginePipelineLayoutKind::GlyphCompute,
+                    "cs_main",
+                    false,
+                ),
+                None => self
+                    .device
+                    .create_shader_module(wgpu::ShaderModuleDescriptor {
+                        label: Some("ProGPU canonical GlyphRasterizer"),
+                        source: wgpu::ShaderSource::Wgsl(crate::shaders::GLYPH.into()),
+                    }),
+            };
+            let pipeline = compute(
+                &self.device,
+                &pipeline_layout,
+                &module,
+                "cs_main",
+                pipeline_cache.as_deref(),
+            );
             if let Some(error) = scope.pop().await {
                 return Err(error.into());
             }
@@ -602,23 +647,51 @@ impl NativeGlyphPageEngine {
                 bind_group_layouts: &[Some(&layout)],
                 immediate_size: 0,
             });
-        let module = self
-            .device
-            .create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("ProGPU canonical BinaryGlyphRasterizer"),
-                source: wgpu::ShaderSource::Wgsl(crate::shaders::BINARY_GLYPH.into()),
-            });
+        let pipeline_cache = self
+            .shared_pipelines
+            .as_ref()
+            .and_then(|shared| shared.pipeline_cache());
+        let (h_module, v_module) = match &self.shared_pipelines {
+            Some(shared) => (
+                Arc::new(shared.create_compute_stage_module(
+                    "ProGPU canonical BinaryGlyphRasterizer",
+                    crate::shaders::BINARY_GLYPH,
+                    EnginePipelineLayoutKind::BinaryGlyphCompute,
+                    "cs_binary_horizontal",
+                    false,
+                )),
+                Arc::new(shared.create_compute_stage_module(
+                    "ProGPU canonical BinaryGlyphRasterizer",
+                    crate::shaders::BINARY_GLYPH,
+                    EnginePipelineLayoutKind::BinaryGlyphCompute,
+                    "cs_binary_vertical",
+                    false,
+                )),
+            ),
+            None => {
+                let m = Arc::new(
+                    self.device
+                        .create_shader_module(wgpu::ShaderModuleDescriptor {
+                            label: Some("ProGPU canonical BinaryGlyphRasterizer"),
+                            source: wgpu::ShaderSource::Wgsl(crate::shaders::BINARY_GLYPH.into()),
+                        }),
+                );
+                (m.clone(), m)
+            }
+        };
         let horizontal = compute(
             &self.device,
             &pipeline_layout,
-            &module,
+            &h_module,
             "cs_binary_horizontal",
+            pipeline_cache.as_deref(),
         );
         let vertical = compute(
             &self.device,
             &pipeline_layout,
-            &module,
+            &v_module,
             "cs_binary_vertical",
+            pipeline_cache.as_deref(),
         );
         if let Some(error) = scope.pop().await {
             return Err(error.into());
@@ -860,14 +933,18 @@ fn compute(
     layout: &wgpu::PipelineLayout,
     module: &wgpu::ShaderModule,
     entry: &str,
+    cache: Option<&wgpu::PipelineCache>,
 ) -> wgpu::ComputePipeline {
     device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
         label: Some(entry),
         layout: Some(layout),
         module,
         entry_point: Some(entry),
-        compilation_options: Default::default(),
-        cache: None,
+        compilation_options: wgpu::PipelineCompilationOptions {
+            zero_initialize_workgroup_memory: false,
+            ..Default::default()
+        },
+        cache,
     })
 }
 fn layout(device: &wgpu::Device, binary: bool, fragment: bool) -> wgpu::BindGroupLayout {

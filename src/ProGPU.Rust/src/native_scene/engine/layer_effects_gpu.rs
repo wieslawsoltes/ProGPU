@@ -4,7 +4,7 @@
 //! host-supplied custom WGSL fragment programs (`NativeLayerEffectProgram`), matching
 //! `progpu_native_layer_effects.cpp` bit-for-bit in uniform block packing and bindings.
 
-use super::pipelines::SharedPipelineCache;
+use super::pipelines::{EnginePipelineLayoutKind, SharedPipelineCache};
 use crate::{Error, native_scene::wire, shaders};
 use std::{num::NonZeroU64, sync::Arc};
 
@@ -588,6 +588,7 @@ impl NativeLayerEffects {
             &self.device,
             &pipeline_layout,
             &shader,
+            &shader,
             "vs_main",
             "fs_main",
             pipeline_cache.as_deref(),
@@ -691,14 +692,23 @@ impl NativeLayerEffects {
         let index = kind as usize;
         if self.pipelines[index].is_none() {
             let (label, source, entry) = PASS_SPECS[index];
-            let module = match &self.shared_pipelines {
-                Some(shared) => shared.create_shader_module(label, source),
-                None => self
-                    .device
-                    .create_shader_module(wgpu::ShaderModuleDescriptor {
-                        label: Some(label),
-                        source: wgpu::ShaderSource::Wgsl(source.into()),
-                    }),
+            let (vs_module, fs_module) = match &self.shared_pipelines {
+                Some(shared) => shared.create_render_stage_modules(
+                    label,
+                    source,
+                    EnginePipelineLayoutKind::LayerEffect,
+                    "vs_layer_effect",
+                    entry,
+                ),
+                None => {
+                    let module = Arc::new(self.device.create_shader_module(
+                        wgpu::ShaderModuleDescriptor {
+                            label: Some(label),
+                            source: wgpu::ShaderSource::Wgsl(source.into()),
+                        },
+                    ));
+                    (module.clone(), module)
+                }
             };
             let pipeline_cache = self
                 .shared_pipelines
@@ -707,7 +717,8 @@ impl NativeLayerEffects {
             self.pipelines[index] = Some(create_effect_pipeline(
                 &self.device,
                 &self.pipeline_layout,
-                &module,
+                &vs_module,
+                &fs_module,
                 "vs_layer_effect",
                 entry,
                 pipeline_cache.as_deref(),
@@ -789,7 +800,8 @@ impl NativeLayerEffects {
 fn create_effect_pipeline(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
-    module: &wgpu::ShaderModule,
+    vs_module: &wgpu::ShaderModule,
+    fs_module: &wgpu::ShaderModule,
     vertex_entry: &str,
     fragment_entry: &str,
     cache: Option<&wgpu::PipelineCache>,
@@ -798,7 +810,7 @@ fn create_effect_pipeline(
         label: Some("ProGPU layer effect"),
         layout: Some(layout),
         vertex: wgpu::VertexState {
-            module,
+            module: vs_module,
             entry_point: Some(vertex_entry),
             compilation_options: Default::default(),
             buffers: &[],
@@ -812,7 +824,7 @@ fn create_effect_pipeline(
         depth_stencil: None,
         multisample: wgpu::MultisampleState::default(),
         fragment: Some(wgpu::FragmentState {
-            module,
+            module: fs_module,
             entry_point: Some(fragment_entry),
             compilation_options: Default::default(),
             targets: &[Some(wgpu::ColorTargetState {

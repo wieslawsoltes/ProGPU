@@ -85,21 +85,37 @@ async fn pipelines(engine: &mut NativeMaskEngine) -> Result<Pipelines, Error> {
         bind_group_layouts: &[Some(&layout), Some(child)],
         immediate_size: 0,
     });
-    let module = d.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("Native canonical ClipCompose"),
-        source: wgpu::ShaderSource::Wgsl(crate::shaders::CLIP_COMPOSE.into()),
-    });
+    let (vs_module, fs_module) = match &engine.shared_pipelines {
+        Some(shared) => shared.create_render_stage_modules(
+            "Native canonical ClipCompose",
+            crate::shaders::CLIP_COMPOSE,
+            EnginePipelineLayoutKind::ClipCompose,
+            "vs_compose",
+            "fs_compose_sampled",
+        ),
+        None => {
+            let m = Arc::new(d.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("Native canonical ClipCompose"),
+                source: wgpu::ShaderSource::Wgsl(crate::shaders::CLIP_COMPOSE.into()),
+            }));
+            (m.clone(), m)
+        }
+    };
+    let pipeline_cache = engine
+        .shared_pipelines
+        .as_ref()
+        .and_then(|shared| shared.pipeline_cache());
     let pipeline = d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("Native sampled mask composition"),
         layout: Some(&pipeline_layout),
         vertex: wgpu::VertexState {
-            module: &module,
+            module: &vs_module,
             entry_point: Some("vs_compose"),
             compilation_options: Default::default(),
             buffers: &[],
         },
         fragment: Some(wgpu::FragmentState {
-            module: &module,
+            module: &fs_module,
             entry_point: Some("fs_compose_sampled"),
             compilation_options: Default::default(),
             targets: &[Some(wgpu::ColorTargetState {
@@ -112,7 +128,7 @@ async fn pipelines(engine: &mut NativeMaskEngine) -> Result<Pipelines, Error> {
         depth_stencil: None,
         multisample: Default::default(),
         multiview_mask: None,
-        cache: None,
+        cache: pipeline_cache.as_deref(),
     });
     if let Some(error) = scope.pop().await {
         return Err(error.into());
