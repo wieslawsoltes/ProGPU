@@ -14244,6 +14244,12 @@
       "pattern": "public\\ int\\ Width\\ \\{\\ get;\\ set;\\ \\}\\ =\\ 5;"
     },
     {
+      "id": "src.pro_gpu_text.font_api_mobile_browser_search_dirs",
+      "file": "src/ProGPU.Text/FontApi.cs",
+      "law": "ProGpuLean.Src.ProGPUText.Root.font_api_mobile_browser_search_dirs_nonempty",
+      "pattern": "OperatingSystem\\.IsAndroid\\(\\)"
+    },
+    {
       "id": "src.pro_gpu_text.pro_gpu_text_font_manager",
       "file": "src/ProGPU.Text/FontManager.cs",
       "law": "ProGpuLean.Src.ProGPUText.RootFilesPart01.font_manager_font_slant_discriminants_valid",

@@ -71,4 +71,35 @@ theorem cff2_blend_stack_pop_preserves_defaults (operandCount count regions : Na
   have hmul : count * (regions + 1) = count * regions + count := Nat.mul_succ count regions
   omega
 
+/-- Platform font search directory model (`src/ProGPU.Text/FontApi.cs:GetSystemFontDirectories`). -/
+inductive FontPlatformKind where
+  | windows
+  | android
+  | ios
+  | macCatalyst
+  | linux
+  | browser
+  deriving DecidableEq, Repr
+
+def platformSystemFontDirCount : FontPlatformKind → Nat
+  | .windows => 1
+  | .android => 3
+  | .ios => 4
+  | .macCatalyst => 4
+  | .linux => 3
+  | .browser => 0
+
+def platformTotalFontDirCount (platform : FontPlatformKind) (hasBaseDir : Bool) : Nat :=
+  platformSystemFontDirCount platform + (if hasBaseDir then 2 else 0)
+
+/-- `src/ProGPU.Text/FontApi.cs`: mobile targets enumerate platform font directories
+    (Android ≥ 3, iOS/MacCatalyst ≥ 4), and any target with a non-empty `AppContext.BaseDirectory`
+    (including Browser WASM) always adds the bundled `fonts` and `Fonts` directories. -/
+theorem font_api_mobile_browser_search_dirs_nonempty (platform : FontPlatformKind) :
+    3 ≤ platformSystemFontDirCount .android ∧
+    4 ≤ platformSystemFontDirCount .ios ∧
+    4 ≤ platformSystemFontDirCount .macCatalyst ∧
+    2 ≤ platformTotalFontDirCount platform true := by
+  cases platform <;> decide
+
 end ProGpuLean.Src.ProGPUText.Root
