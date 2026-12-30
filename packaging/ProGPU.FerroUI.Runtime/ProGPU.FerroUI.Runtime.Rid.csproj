@@ -8,6 +8,7 @@
     <ProGpuFerroUiRuntimeRid Condition="'$(ProGpuFerroUiRuntimeRid)' == ''">osx-arm64</ProGpuFerroUiRuntimeRid>
     <PackageId>ProGPU.FerroUI.Runtime.$(ProGpuFerroUiRuntimeRid)</PackageId>
     <IntermediateOutputPath>obj/$(Configuration)/$(ProGpuFerroUiRuntimeRid)/</IntermediateOutputPath>
+    <NuspecOutputPath>$(IntermediateOutputPath)</NuspecOutputPath>
     <Title>ProGPU FerroUI Host Native Runtime ($(ProGpuFerroUiRuntimeRid))</Title>
     <Description>Size-optimized native FerroUI Host C ABI v1.3 runtime payload (ferroui_host_capi) for $(ProGpuFerroUiRuntimeRid).</Description>
     <PackageTags>progpu;ferroui;native;runtime;$(ProGpuFerroUiRuntimeRid)</PackageTags>

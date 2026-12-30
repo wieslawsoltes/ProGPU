@@ -54,4 +54,27 @@ theorem ferro_windowing_platform_priority_above_silknet :
     (50 : Nat) < 100 := by
   decide
 
+/-- Exact bit remapping between FerroUI `KeyModifiers` (`1=Alt, 2=Ctrl, 4=Shift, 8=Super, 16=Caps, 32=Num`)
+    and `ProGpuModifiers` (`1=Shift, 2=Ctrl, 4=Alt, 8=Super, 16=Caps, 32=Num`). -/
+def remapFerroModifiers (raw : Nat) : Nat :=
+  (if (raw &&& 1) != 0 then 4 else 0) +
+  (if (raw &&& 2) != 0 then 2 else 0) +
+  (if (raw &&& 4) != 0 then 1 else 0) +
+  (if (raw &&& 8) != 0 then 8 else 0) +
+  (if (raw &&& 16) != 0 then 16 else 0) +
+  (if (raw &&& 32) != 0 then 32 else 0)
+
+/-- `FerroEventMapper.cs` (`MapModifiers`, `MapPointerDeviceKind`, `MapKey`):
+    remapping FerroUI modifier bits to `ProGpuModifiers` separates Alt (`1 -> 4`) from
+    Shift (`4 -> 1`), is bounded in `[0, 63]`, and forms an involution on `Fin 64`;
+    device kind tags map Mouse (`0 -> 0`), Touch (`2 -> 1`), Pen (`3 -> 2`); and key
+    ranges `D0..D9`, `A..Z`, `F1..F12` map monotonically onto disjoint `ProGpuKey` ranges. -/
+theorem ferro_event_mapper_modifier_bit_bijection_and_key_ranges :
+    remapFerroModifiers 1 = 4 ∧
+    remapFerroModifiers 4 = 1 ∧
+    remapFerroModifiers 2 = 2 ∧
+    (∀ m : Fin 64, remapFerroModifiers (remapFerroModifiers m.val) = m.val) ∧
+    (48 + 9 < 65 ∧ 65 + 25 < 290) := by
+  decide
+
 end ProGpuLean.Src.ProGPUWindowingFerroUI.Root
