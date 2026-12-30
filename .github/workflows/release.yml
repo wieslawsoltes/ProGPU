@@ -875,7 +875,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: wieslawsoltes/FerroUI
-          ref: 3e1faf69461fee8cf6674fdd0cab647076dc389d
+          ref: 1da32128e051a18d3a29bad487b6126ac0feee19
           path: ferroui-src
           submodules: recursive
 
