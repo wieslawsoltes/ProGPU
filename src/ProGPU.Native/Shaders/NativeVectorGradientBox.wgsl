@@ -524,6 +524,16 @@ fn fs_gradient_box_masked(input: VertexOutput) -> @location(0) vec4<f32> {
 }
 
 @fragment
+fn fs_gradient_box_masked_premultiplied(input: VertexOutput) -> @location(0) vec4<f32> {
+    let maskAlpha = sample_mask_alpha(input.position.xy);
+    let color = gradient_box_fs(input, maskAlpha);
+    if (maskAlpha <= 0.0) {
+        return vec4<f32>(0.0);
+    }
+    return vec4<f32>(color.rgb * color.a, color.a);
+}
+
+@fragment
 fn fs_gradient_box_chain(input: VertexOutput) -> @location(0) vec4<f32> {
     let maskAlpha = sample_mask_alpha(input.position.xy) *
         sample_mask_chain_alpha(input.position.xy);

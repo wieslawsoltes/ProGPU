@@ -322,7 +322,10 @@ WGPURenderPipeline create_analytic_masked_variant(
     vertex_state.buffers = &vertex_buffer_layout;
 
     WGPUBlendState blend{};
-    blend.color.srcFactor = WGPUBlendFactor_SrcAlpha;
+    // Keep geometric coverage in the shared fragment arithmetic, matching
+    // create_analytic_masked_pipeline (`fs_main_premultiplied` + BlendFactor_One),
+    // so straight-color fixed-function multiplication never differs by 1 LSB.
+    blend.color.srcFactor = WGPUBlendFactor_One;
     blend.color.dstFactor = WGPUBlendFactor_OneMinusSrcAlpha;
     blend.color.operation = WGPUBlendOperation_Add;
     blend.alpha.srcFactor = WGPUBlendFactor_One;
@@ -471,7 +474,7 @@ bool create_analytic_gradient_box_masked_pipeline(progpu_native_engine& engine) 
         engine,
         engine.gradient_box_shader,
         "vs_gradient_box",
-        "fs_gradient_box_masked",
+        "fs_gradient_box_masked_premultiplied",
         "ProGPU native per-draw masked gradient-box vector pipeline");
     return engine.analytic_gradient_box_masked_pipeline != nullptr;
 }
@@ -507,7 +510,7 @@ bool create_analytic_solid_path_masked_pipeline(progpu_native_engine& engine) {
         engine,
         engine.solid_path_shader,
         "vs_solid_path",
-        "fs_solid_path_masked",
+        "fs_solid_path_masked_premultiplied",
         "ProGPU native per-draw masked solid-path vector pipeline");
     return engine.analytic_solid_path_masked_pipeline != nullptr;
 }
