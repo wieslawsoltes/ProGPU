@@ -999,8 +999,8 @@ jobs:
 
       - name: Pack FerroUI native runtime packages
         run: |
-          PROGPU_FERROUI_NATIVE_STAGING=artifacts/ferroui-host-capi \
-          PROGPU_PACKAGE_OUTPUT=artifacts/packages-ferroui/Release \
+          PROGPU_FERROUI_NATIVE_STAGING="${GITHUB_WORKSPACE}/artifacts/ferroui-host-capi" \
+          PROGPU_PACKAGE_OUTPUT="${GITHUB_WORKSPACE}/artifacts/packages-ferroui/Release" \
           PROGPU_FERROUI_RIDS="browser-wasm linux-x64 linux-arm64 osx-arm64 osx-x64 win-x64 win-arm64" \
             ./eng/progpu-pack-ferroui-runtime.sh
 

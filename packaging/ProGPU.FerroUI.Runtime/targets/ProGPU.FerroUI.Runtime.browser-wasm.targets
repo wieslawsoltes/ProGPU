@@ -5,9 +5,9 @@
     <!-- Match Rust stable wasm32-unknown-emscripten std (-fexceptions) while keeping WASM SIMD128 enabled -->
     <WasmEnableExceptionHandling Condition="'$(WasmEnableExceptionHandling)' == ''">false</WasmEnableExceptionHandling>
     <WasmEnableSIMD Condition="'$(WasmEnableSIMD)' == ''">true</WasmEnableSIMD>
-    <ProGpuFerroUiWasmArchivePath Condition="'$(ProGpuFerroUiWasmArchivePath)' == '' And Exists('$(MSBuildThisFileDirectory)native\browser-wasm\ferroui_host_capi.a')">$(MSBuildThisFileDirectory)native\browser-wasm\ferroui_host_capi.a</ProGpuFerroUiWasmArchivePath>
-    <ProGpuFerroUiWasmArchivePath Condition="'$(ProGpuFerroUiWasmArchivePath)' == '' And Exists('$(MSBuildThisFileDirectory)native\browser-wasm\libferroui_host_capi.a')">$(MSBuildThisFileDirectory)native\browser-wasm\libferroui_host_capi.a</ProGpuFerroUiWasmArchivePath>
-    <ProGpuFerroUiWasmArchivePath Condition="'$(ProGpuFerroUiWasmArchivePath)' == ''">$(MSBuildThisFileDirectory)..\runtimes\browser-wasm\native\libferroui_host_capi.a</ProGpuFerroUiWasmArchivePath>
+    <ProGpuFerroUiWasmArchivePath Condition="'$(ProGpuFerroUiWasmArchivePath)' == '' And Exists('$(MSBuildThisFileDirectory)native/browser-wasm/ferroui_host_capi.a')">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)native/browser-wasm/ferroui_host_capi.a'))</ProGpuFerroUiWasmArchivePath>
+    <ProGpuFerroUiWasmArchivePath Condition="'$(ProGpuFerroUiWasmArchivePath)' == '' And Exists('$(MSBuildThisFileDirectory)native/browser-wasm/libferroui_host_capi.a')">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)native/browser-wasm/libferroui_host_capi.a'))</ProGpuFerroUiWasmArchivePath>
+    <ProGpuFerroUiWasmArchivePath Condition="'$(ProGpuFerroUiWasmArchivePath)' == ''">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../runtimes/browser-wasm/native/libferroui_host_capi.a'))</ProGpuFerroUiWasmArchivePath>
   </PropertyGroup>
   <ItemGroup Condition="'$(RuntimeIdentifier)' == 'browser-wasm' And Exists('$(ProGpuFerroUiWasmArchivePath)')">
     <NativeFileReference Include="$(ProGpuFerroUiWasmArchivePath)" />
