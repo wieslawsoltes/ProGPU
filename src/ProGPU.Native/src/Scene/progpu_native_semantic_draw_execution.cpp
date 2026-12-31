@@ -330,11 +330,18 @@ progpu_native_status encode_semantic_analytic_draw(
     const bool masked = mask_bind_group != nullptr ||
         mask_chain_bind_group != nullptr;
     const bool chained = mask_chain_bind_group != nullptr;
-    // Gradient boxes always stay on the lean split NativeVectorGradientBox.wgsl
-    // shader (unmasked, single-masked, and mask-chained) so they never pull in
-    // monolithic Vector.wgsl. Other masked draws keep the general program.
+    // On native backends, gradient boxes stay on the lean split
+    // NativeVectorGradientBox.wgsl shader (unmasked, single-masked, and
+    // mask-chained) so they never pull in monolithic Vector.wgsl. On browser
+    // WebGPU (PROGPU_NATIVE_BROWSER), masked/chained draws share Vector.wgsl
+    // to avoid extra software-adapter pipeline JIT compilations.
+#if defined(PROGPU_NATIVE_BROWSER)
+    const bool gradient_box_program = !masked &&
+        draw.family == semantic_analytic_family::gradient_box;
+#else
     const bool gradient_box_program =
         draw.family == semantic_analytic_family::gradient_box;
+#endif
     const bool solid_family_program = !masked && !gradient_box_program &&
         draw.family != semantic_analytic_family::general;
     const bool general_program = !gradient_box_program && !solid_family_program;
@@ -435,7 +442,12 @@ progpu_native_status encode_semantic_path_draw(
         mask_chain_bind_group != nullptr;
     const bool chained = mask_chain_bind_group != nullptr;
     WGPURenderPipeline selected_pipeline = nullptr;
-    if (draw.solid_only) {
+#if defined(PROGPU_NATIVE_BROWSER)
+    const bool use_solid_path_pipeline = false;
+#else
+    const bool use_solid_path_pipeline = draw.solid_only;
+#endif
+    if (use_solid_path_pipeline) {
         if ((!masked && !create_analytic_solid_path_pipeline(engine)) ||
             (masked && !chained &&
                 !create_analytic_solid_path_masked_pipeline(engine)) ||
