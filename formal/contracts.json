@@ -25392,6 +25392,12 @@
       "file": "src/ProGPU.Native/src/Scene/progpu_native_semantic_draw_merge.hpp",
       "pattern": "retained\\.solid_only != next\\.solid_only",
       "law": "ProGpuLean.Src.ProGPUNative.Scene.Root.semantic_path_solid_only_merge_and_routing_invariant"
+    },
+    {
+      "id": "src.pro_gpu_native.scene.advanced_blend_mask_in_source_space",
+      "file": "src/ProGPU.Native/src/Scene/progpu_native_semantic_render_execution.cpp",
+      "pattern": "const bool mask_in_source_space =\\s*advanced_blend && !operation\\.final_sample_shader;",
+      "law": "ProGpuLean.Src.ProGPUNative.Scene.Root.semantic_advanced_blend_mask_target_uses_source_extent"
     }
   ]
 }
