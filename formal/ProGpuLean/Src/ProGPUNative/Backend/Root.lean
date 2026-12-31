@@ -210,4 +210,15 @@ theorem browser_pipeline_store_generation_release_guard
   · intro hne; simp [hne]
   · simp
 
+/-- `progpu_native_prewarm.cpp`: browser WebGPU builds skip split solid-path and masked
+    gradient-box prewarm keys (`browserMode = true`) while native builds include both hot-first
+    split recipes (`browserMode = false`). -/
+def prewarmIncludesSplitVectorRecipes (browserMode : Bool) : Bool :=
+  !browserMode
+
+theorem prewarm_browser_vs_native_split_vector_guard :
+    prewarmIncludesSplitVectorRecipes false = true ∧
+    prewarmIncludesSplitVectorRecipes true = false := by
+  decide
+
 end ProGpuLean.Src.ProGPUNative.Backend.Root

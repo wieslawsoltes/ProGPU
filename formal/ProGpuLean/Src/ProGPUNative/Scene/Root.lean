@@ -84,4 +84,22 @@ theorem semantic_advanced_blend_mask_target_uses_source_extent
   unfold selectMaskTargetOrigin layerMaskInSourceSpace
   simp
 
+/-- `progpu_native_semantic_draw_execution.cpp` / `progpu_native_semantic_render_execution.cpp`:
+    browser WebGPU (`browserMode = true`) routes solid paths and masked gradient boxes through
+    the shared `Vector.wgsl` pipeline set to avoid extra SwiftShader JIT compilations, while
+    native backends (`browserMode = false`) keep the lean split pipelines. -/
+def usesSplitSolidPathPipeline (browserMode solidOnly : Bool) : Bool :=
+  !browserMode && solidOnly
+
+def usesSplitGradientBoxPipeline (browserMode masked : Bool) : Bool :=
+  if browserMode then !masked else true
+
+theorem browser_shared_vector_pipeline_routing_sound (masked solidOnly : Bool) :
+    usesSplitSolidPathPipeline true solidOnly = false ∧
+    usesSplitSolidPathPipeline false true = true ∧
+    usesSplitGradientBoxPipeline true true = false ∧
+    usesSplitGradientBoxPipeline true false = true ∧
+    usesSplitGradientBoxPipeline false masked = true := by
+  cases masked <;> cases solidOnly <;> decide
+
 end ProGpuLean.Src.ProGPUNative.Scene.Root

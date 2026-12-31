@@ -36,6 +36,11 @@ bool prewarm_family(progpu_native_engine& engine, const pipeline_key& key) {
         case pipeline_family::solid_rectangle:
             return ensure_solid_pipeline(engine);
         case pipeline_family::analytic_primitive:
+#if defined(PROGPU_NATIVE_BROWSER)
+            return create_analytic_pipeline(engine) &&
+                create_analytic_family_pipelines(engine) &&
+                create_analytic_gradient_box_pipeline(engine);
+#else
             if (recipe == 1U) {
                 return create_analytic_family_pipelines(engine) &&
                     create_analytic_gradient_box_pipeline(engine) &&
@@ -45,6 +50,7 @@ bool prewarm_family(progpu_native_engine& engine, const pipeline_key& key) {
                 create_analytic_family_pipelines(engine) &&
                 create_analytic_gradient_box_pipeline(engine) &&
                 create_analytic_solid_path_pipeline(engine);
+#endif
         case pipeline_family::native_fast_ui:
             if (recipe == 1U) {
                 return create_glyph_resources(engine, false) &&
@@ -142,6 +148,9 @@ bool prewarm_family(progpu_native_engine& engine, const pipeline_key& key) {
         case pipeline_family::brush_mask:
             return create_analytic_brush_mask_pipeline(engine);
         case pipeline_family::masked_vector:
+#if defined(PROGPU_NATIVE_BROWSER)
+            return create_analytic_masked_pipeline(engine);
+#else
             if (recipe == 1U) {
                 return create_analytic_gradient_box_masked_pipeline(engine) &&
                     create_analytic_solid_path_masked_pipeline(engine);
@@ -149,6 +158,7 @@ bool prewarm_family(progpu_native_engine& engine, const pipeline_key& key) {
             return create_analytic_gradient_box_masked_pipeline(engine) &&
                 create_analytic_solid_path_masked_pipeline(engine) &&
                 create_analytic_masked_pipeline(engine);
+#endif
         case pipeline_family::masked_text:
             return create_text_pipeline(engine) && create_text_masked_pipeline(engine);
         case pipeline_family::retained_3d:
@@ -186,9 +196,13 @@ std::vector<pipeline_key> common_prewarm_keys() {
         key(pipeline_family::solid_rectangle),
         key(pipeline_family::retained_image, 0U),
         key(pipeline_family::retained_image, 1U),
+#if defined(PROGPU_NATIVE_BROWSER)
+        key(pipeline_family::analytic_primitive),
+#else
         key(pipeline_family::analytic_primitive, 1U),
         key(pipeline_family::masked_vector, 1U),
         key(pipeline_family::mask_chain, 3U),
+#endif
         key(pipeline_family::group_composite),
         key(pipeline_family::masked_group_composite),
         key(pipeline_family::fixed_group_blend, source_over),
@@ -203,8 +217,12 @@ std::vector<pipeline_key> common_prewarm_keys() {
         key(pipeline_family::clip_path),
         key(pipeline_family::sampled_mask_composition),
         key(pipeline_family::brush_mask),
+#if defined(PROGPU_NATIVE_BROWSER)
+        key(pipeline_family::masked_vector),
+#else
         key(pipeline_family::analytic_primitive, 0U),
         key(pipeline_family::masked_vector, 0U),
+#endif
         key(pipeline_family::mask_chain, 0U),
         key(pipeline_family::mask_chain, 1U),
         key(pipeline_family::mask_chain, 2U),

@@ -8530,7 +8530,11 @@ progpu_native_status render_scene(
                 entry.key = 6U;
             } else if constexpr (std::is_same_v<draw_type, semantic_path_draw>) {
                 entry.path = draw;
+#if defined(PROGPU_NATIVE_BROWSER)
+                entry.key = 1U;
+#else
                 entry.key = draw.solid_only ? 8U : 1U;
+#endif
             } else if constexpr (std::is_same_v<draw_type, semantic_glyph_draw>) {
                 entry.glyph = draw;
                 // Painted runs bind their paint: a batch for each paint.
