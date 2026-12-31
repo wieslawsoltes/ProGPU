@@ -83,6 +83,13 @@ with zipfile.ZipFile(nupkg, "r") as z:
     entries = {info.filename: info.file_size for info in z.infolist()}
 if rid == "browser-wasm":
     matches = [k for k, sz in entries.items() if k.endswith("ferroui_host_capi.a") and sz > 0]
+    js_libs = [k for k, sz in entries.items() if k.endswith("progpu-browser-bridge.lib.js") and sz > 0]
+    if not js_libs:
+        raise SystemExit(
+            f"ERROR: {nupkg} is missing buildTransitive/progpu-browser-bridge.lib.js. "
+            f"Archive entries: {sorted(entries.keys())}"
+        )
+    matches.extend(js_libs)
 elif rid == "android":
     matches = [k for k, sz in entries.items() if k.startswith("runtimes/android-") and k.endswith("/native/libferroui_host_capi.so") and sz > 0]
 elif rid == "ios":

@@ -897,6 +897,13 @@
       "law": "ProGpuLean.Bindings.Rust.ProGPUNativeSys.Root.webgpu_header_pin_sha256_valid"
     },
     {
+      "id": "bindings.rust_progpu_native_sys.rust_progpu_native_sys_progpu_native_sys_pic_and_wasmeh",
+      "file": "bindings/rust/progpu-native-sys/build.rs",
+      "pattern": "(-DCMAKE_POSITION_INDEPENDENT_CODE=ON)",
+      "expected": "-DCMAKE_POSITION_INDEPENDENT_CODE=ON",
+      "law": "ProGpuLean.Bindings.Rust.ProGPUNativeSys.Root.sdk_and_browser_libraries_valid"
+    },
+    {
       "id": "src.windows_path.windows_path_dupenv_length_guard",
       "file": "src/ProGPU.Rust/windows-path/src/lib.rs",
       "pattern": "if status != 0 \\|\\| buffer\\.0\\.is_null\\(\\) \\|\\| (length < 2)",

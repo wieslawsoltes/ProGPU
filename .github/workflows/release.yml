@@ -844,7 +844,7 @@ jobs:
     name: Build FerroUI Host C ABI runtime (${{ matrix.rid }})
     needs: source
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -852,32 +852,52 @@ jobs:
           - os: ubuntu-24.04
             rid: browser-wasm
             target: wasm32-unknown-emscripten
+            features: ''
           - os: ubuntu-24.04
             rid: linux-x64
             target: x86_64-unknown-linux-gnu
+            features: ''
           - os: ubuntu-24.04-arm
             rid: linux-arm64
             target: aarch64-unknown-linux-gnu
+            features: ''
           - os: macos-15
             rid: osx-arm64
             target: aarch64-apple-darwin
-          - os: macos-15
+            features: ''
+          - os: macos-15-intel
             rid: osx-x64
             target: x86_64-apple-darwin
+            features: ''
           - os: windows-2025
             rid: win-x64
             target: x86_64-pc-windows-msvc
+            features: win32,headless,vello-cpu,vello-hybrid,vello-gpu,skia,direct2d,progpu,progpu-rust,harfbuzz
           - os: windows-11-arm
             rid: win-arm64
             target: aarch64-pc-windows-msvc
+            features: win32,headless,vello-cpu,vello-hybrid,vello-gpu,skia,direct2d,progpu,progpu-rust,harfbuzz
     steps:
+      - name: Checkout ProGPU source (current release commit)
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.source.outputs.commit }}
+          path: progpu-src
+
       - name: Checkout FerroUI Host C ABI source (pinned)
         uses: actions/checkout@v4
         with:
           repository: wieslawsoltes/FerroUI
-          ref: 1da32128e051a18d3a29bad487b6126ac0feee19
+          ref: d58c44f311285a674aa3acda20966910704cd133
           path: ferroui-src
           submodules: recursive
+
+      - name: Sync current ProGPU progpu-native-sys build script
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp progpu-src/bindings/rust/progpu-native-sys/build.rs \
+             ferroui-src/third_party/ProGPU/bindings/rust/progpu-native-sys/build.rs
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -890,11 +910,14 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
-      - name: Install .NET 10 wasm-tools workload and expose Emscripten tools
+      - name: Install browser-wasm build tools (cmake, ninja, .NET 10 wasm-tools)
         if: matrix.rid == 'browser-wasm'
         shell: bash
         run: |
           set -euo pipefail
+          sudo find /etc/apt/sources.list.d -name 'microsoft*' -delete
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build
           dotnet workload install wasm-tools --skip-manifest-update
           for root in "${DOTNET_ROOT:-}" "$HOME/.dotnet" "/usr/share/dotnet"; do
             [[ -n "$root" && -d "$root/packs" ]] || continue
@@ -910,24 +933,76 @@ jobs:
             fi
           done
 
-      - name: Install Linux FerroUI windowing/font dev headers
+      - name: Install Linux FerroUI full-backend build and windowing dependencies
         if: runner.os == 'Linux' && matrix.rid != 'browser-wasm'
         shell: bash
         run: |
           set -euo pipefail
           sudo find /etc/apt/sources.list.d -name 'microsoft*' -delete
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pkg-config libfontconfig1-dev libfreetype6-dev libx11-dev libxcb1-dev libxkbcommon-dev libwayland-dev
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config clang cmake ninja-build python3 git \
+            libfontconfig1-dev libfreetype6-dev \
+            libx11-dev libxcb1-dev libxkbcommon-dev libwayland-dev \
+            libgl1 libegl1 libvulkan1 libvulkan-dev
 
-      - name: Build and stage ferroui_host_capi (${{ matrix.rid }})
+      - name: Ensure macOS native build tools
+        if: runner.os == 'macOS'
         shell: bash
         run: |
           set -euo pipefail
+          if ! command -v ninja >/dev/null 2>&1; then
+            HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1 brew install ninja
+          fi
+
+      - name: Build and stage ferroui_host_capi (${{ matrix.rid }})
+        if: runner.os != 'Windows'
+        shell: bash
+        env:
+          PROGPU_SOURCE_DIR: ${{ github.workspace }}/progpu-src
+        run: |
+          set -euo pipefail
           py="$(command -v python3 || command -v python)"
-          "$py" ferroui-src/scripts/release/host_capi_package.py \
-            --rid "${{ matrix.rid }}" \
-            --tier lean \
-            --out "${{ github.workspace }}/artifacts/ferroui-host-capi/${{ matrix.rid }}"
+          args=(--rid "${{ matrix.rid }}" --tier full --out "${{ github.workspace }}/artifacts/ferroui-host-capi/${{ matrix.rid }}")
+          if [[ -n "${{ matrix.features }}" ]]; then
+            args+=(--features "${{ matrix.features }}")
+          fi
+          "$py" ferroui-src/scripts/release/host_capi_package.py "${args[@]}"
+
+      - name: Build and stage ferroui_host_capi on Windows (${{ matrix.rid }})
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          PROGPU_SOURCE_DIR: ${{ github.workspace }}\progpu-src
+          # The MSVC STL of the runner asks for a newer Clang than the one installed.
+          CXXFLAGS: -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ('${{ matrix.rid }}' -eq 'win-arm64') {
+            $devArch = 'arm64'
+            $toolComponent = 'Microsoft.VisualStudio.Component.VC.Tools.ARM64'
+          } else {
+            $devArch = 'x64'
+            $toolComponent = 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64'
+          }
+          $vsWhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vsInstall = (& $vsWhere -latest -products * -requires $toolComponent -property installationPath | Select-Object -First 1)
+          if (-not $vsInstall) {
+            throw "Visual Studio C++ build tools ($toolComponent) were not found."
+          }
+          Import-Module (Join-Path $vsInstall 'Common7/Tools/Microsoft.VisualStudio.DevShell.dll')
+          Enter-VsDevShell -VsInstallPath $vsInstall -SkipAutomaticLocation -DevCmdArguments "-arch=$devArch -host_arch=$devArch" | Out-Null
+          if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) {
+            python -m pip install --upgrade ninja
+          }
+          $args = @('--rid', '${{ matrix.rid }}', '--tier', 'full', '--out', '${{ github.workspace }}/artifacts/ferroui-host-capi/${{ matrix.rid }}')
+          if ('${{ matrix.features }}') {
+            $args += @('--features', '${{ matrix.features }}')
+          }
+          python ferroui-src/scripts/release/host_capi_package.py @args
+          if ($LASTEXITCODE -ne 0) {
+            throw "host_capi_package.py failed with exit code $LASTEXITCODE"
+          }
 
       - name: Upload FerroUI Host C ABI runtime (${{ matrix.rid }})
         uses: actions/upload-artifact@v7
