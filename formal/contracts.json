@@ -25394,6 +25394,12 @@
       "law": "ProGpuLean.Src.ProGPUNative.Scene.Root.semantic_path_solid_only_merge_and_routing_invariant"
     },
     {
+      "id": "bindings.progpu_native_sys.windows_crt_static_cmake_runtime",
+      "file": "bindings/rust/progpu-native-sys/build.rs",
+      "pattern": "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded",
+      "law": "ProGpuLean.Bindings.Rust.ProGPUNativeSys.Root.windows_crt_static_cmake_runtime_isolated"
+    },
+    {
       "id": "src.pro_gpu_native.scene.advanced_blend_mask_in_source_space",
       "file": "src/ProGPU.Native/src/Scene/progpu_native_semantic_render_execution.cpp",
       "pattern": "const bool mask_in_source_space =\\s*advanced_blend && !operation\\.final_sample_shader;",
