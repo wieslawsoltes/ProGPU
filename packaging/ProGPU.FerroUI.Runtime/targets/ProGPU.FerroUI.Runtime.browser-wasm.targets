@@ -11,6 +11,7 @@
   </PropertyGroup>
   <ItemGroup Condition="'$(RuntimeIdentifier)' == 'browser-wasm' And Exists('$(ProGpuFerroUiWasmArchivePath)')">
     <NativeFileReference Include="$(ProGpuFerroUiWasmArchivePath)" />
+    <DirectPInvoke Include="ferroui_host_capi" />
     <!-- Rust wasm32-unknown-emscripten enables nontrapping-fptoint/sign-ext/multivalue/mutable-globals/reference-types by default;
          pass them to .NET's post-link wasm-opt DWARF strip validation pass. -->
     <WasmOptConfigurationFlags Include="--enable-nontrapping-float-to-int" />
