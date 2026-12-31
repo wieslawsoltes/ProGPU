@@ -935,13 +935,18 @@ jobs:
           fi
           echo "$em_tools/emscripten" >> "$GITHUB_PATH"
           echo "$em_tools/bin" >> "$GITHUB_PATH"
+          export DOTNET_EMSCRIPTEN_LLVM_ROOT="$em_tools/bin"
+          export DOTNET_EMSCRIPTEN_BINARYEN_ROOT="$em_tools"
           echo "DOTNET_EMSCRIPTEN_LLVM_ROOT=$em_tools/bin" >> "$GITHUB_ENV"
           echo "DOTNET_EMSCRIPTEN_BINARYEN_ROOT=$em_tools" >> "$GITHUB_ENV"
           if [[ -n "${em_cache:-}" ]]; then
+            export EM_CACHE="$em_cache"
+            export FROZEN_CACHE=1
             echo "EM_CACHE=$em_cache" >> "$GITHUB_ENV"
             echo "FROZEN_CACHE=1" >> "$GITHUB_ENV"
           fi
           if [[ -n "${em_node:-}" ]]; then
+            export DOTNET_EMSCRIPTEN_NODE_JS="$em_node"
             echo "DOTNET_EMSCRIPTEN_NODE_JS=$em_node" >> "$GITHUB_ENV"
           fi
           echo "Exposed .NET 10 emscripten: $em_tools/emscripten"
