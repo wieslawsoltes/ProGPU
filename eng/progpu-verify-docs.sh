@@ -28,4 +28,7 @@ for package_id in "${progpu_package_ids[@]}"; do
   require_text "docs/release.md" "\`${package_id}\`"
 done
 
+python3 "${repo_root}/eng/progpu-verify-mt-invariants.py"
+python3 -m unittest "${repo_root}/eng/tests/test_mt_invariants.py"
+
 echo "ProGPU documentation/package table verification succeeded."
