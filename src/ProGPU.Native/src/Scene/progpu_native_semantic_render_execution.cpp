@@ -9674,11 +9674,17 @@ progpu_native_status render_scene(
                         push_operation.effect_cache_operation_id =
                             layer.composite_revision;
                     }
-                    // Replay does not composite a non-drawable parent target.
-                    // In particular its zero extent cannot host a picture mask.
+                    const bool mask_in_source_space =
+                        advanced_blend && !operation.final_sample_shader;
+                    const bool mask_extent_drawable = !mask_in_source_space ||
+                        (source_extent.width != 0U && source_extent.height != 0U);
+                    // Replay does not composite a non-drawable parent target,
+                    // nor resolve a mask into an empty advanced-blend source.
+                    // In particular a zero extent cannot host a picture mask.
                     // Retain the layer operation and source input; only omit
                     // the unused GPU mask binding, not resource validation.
-                    if (composite_drawable && layer.mask_resource_index !=
+                    if (composite_drawable && mask_extent_drawable &&
+                        layer.mask_resource_index !=
                             PROGPU_NATIVE_SCENE_NO_INDEX) {
                         const auto resource = read_resource(
                             layer.mask_resource_index);
@@ -9690,14 +9696,16 @@ progpu_native_status render_scene(
                         const auto mask_begin = trace_encode_checkpoints
                             ? cpu_clock::now() : cpu_clock::time_point{};
                         semantic_layer_mask_failure_detail mask_failure;
-                        const auto& mask_target = operation.replace_axis_clip_background ||
-                            operation.axis_clip_composite ? source_extent : target_extent;
+                        const auto& mask_target = mask_in_source_space
+                            ? source_extent : target_extent;
                         const bool mask_created = create_semantic_layer_mask_binding(
                                 *engine,
                                 bytes,
                                 resource,
-                                // New coverage resolves into source-local scratch,
-                                // not directly into the parent attachment.
+                                // Advanced-blend resolve passes sample the mask
+                                // in source-local scratch coordinates, whereas
+                                // direct and final-shader composites sample it
+                                // in parent target coordinates.
                                 mask_target,
                                 frame->dpi_scale,
                                 deform_mask_with_composite_guidelines
