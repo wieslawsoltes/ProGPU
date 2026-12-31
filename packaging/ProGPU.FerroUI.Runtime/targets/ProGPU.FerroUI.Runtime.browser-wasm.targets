@@ -2,8 +2,8 @@
   <PropertyGroup Condition="'$(RuntimeIdentifier)' == 'browser-wasm'">
     <ProGpuFerroUiWasmNativeSupplied>true</ProGpuFerroUiWasmNativeSupplied>
     <WasmBuildNative Condition="'$(WasmBuildNative)' == ''">true</WasmBuildNative>
-    <!-- Match Rust stable wasm32-unknown-emscripten std (-fexceptions) while keeping WASM SIMD128 enabled -->
-    <WasmEnableExceptionHandling Condition="'$(WasmEnableExceptionHandling)' == ''">false</WasmEnableExceptionHandling>
+    <!-- Match Rust stable wasm32-unknown-emscripten std native WASM exception handling (-fwasm-exceptions / __cpp_exception) while keeping WASM SIMD128 enabled -->
+    <WasmEnableExceptionHandling Condition="'$(WasmEnableExceptionHandling)' == ''">true</WasmEnableExceptionHandling>
     <WasmEnableSIMD Condition="'$(WasmEnableSIMD)' == ''">true</WasmEnableSIMD>
     <ProGpuFerroUiWasmArchivePath Condition="'$(ProGpuFerroUiWasmArchivePath)' == '' And Exists('$(MSBuildThisFileDirectory)native/browser-wasm/ferroui_host_capi.a')">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)native/browser-wasm/ferroui_host_capi.a'))</ProGpuFerroUiWasmArchivePath>
     <ProGpuFerroUiWasmArchivePath Condition="'$(ProGpuFerroUiWasmArchivePath)' == '' And Exists('$(MSBuildThisFileDirectory)native/browser-wasm/libferroui_host_capi.a')">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)native/browser-wasm/libferroui_host_capi.a'))</ProGpuFerroUiWasmArchivePath>
