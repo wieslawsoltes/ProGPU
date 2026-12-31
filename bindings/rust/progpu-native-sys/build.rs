@@ -126,10 +126,16 @@ fn build_browser(source: &Path) -> Result<(), String> {
         || emcc_cflags.split_whitespace().any(|flag| flag == "-pthread")
         || cxx_flags.split_whitespace().any(|flag| flag == "-pthread");
     let external_js = threads || env::var_os("CARGO_FEATURE_EXTERNAL_BROWSER_JS").is_some();
-    let build_dir_name = match (threads, external_js) {
-        (true, _) => "progpu-native-browser-bridge-threads",
-        (false, true) => "progpu-native-browser-bridge-extjs",
-        (false, false) => "progpu-native-browser-bridge",
+    let wasm_eh = target_features.split(',').any(|feature| feature == "exception-handling")
+        || emcc_cflags.split_whitespace().any(|flag| flag == "-fwasm-exceptions")
+        || cxx_flags.split_whitespace().any(|flag| flag == "-fwasm-exceptions");
+    let build_dir_name = match (threads, external_js, wasm_eh) {
+        (true, _, true) => "progpu-native-browser-bridge-threads-wasmeh",
+        (true, _, false) => "progpu-native-browser-bridge-threads",
+        (false, true, true) => "progpu-native-browser-bridge-extjs-wasmeh",
+        (false, true, false) => "progpu-native-browser-bridge-extjs",
+        (false, false, true) => "progpu-native-browser-bridge-wasmeh",
+        (false, false, false) => "progpu-native-browser-bridge",
     };
     let build = PathBuf::from(env::var("OUT_DIR").unwrap()).join(build_dir_name);
     fs::create_dir_all(&build).map_err(|error| error.to_string())?;
@@ -152,6 +158,10 @@ fn build_browser(source: &Path) -> Result<(), String> {
     if threads {
         c_flags.push("-pthread");
         cxx_extra_flags.push("-pthread");
+    }
+    if wasm_eh {
+        c_flags.push("-fwasm-exceptions");
+        cxx_extra_flags.push("-fwasm-exceptions");
     }
     if external_js {
         cxx_extra_flags.push("-DPROGPU_NATIVE_BROWSER_BRIDGE_EXTERNAL_JS=1");
@@ -187,6 +197,9 @@ fn build_browser(source: &Path) -> Result<(), String> {
     if threads {
         abis.flag("-pthread");
     }
+    if wasm_eh {
+        abis.flag("-fwasm-exceptions");
+    }
     for name in [
         "progpu_native_scene_builder_c",
         "progpu_native_font_c",
@@ -217,7 +230,7 @@ fn compile_native_abis(include: &Path, sdk: &Path) {
         build.file(format!("native/{name}.cpp"));
     }
     if env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("msvc") {
-        build.flag("-fvisibility=hidden");
+        build.flag("-fvisibility=hidden").pic(true);
     }
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
         // Link the static C++ runtime and ABI *after* the static SDK libraries below so lld
@@ -399,10 +412,19 @@ fn build_from_source(source: &Path, rid: &str) -> Result<PathBuf, String> {
             let compiler = env::var("PROGPU_NATIVE_CXX_COMPILER")
                 .unwrap_or_else(|_| if windows { "clang-cl".to_string() } else { "clang++".to_string() });
             configure.arg(format!("-DCMAKE_CXX_COMPILER={compiler}"));
+            if windows && compiler.to_ascii_lowercase().contains("clang") {
+                let clang_target = if rid == "win-arm64" {
+                    "aarch64-pc-windows-msvc"
+                } else {
+                    "x86_64-pc-windows-msvc"
+                };
+                configure.arg(format!("-DCMAKE_CXX_COMPILER_TARGET={clang_target}"));
+            }
         }
     }
     configure
         .arg("-DCMAKE_BUILD_TYPE=Release")
+        .arg("-DCMAKE_POSITION_INDEPENDENT_CODE=ON")
         .arg(format!("-DPROGPU_NATIVE_DAWN_WEBGPU_INCLUDE_DIR={}", webgpu.display()))
         .args([
             "-DPROGPU_NATIVE_DAWN_LIBRARY_TYPE=STATIC",

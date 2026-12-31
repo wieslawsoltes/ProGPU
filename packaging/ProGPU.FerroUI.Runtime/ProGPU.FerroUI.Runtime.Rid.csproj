@@ -111,6 +111,9 @@
           Condition="'$(_BrowserWasmArchive)' != ''"
           Pack="true"
           PackagePath="buildTransitive/native/browser-wasm/ferroui_host_capi.a" />
+    <None Include="targets/progpu-browser-bridge.lib.js"
+          Pack="true"
+          PackagePath="buildTransitive/progpu-browser-bridge.lib.js" />
     <None Include="targets/ProGPU.FerroUI.Runtime.browser-wasm.targets"
           Pack="true"
           PackagePath="buildTransitive/$(PackageId).targets" />
