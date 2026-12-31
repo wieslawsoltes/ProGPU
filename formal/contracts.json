@@ -10837,6 +10837,12 @@
       "pattern": "var addressModeU = \\(float\\)cmd\\.TextureAddressModeU;\\s*var addressModeV = \\(float\\)cmd\\.TextureAddressModeV;[\\s\\S]*?colorBlendMode: addressModeU,\\s*patchOpacity: addressModeV,[\\s\\S]*?colorBlendMode: addressModeU,\\s*patchOpacity: addressModeV,"
     },
     {
+      "id": "src.pro_gpu_scene.nested_layer_keeps_outer_analytic_masks",
+      "file": "src/ProGPU.Scene/Compositor.cs",
+      "law": "ProGpuLean.Src.ProGPUScene.RootFilesPart03.compositor_nested_layer_keeps_outer_analytic_masks",
+      "pattern": "var savedAnalyticMasksToReturnToPool = RentListSnapshot\\(_analyticMasksToReturnToPool, out var savedAnalyticMasksToReturnToPoolCount\\);[\\s\\S]*?_masksToReturnToPool\\.Clear\\(\\);\\s*_analyticMasksToReturnToPool\\.Clear\\(\\);[\\s\\S]*?ReturnAnalyticMaskResourcesToPool\\(\\);[^\\n]*\\n\\s*RestoreList\\(_analyticMasksToReturnToPool, savedAnalyticMasksToReturnToPool, savedAnalyticMasksToReturnToPoolCount\\);[\\s\\S]*?ReturnListSnapshot\\(savedAnalyticMasksToReturnToPool, savedAnalyticMasksToReturnToPoolCount\\);"
+    },
+    {
       "id": "src.pro_gpu_scene.hit_test_index_describes",
       "file": "src/ProGPU.Scene/GpuRenderCommandHitTestCache.cs",
       "law": "ProGpuLean.Src.ProGPUScene.RootFilesPart03.compositor_hit_test_index_publish_holds_collected_content",

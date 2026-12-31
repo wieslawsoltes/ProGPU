@@ -710,4 +710,64 @@ public sealed class CompositorClipTests
             context.PopGeometryClip();
         }
     }
+
+    [Fact]
+    public void RoundedClipsOutliveACachedLayerOfTheSameFrame()
+    {
+        using var withLayer = new HeadlessWindow(200, 200);
+        using var withoutLayer = new HeadlessWindow(200, 200);
+        withLayer.Content = new RoundedClipsAroundLayerVisual(hasLayer: true);
+        withoutLayer.Content = new RoundedClipsAroundLayerVisual(hasLayer: false);
+        withoutLayer.Render();
+        byte[] expected = withoutLayer.ReadPixels();
+
+        // The later frames replay the commands of the first, which still name its mask bind groups.
+        for (int frame = 1; frame <= 3; frame++)
+        {
+            withLayer.Render();
+            byte[] actual = withLayer.ReadPixels();
+            int differing = 0;
+            for (int index = 0; index < expected.Length; index += 4)
+            {
+                differing += expected.AsSpan(index, 4).SequenceEqual(actual.AsSpan(index, 4)) ? 0 : 1;
+            }
+
+            Assert.True(differing == 0, $"frame {frame}: {differing} pixels differ from the frame without a layer.");
+        }
+
+        Assert.True(withLayer.Compositor.Metrics.SceneCacheHit);
+        Assert.True(
+            withLayer.Compositor.Metrics.AnalyticMaskBindGroupCount >= 13,
+            "A mask bind group of the scene was released.");
+    }
+
+    /// <summary>Twelve rounded clips, then a cached layer that draws nothing, then one more clip.</summary>
+    private sealed class RoundedClipsAroundLayerVisual : FrameworkElement
+    {
+        public RoundedClipsAroundLayerVisual(bool hasLayer)
+        {
+            AddChild(new RoundedClipsVisual(0, 12));
+            if (hasLayer)
+            {
+                AddChild(new FrameworkElement { Width = 20f, Height = 20f, CacheAsLayer = true });
+            }
+
+            AddChild(new RoundedClipsVisual(12, 1));
+        }
+    }
+
+    private sealed class RoundedClipsVisual(int first, int count) : FrameworkElement
+    {
+        public override void OnRender(DrawingContext context)
+        {
+            for (int index = first; index < first + count; index++)
+            {
+                var rect = new Rect(20f + index % 4 * 40f, 20f + index / 4 * 40f, 30f, 30f);
+                context.PushGeometryClip(
+                    PrimitivePathGeometry.CreateRoundedRectangle(rect.X, rect.Y, rect.Width, rect.Height, 8f, 8f));
+                context.DrawRectangle(new SolidColorBrush(new Vector4(1f, 0.05f * index, 0f, 1f)), null, rect);
+                context.PopGeometryClip();
+            }
+        }
+    }
 }
