@@ -908,7 +908,7 @@ jobs:
         if: matrix.rid == 'browser-wasm'
         uses: actions/setup-dotnet@v5
         with:
-          dotnet-version: '10.0.x'
+          global-json-file: progpu-src/global.json
 
       - name: Install browser-wasm build tools (cmake, ninja, .NET 10 wasm-tools)
         if: matrix.rid == 'browser-wasm'
@@ -918,20 +918,34 @@ jobs:
           sudo find /etc/apt/sources.list.d -name 'microsoft*' -delete
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends cmake ninja-build
-          dotnet workload install wasm-tools --skip-manifest-update
+          (cd progpu-src && dotnet --version && dotnet workload install wasm-tools --skip-manifest-update)
+          em_tools=""
           for root in "${DOTNET_ROOT:-}" "$HOME/.dotnet" "/usr/share/dotnet"; do
             [[ -n "$root" && -d "$root/packs" ]] || continue
-            em_dir="$(find "$root/packs" -maxdepth 4 -type d -path '*/Microsoft.NET.Runtime.Emscripten.*/tools/emscripten' 2>/dev/null | sort -r | head -n 1 || true)"
-            bin_dir="$(find "$root/packs" -maxdepth 4 -type d -path '*/Microsoft.NET.Runtime.Emscripten.*/tools/bin' 2>/dev/null | sort -r | head -n 1 || true)"
-            if [[ -n "$em_dir" ]]; then
-              echo "$em_dir" >> "$GITHUB_PATH"
-              echo "Exposed emscripten: $em_dir"
-            fi
-            if [[ -n "$bin_dir" ]]; then
-              echo "$bin_dir" >> "$GITHUB_PATH"
-              echo "Exposed llvm-ar bin: $bin_dir"
+            em_tools="$(find "$root/packs" -maxdepth 4 -type d -path '*/Microsoft.NET.Runtime.Emscripten.*.Sdk.*/10.0.*/tools' 2>/dev/null | sort -r | head -n 1 || true)"
+            if [[ -n "$em_tools" ]]; then
+              em_cache="$(find "$root/packs" -maxdepth 5 -type d -path '*/Microsoft.NET.Runtime.Emscripten.*.Cache.*/10.0.*/tools/emscripten/cache' 2>/dev/null | sort -r | head -n 1 || true)"
+              em_node="$(find "$root/packs" -maxdepth 5 -type f -path '*/Microsoft.NET.Runtime.Emscripten.*.Node.*/10.0.*/tools/bin/node' 2>/dev/null | sort -r | head -n 1 || true)"
+              break
             fi
           done
+          if [[ -z "$em_tools" ]]; then
+            echo "ERROR: Failed to locate .NET 10 Emscripten SDK pack after installing wasm-tools." >&2
+            exit 1
+          fi
+          echo "$em_tools/emscripten" >> "$GITHUB_PATH"
+          echo "$em_tools/bin" >> "$GITHUB_PATH"
+          echo "DOTNET_EMSCRIPTEN_LLVM_ROOT=$em_tools/bin" >> "$GITHUB_ENV"
+          echo "DOTNET_EMSCRIPTEN_BINARYEN_ROOT=$em_tools" >> "$GITHUB_ENV"
+          if [[ -n "${em_cache:-}" ]]; then
+            echo "EM_CACHE=$em_cache" >> "$GITHUB_ENV"
+            echo "FROZEN_CACHE=1" >> "$GITHUB_ENV"
+          fi
+          if [[ -n "${em_node:-}" ]]; then
+            echo "DOTNET_EMSCRIPTEN_NODE_JS=$em_node" >> "$GITHUB_ENV"
+          fi
+          echo "Exposed .NET 10 emscripten: $em_tools/emscripten"
+          "$em_tools/emscripten/em++" --version | head -n 1
 
       - name: Install Linux FerroUI full-backend build and windowing dependencies
         if: runner.os == 'Linux' && matrix.rid != 'browser-wasm'
