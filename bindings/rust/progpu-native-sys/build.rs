@@ -370,10 +370,15 @@ fn build_from_source(source: &Path, rid: &str) -> Result<PathBuf, String> {
     let cached = fetch_file(&cache_root().join("webgpu-headers"), &WEBGPU_HEADER)?;
     fs::copy(&cached, webgpu.join(WEBGPU_HEADER.name)).map_err(|error| error.to_string())?;
     let windows = rid.starts_with("win-");
+    let crt_static = windows
+        && env::var("CARGO_CFG_TARGET_FEATURE")
+            .unwrap_or_default()
+            .split(',')
+            .any(|feature| feature == "crt-static");
     let ios = rid.starts_with("ios");
     let android = rid.starts_with("android-");
 
-    let build = out.join("build");
+    let build = out.join(if crt_static { "build-mt" } else { "build" });
     let mut configure = Command::new("cmake");
     configure.arg("-S").arg(&native).arg("-B").arg(&build);
     if !build.join("CMakeCache.txt").is_file() {
@@ -408,6 +413,9 @@ fn build_from_source(source: &Path, rid: &str) -> Result<PathBuf, String> {
             "-DPROGPU_NATIVE_ENABLE_CPP_MODULES=OFF",
             "-DBUILD_TESTING=OFF",
         ]);
+    if crt_static {
+        configure.arg("-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded");
+    }
     if rid.starts_with("osx-") {
         configure.arg(format!("-DCMAKE_OSX_ARCHITECTURES={}", if rid == "osx-arm64" { "arm64" } else { "x86_64" }));
     } else if ios {

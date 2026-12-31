@@ -84,4 +84,22 @@ theorem browser_bridge_generation_ffi_symbol_distinct :
     browserBridgeLifecycleSymbols.Pairwise (· ≠ ·) := by
   decide
 
+/-- `bindings/rust/progpu-native-sys/build.rs`: Windows static-CRT builds (`+crt-static`)
+    isolate CMake objects into a distinct `build-mt` directory and select `MultiThreaded`
+    rather than `MultiThreadedDLL`, preventing `/MD` vs `/MT` link mismatches. -/
+def msvcCmakeBuildDir (windows crtStatic : Bool) : String :=
+  if windows && crtStatic then "build-mt" else "build"
+
+def msvcCmakeRuntimeLibrary (windows crtStatic : Bool) : Option String :=
+  if windows && crtStatic then some "MultiThreaded" else none
+
+theorem windows_crt_static_cmake_runtime_isolated :
+    msvcCmakeBuildDir true true = "build-mt" ∧
+    msvcCmakeBuildDir true false = "build" ∧
+    msvcCmakeBuildDir false true = "build" ∧
+    msvcCmakeBuildDir true true ≠ msvcCmakeBuildDir true false ∧
+    msvcCmakeRuntimeLibrary true true = some "MultiThreaded" ∧
+    msvcCmakeRuntimeLibrary true false = none := by
+  decide
+
 end ProGpuLean.Bindings.Rust.ProGPUNativeSys.Root
