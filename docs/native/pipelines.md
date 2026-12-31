@@ -265,7 +265,25 @@ Decision: sharing goes into #466, not #465.
     - On the pinned wgpu-native, renderer calls share one process lock. The worker takes it per
       family, and only while no host thread waits for it, so a frame waits behind at most one
       family.
-    - The browser build has no worker: the prewarm returns UNSUPPORTED there.
+    - The browser build has no native C++ prewarm worker: `progpu_native_engine_prewarm` returns
+      `UNSUPPORTED` there (browser hosts drive incremental async prewarming with
+      `progpu_native_engine_prewarm_step` from the active rendering thread's JS event loop).
+- **Browser multithreading and reset-generation isolation (`PROGPU_NATIVE_BROWSER_BRIDGE`).**
+  - Under the browser JS-WebGPU bridge, each worker/thread maintains its own JS handle table and
+    every `progpu_native_browser_bridge_reset()` invalidates prior bridge handles and bumps
+    `progpu_native_browser_bridge_generation()`.
+  - Therefore `device_pipeline_store::acquire` in
+    `src/ProGPU.Native/src/Backend/progpu_native_pipeline_cache.hpp` uses `thread_local` storage
+    keyed by `(WGPUDevice, generation)` when `PROGPU_NATIVE_BROWSER_BRIDGE` is defined instead of
+    a process-global map.
+  - `~device_pipeline_store()` compares the store's recorded generation against the current
+    `progpu_native_browser_bridge_generation()` and skips `wgpu*Release` calls for superseded
+    generations so tearing down an old engine cannot emit stale `ReleaseResource` commands into a
+    reinitialized bridge.
+  - Enforced by CTest `progpu_native_browser_pipeline_store_tests`
+    (`src/ProGPU.Native/tests/progpu_native_browser_pipeline_store_tests.cpp`), Lean 4 theorem
+    `browser_pipeline_store_generation_release_guard`, and the fast documentation/invariant gate
+    `eng/progpu-verify-mt-invariants.py`.
 - **Measured** on the scene of 1,600 rounded rectangles, as a first start of an application with
   its own Metal cache: cold (the cache deleted) and warm.
   - The time is from the device's creation to the end of the first frame. "Gap" is the host's own

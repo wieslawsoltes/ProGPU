@@ -9,6 +9,10 @@ on:
       - docs/**
       - eng/progpu-package-list.sh
       - eng/progpu-verify-docs.sh
+      - eng/progpu-verify-mt-invariants.py
+      - eng/tests/test_mt_invariants.py
+      - src/ProGPU.Native/src/Backend/progpu_native_pipeline_cache.hpp
+      - src/ProGPU.Native/CMakeLists.txt
       - .github/workflows/**
   push:
     branches:
@@ -18,6 +22,10 @@ on:
       - docs/**
       - eng/progpu-package-list.sh
       - eng/progpu-verify-docs.sh
+      - eng/progpu-verify-mt-invariants.py
+      - eng/tests/test_mt_invariants.py
+      - src/ProGPU.Native/src/Backend/progpu_native_pipeline_cache.hpp
+      - src/ProGPU.Native/CMakeLists.txt
       - .github/workflows/**
   workflow_dispatch:
 
