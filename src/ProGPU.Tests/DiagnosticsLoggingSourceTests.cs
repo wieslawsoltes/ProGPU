@@ -269,6 +269,7 @@ public class DiagnosticsLoggingSourceTests
         Assert.Contains("cannot be packed without libferroui_host_capi.a", ridProject, StringComparison.Ordinal);
         Assert.Contains("native/browser-wasm/ferroui_host_capi.a", wasmTargets, StringComparison.Ordinal);
         Assert.Contains("<DirectPInvoke Include=\"ferroui_host_capi\" />", wasmTargets, StringComparison.Ordinal);
+        Assert.Contains("<WasmEnableExceptionHandling Condition=\"'$(WasmEnableExceptionHandling)' == ''\">true</WasmEnableExceptionHandling>", wasmTargets, StringComparison.Ordinal);
         Assert.Contains("PROGPU_FERROUI_NATIVE_STAGING=\"${GITHUB_WORKSPACE}/artifacts/ferroui-host-capi\"", releaseWorkflow, StringComparison.Ordinal);
     }
 
