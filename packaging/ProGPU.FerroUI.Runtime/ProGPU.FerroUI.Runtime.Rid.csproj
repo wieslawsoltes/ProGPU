@@ -131,4 +131,15 @@
           Pack="true"
           PackagePath="build/native/iossimulator-arm64/manifest.json" />
   </ItemGroup>
+
+  <Target Name="_ValidateProGpuFerroUiNativePayload" BeforeTargets="GenerateNuspec;Pack">
+    <Error Condition="'$(_IsBrowser)' == 'true' And '$(_BrowserWasmArchive)' == ''"
+           Text="ProGPU.FerroUI.Runtime.browser-wasm cannot be packed without libferroui_host_capi.a under '$(_RidStageDir)' (ProGpuFerroUiNativeStagingRoot='$(ProGpuFerroUiNativeStagingRoot)'). Pass an absolute path to ProGpuFerroUiNativeStagingRoot." />
+    <Error Condition="'$(_IsDesktop)' == 'true' And '$(_DesktopDll)' == '' And '$(_DesktopSo)' == '' And '$(_DesktopDylib)' == ''"
+           Text="ProGPU.FerroUI.Runtime.$(ProGpuFerroUiRuntimeRid) cannot be packed without ferroui_host_capi native library under '$(_RidStageDir)' (ProGpuFerroUiNativeStagingRoot='$(ProGpuFerroUiNativeStagingRoot)'). Pass an absolute path to ProGpuFerroUiNativeStagingRoot." />
+    <Error Condition="'$(_IsAndroid)' == 'true' And '$(_AndroidArm64So)' == '' And '$(_AndroidX64So)' == ''"
+           Text="ProGPU.FerroUI.Runtime.android cannot be packed without libferroui_host_capi.so under '$(ProGpuFerroUiNativeStagingRoot)'." />
+    <Error Condition="'$(_IsIos)' == 'true' And '$(_IosArm64Archive)' == '' And '$(_IosSimArm64Archive)' == '' And !Exists('$(ProGpuFerroUiNativeStagingRoot)/ios/ferroui_host_capi.xcframework')"
+           Text="ProGPU.FerroUI.Runtime.ios cannot be packed without libferroui_host_capi.a or ferroui_host_capi.xcframework under '$(ProGpuFerroUiNativeStagingRoot)'." />
+  </Target>
 </Project>

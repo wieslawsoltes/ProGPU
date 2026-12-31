@@ -256,6 +256,23 @@ public class DiagnosticsLoggingSourceTests
     }
 
     [Fact]
+    public void FerroUiRuntimePackagingCanonicalizesStagingPathAndEnforcesNonEmptyPayload()
+    {
+        string packScript = ReadSource("eng", "progpu-pack-ferroui-runtime.sh");
+        string ridProject = ReadSource("packaging", "ProGPU.FerroUI.Runtime", "ProGPU.FerroUI.Runtime.Rid.csproj");
+        string wasmTargets = ReadSource("packaging", "ProGPU.FerroUI.Runtime", "targets", "ProGPU.FerroUI.Runtime.browser-wasm.targets");
+        string releaseWorkflow = ReadSource(".github", "workflows", "release.yml");
+
+        Assert.Contains("staging_root=\"$(cd \"${staging_root}\" && pwd)\"", packScript, StringComparison.Ordinal);
+        Assert.Contains("contains NO native ferroui_host_capi payload", packScript, StringComparison.Ordinal);
+        Assert.Contains("_ValidateProGpuFerroUiNativePayload", ridProject, StringComparison.Ordinal);
+        Assert.Contains("cannot be packed without libferroui_host_capi.a", ridProject, StringComparison.Ordinal);
+        Assert.Contains("native/browser-wasm/ferroui_host_capi.a", wasmTargets, StringComparison.Ordinal);
+        Assert.Contains("<DirectPInvoke Include=\"ferroui_host_capi\" />", wasmTargets, StringComparison.Ordinal);
+        Assert.Contains("PROGPU_FERROUI_NATIVE_STAGING=\"${GITHUB_WORKSPACE}/artifacts/ferroui-host-capi\"", releaseWorkflow, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void HeadlessToolboxResourcesAreSelfContainedForReleaseBuilds()
     {
         string project = ReadSource("src", "ProGPU.Tests.Headless", "ProGPU.Tests.Headless.csproj");

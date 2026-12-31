@@ -13,6 +13,10 @@ package_output="${PROGPU_PACKAGE_OUTPUT:-${repo_root}/artifacts/packages/Release
 requested_rids="${PROGPU_FERROUI_RIDS:-win-x64 win-arm64 linux-x64 linux-arm64 osx-arm64 osx-x64 android ios browser-wasm}"
 
 mkdir -p "${package_output}"
+package_output="$(cd "${package_output}" && pwd)"
+if [[ -d "${staging_root}" ]]; then
+  staging_root="$(cd "${staging_root}" && pwd)"
+fi
 packed=0
 
 for rid in ${requested_rids}; do
@@ -70,6 +74,29 @@ for rid in ${requested_rids}; do
     -p:PackageVersion="${package_version}" \
     -p:ProGpuFerroUiRuntimeRid="${rid}" \
     -p:ProGpuFerroUiNativeStagingRoot="${staging_root}"
+
+  nupkg_path="${package_output}/ProGPU.FerroUI.Runtime.${rid}.${package_version}.nupkg"
+  python3 - "${rid}" "${nupkg_path}" <<'PY'
+import sys, zipfile
+rid, nupkg = sys.argv[1], sys.argv[2]
+with zipfile.ZipFile(nupkg, "r") as z:
+    entries = {info.filename: info.file_size for info in z.infolist()}
+if rid == "browser-wasm":
+    matches = [k for k, sz in entries.items() if k.endswith("ferroui_host_capi.a") and sz > 0]
+elif rid == "android":
+    matches = [k for k, sz in entries.items() if k.startswith("runtimes/android-") and k.endswith("/native/libferroui_host_capi.so") and sz > 0]
+elif rid == "ios":
+    matches = [k for k, sz in entries.items() if k.startswith("runtimes/ios") and ("ferroui_host_capi" in k) and sz > 0]
+else:
+    matches = [k for k, sz in entries.items() if k.startswith(f"runtimes/{rid}/native/") and ("ferroui_host_capi" in k) and sz > 0]
+if not matches:
+    raise SystemExit(
+        f"ERROR: {nupkg} contains NO native ferroui_host_capi payload for RID '{rid}'. "
+        f"Archive entries: {sorted(entries.keys())}"
+    )
+for m in sorted(matches):
+    print(f"  verified payload: {m} ({entries[m]:,} bytes)")
+PY
   packed=$((packed + 1))
 done
 
