@@ -3846,6 +3846,137 @@ void write_capture(
     require(output.good(), "could not close Direct2D capture");
 }
 
+void verify_masked_advanced_blend_nonzero_origin(
+    const gpu_context& gpu,
+    progpu_native_engine* engine)
+{
+    using progpu::native::semantic_scene_builder;
+    const auto identity = semantic_scene_builder::identity_transform();
+    struct blend_mask_case {
+        std::uint64_t scene_id;
+        std::uint32_t blend_mode;
+        bool vector_mask;
+        progpu_native_color source_color;
+        std::array<std::uint8_t, 3U> expected_blended;
+    };
+    // Destination across the 64x64 target is (0.2, 0.8, 0.4, 1.0) -> (51, 204, 102).
+    // Layer occupies non-zero origin (24, 16, 32, 24).
+    // Mask covers sub-rects inside the layer:
+    //   rounded-rect mask: (32, 20, 16, 12)
+    //   vector-clip mask:  (32, 20, 6, 12) U (42, 20, 6, 12) (gap at x=38..42).
+    // If mask_target mistakenly used target_extent (0, 0) instead of source_extent (24, 16),
+    // source-local resolve coordinates (12, 8) for screen (36, 24) would fall outside the mask.
+    const std::array<blend_mask_case, 3U> cases{{
+        {0x95A1U, PROGPU_NATIVE_BLEND_MULTIPLY, false, {0.5F, 0.5F, 0.5F, 1.0F}, {26U, 102U, 51U}},
+        {0x95A2U, PROGPU_NATIVE_BLEND_MULTIPLY, true,  {0.5F, 0.5F, 0.5F, 1.0F}, {26U, 102U, 51U}},
+        // Luminosity blend of gray (0.25, 0.25, 0.25) onto (0.2, 0.8, 0.4) (lum ~= 0.58)
+        // lowers luminance significantly while preserving hue/saturation.
+        {0x95A3U, PROGPU_NATIVE_BLEND_LUMINOSITY, true, {0.25F, 0.25F, 0.25F, 1.0F}, {0U, 109U, 28U}},
+    }};
+    for (const auto& test : cases) {
+        semantic_scene_builder builder(test.scene_id, 1U);
+        std::uint32_t dst_brush = PROGPU_NATIVE_SCENE_NO_INDEX;
+        std::uint32_t src_brush = PROGPU_NATIVE_SCENE_NO_INDEX;
+        std::uint32_t mask_index = PROGPU_NATIVE_SCENE_NO_INDEX;
+        require(builder.add_solid_brush({0.2F, 0.8F, 0.4F, 1.0F}, 1.0F, dst_brush) &&
+                builder.add_solid_brush(test.source_color, 1.0F, src_brush),
+            "masked advanced-blend brushes failed");
+        if (test.vector_mask) {
+            const std::array<progpu_native_image_rect, 2U> rects{{
+                {32.0F, 20.0F, 6.0F, 12.0F},
+                {42.0F, 20.0F, 6.0F, 12.0F}}};
+            std::array<progpu_native_path_segment, 8U> segments{};
+            for (std::size_t i = 0U; i < rects.size(); ++i) {
+                const auto& r = rects[i];
+                const std::array<progpu_native_point, 4U> pts{{
+                    {r.x, r.y}, {r.x + r.width, r.y},
+                    {r.x + r.width, r.y + r.height}, {r.x, r.y + r.height}}};
+                for (std::size_t j = 0U; j < 4U; ++j) {
+                    segments[i * 4U + j] = {pts[j], pts[(j + 1U) % 4U], {}, {},
+                        PROGPU_NATIVE_PATH_SEGMENT_LINE, 0U, 0U, 0U};
+                }
+            }
+            const progpu_native_scene_clip_path path{0U, segments.size(), 0U, 0U,
+                32.0F, 20.0F, 48.0F, 32.0F,
+                identity, PROGPU_NATIVE_FILL_RULE_NON_ZERO, 8U, PROGPU_NATIVE_CLIP_INTERSECT, 0U};
+            require(builder.add_vector_clip_mask(std::span(&path, 1U), segments, 1.0F, mask_index),
+                "masked advanced-blend vector mask failed");
+        } else {
+            progpu_native_scene_layer_mask mask{};
+            mask.struct_size = sizeof(mask);
+            mask.kind = PROGPU_NATIVE_SCENE_LAYER_MASK_ROUNDED_RECTANGLE;
+            mask.bounds = {32.0F, 20.0F, 16.0F, 12.0F};
+            mask.transform = identity;
+            mask.opacity = 1.0F;
+            require(builder.add_rounded_rectangle_mask(mask, mask_index),
+                "masked advanced-blend rounded-rect mask failed");
+        }
+        progpu_native_analytic_primitive dst_rect{};
+        dst_rect.kind = PROGPU_NATIVE_PRIMITIVE_RECTANGLE;
+        dst_rect.x = 0.0F;
+        dst_rect.y = 0.0F;
+        dst_rect.width = 64.0F;
+        dst_rect.height = 64.0F;
+        dst_rect.color = {1.0F, 1.0F, 1.0F, 1.0F};
+        dst_rect.transform = identity;
+        require(builder.draw_analytic({&dst_rect, 1U}, {&dst_brush, 1U}, {0.0F, 0.0F, 64.0F, 64.0F}),
+            "masked advanced-blend destination draw failed");
+
+        progpu_native_scene_layer layer{};
+        layer.struct_size = sizeof(layer);
+        layer.flags = PROGPU_NATIVE_SCENE_LAYER_BOUNDS | PROGPU_NATIVE_SCENE_LAYER_FORCE_ISOLATION;
+        layer.bounds = {24.0F, 16.0F, 32.0F, 24.0F};
+        layer.opacity = 1.0F;
+        layer.blend_mode = test.blend_mode;
+        layer.mask_resource_index = mask_index;
+        layer.effect_resource_index = PROGPU_NATIVE_SCENE_NO_INDEX;
+        layer.content_revision = static_cast<std::uint32_t>(test.scene_id);
+        layer.composite_revision = static_cast<std::uint32_t>(test.scene_id + 1U);
+        require(builder.push_layer(layer), "masked advanced-blend push_layer failed");
+
+        progpu_native_analytic_primitive src_rect{};
+        src_rect.kind = PROGPU_NATIVE_PRIMITIVE_RECTANGLE;
+        src_rect.x = 24.0F;
+        src_rect.y = 16.0F;
+        src_rect.width = 32.0F;
+        src_rect.height = 24.0F;
+        src_rect.color = {1.0F, 1.0F, 1.0F, 1.0F};
+        src_rect.transform = identity;
+        require(builder.draw_analytic({&src_rect, 1U}, {&src_brush, 1U}, {24.0F, 16.0F, 32.0F, 24.0F}) &&
+                builder.pop_layer(),
+            "masked advanced-blend source draw/pop failed");
+
+        std::vector<std::byte> stream;
+        require(builder.build(stream), "masked advanced-blend stream build failed");
+        const auto pixels = render_scene(gpu, engine, nullptr, 2U, 4U, 0U, stream, test.scene_id, 1U);
+        const auto px = [&pixels](std::uint32_t x, std::uint32_t y) {
+            return &pixels[(y * width + x) * 4U];
+        };
+        const auto near_rgb = [](const std::uint8_t* actual, std::array<std::uint8_t, 3U> expected) {
+            return std::abs(static_cast<int>(actual[0]) - static_cast<int>(expected[0])) <= 12 &&
+                   std::abs(static_cast<int>(actual[1]) - static_cast<int>(expected[1])) <= 12 &&
+                   std::abs(static_cast<int>(actual[2]) - static_cast<int>(expected[2])) <= 12 &&
+                   actual[3] >= 245U;
+        };
+        constexpr std::array<std::uint8_t, 3U> kDst{51U, 204U, 102U};
+        // Inside masked sub-rect(s): must be blended!
+        require(near_rgb(px(35U, 26U), test.expected_blended),
+            "masked advanced blend at non-zero origin lost its mask inside left region");
+        require(near_rgb(px(45U, 26U), test.expected_blended),
+            "masked advanced blend at non-zero origin lost its mask inside right region");
+        // Inside layer bounds (24..56, 16..40) but outside the mask: must preserve destination!
+        require(near_rgb(px(27U, 18U), kDst),
+            "masked advanced blend at non-zero origin bled outside its mask (top-left)");
+        require(near_rgb(px(52U, 36U), kDst),
+            "masked advanced blend at non-zero origin bled outside its mask (bottom-right)");
+        if (test.vector_mask) {
+            // Gap between disjoint vector clip rects (x=38..42): must preserve destination!
+            require(near_rgb(px(40U, 26U), kDst),
+                "masked advanced blend vector clip failed to exclude disjoint gap");
+        }
+    }
+}
+
 void verify_mil_viewport_clips(const gpu_context& gpu, progpu_native_engine* engine)
 {
     using progpu::native::tests::mil_clip_cache_options;
@@ -4123,6 +4254,13 @@ int main(int argc, char** argv)
         // identical to default execution; this only avoids preceding fixtures.
         verify_sampled_source_opacity(gpu);
         phase("original sampled source opacity captures passed");
+        progpu_native_engine_destroy(engine);
+        release_gpu(gpu);
+        return EXIT_SUCCESS;
+    }
+    if (argc == 2 && std::strcmp(argv[1], "--masked-advanced-blend-only") == 0) {
+        verify_masked_advanced_blend_nonzero_origin(gpu, engine);
+        phase("Masked advanced-blend non-zero origin clips passed");
         progpu_native_engine_destroy(engine);
         release_gpu(gpu);
         return EXIT_SUCCESS;
@@ -4772,6 +4910,8 @@ int main(int argc, char** argv)
             "MIL nested effect escaped its output geometry clips");
     }
     phase("MIL oversized cache effects passed");
+    verify_masked_advanced_blend_nonzero_origin(gpu, engine);
+    phase("Masked advanced-blend non-zero origin clips passed");
     verify_mil_viewport_clips(gpu, engine);
     phase("MIL Viewport3D geometry clips passed");
     // Every pipeline the suite made on this engine went through its key: no

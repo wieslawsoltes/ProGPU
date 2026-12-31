@@ -61,4 +61,27 @@ theorem semantic_path_solid_only_merge_and_routing_invariant
   intro h
   cases s1 <;> cases s2 <;> simp at h ⊢
 
+/-- Whether a semantic layer mask binding is localized into `source_extent` (advanced-blend
+    scratch resolve space) rather than parent `target_extent` (`progpu_native_semantic_render_execution.cpp`). -/
+def layerMaskInSourceSpace (advancedBlend finalSampleShader : Bool) : Bool :=
+  advancedBlend && !finalSampleShader
+
+/-- Origin selected for semantic layer mask localization given `(srcX, srcY)` and `(dstX, dstY)`. -/
+def selectMaskTargetOrigin (advancedBlend finalSampleShader : Bool) (src dst : Nat × Nat) : Nat × Nat :=
+  if layerMaskInSourceSpace advancedBlend finalSampleShader then src else dst
+
+/-- `progpu_native_semantic_render_execution.cpp`: whenever an isolated layer composites via
+    `encode_semantic_advanced_blend` (and not `final_sample_shader`), its mask binding is localized
+    to `source_extent`, so source-local fragment coordinates `(fx, fy)` recover exact world pixel
+    coordinates `(fx + srcX, fy + srcY)`. Direct and final-shader composites localize to `target_extent`. -/
+theorem semantic_advanced_blend_mask_target_uses_source_extent
+    (src dst frag : Nat × Nat) :
+    selectMaskTargetOrigin true false src dst = src ∧
+    selectMaskTargetOrigin true true src dst = dst ∧
+    selectMaskTargetOrigin false false src dst = dst ∧
+    ((selectMaskTargetOrigin true false src dst).1 + frag.1 = src.1 + frag.1 ∧
+     (selectMaskTargetOrigin true false src dst).2 + frag.2 = src.2 + frag.2) := by
+  unfold selectMaskTargetOrigin layerMaskInSourceSpace
+  simp
+
 end ProGpuLean.Src.ProGPUNative.Scene.Root
