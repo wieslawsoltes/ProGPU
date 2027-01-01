@@ -19,8 +19,8 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using SkiaSharp;
 #if PROGPU_AVALONIA_BACKEND
-using Avalonia.ProGpu;
-using Avalonia.SilkNet;
+using ProGPU.A.Rendering;
+using ProGPU.A.SilkNet;
 using ProGPU.Backend;
 using CompositorMetrics = ProGPU.Scene.CompositorMetrics;
 #endif

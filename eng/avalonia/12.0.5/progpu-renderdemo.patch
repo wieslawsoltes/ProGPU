@@ -8,7 +8,7 @@ diff --git a/samples/RenderDemo/RenderDemo.csproj b/samples/RenderDemo/RenderDem
 -    <ProjectReference Include="..\..\src\Linux\Avalonia.LinuxFramebuffer\Avalonia.LinuxFramebuffer.csproj" />
 +    <ProjectReference Include="..\..\src\Linux\Avalonia.LinuxFramebuffer\Avalonia.LinuxFramebuffer.csproj"
 +                      Condition="'$(UseSkiaSharpShim)' != 'true'" />
-+    <ProjectReference Include="$(ProGpuSourceRoot)\src\ProGPU.Avalonia.SkiaSourceCompatibility\ProGPU.Avalonia.SkiaSourceCompatibility.csproj"
++    <ProjectReference Include="$(ProGpuSourceRoot)\src\ProGPU.A.SkiaSourceCompatibility\ProGPU.A.SkiaSourceCompatibility.csproj"
 +                      Condition="'$(UseSkiaSharpShim)' == 'true'"
 +                      AdditionalProperties="ProGpuAvaloniaSourceRoot=$(ProGpuAvaloniaSourceRoot)" />
 +    <ProjectReference Include="$(ProGpuSourceRoot)\src\SkiaSharp\SkiaSharp.csproj"

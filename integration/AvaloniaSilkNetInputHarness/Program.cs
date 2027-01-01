@@ -1,5 +1,6 @@
 using System;
 using Avalonia;
+using ProGPU.A.SilkNet;
 using ProGpu.Avalonia.Integration;
 
 namespace AvaloniaSilkNetInputHarness;

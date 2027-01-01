@@ -152,11 +152,9 @@ in `docs/AVALONIA_SKIA_RETAINED_COMMAND_STREAM_RESEARCH.md`.
 
 WinUI remains at 4,952 exact of 16,579 official declarations with 11,627
 remaining. SkiaSharp's official metadata
-ledger remains closed at 4,222/4,222 with zero missing. The compatibility
-profile continues to accept stable SkiaSharp 2.x through 4.151.1 and
-Avalonia.Skia 11.x through 12.1.1 without rewriting consumer assemblies. Its
-limits and clean-room provenance remain recorded in
-`docs/PROGPU_BINARY_ASSEMBLY_COMPATIBILITY.md`; detailed continuation work is
+ledger remains closed at 4,222/4,222 with zero missing. The compatibility profile continues to accept stable SkiaSharp 2.x through
+4.151.1 without rewriting consumer assemblies. Its limits and clean-room
+provenance remain recorded in `docs/PROGPU_BINARY_ASSEMBLY_COMPATIBILITY.md`; detailed continuation work is
 pinned in `docs/WINUI_API_PARITY.md` and `docs/SKIASHARP_API_PARITY.md`.
 
 ## NuGet Packages
@@ -196,7 +194,7 @@ pinned in `docs/WINUI_API_PARITY.md` and `docs/SKIASHARP_API_PARITY.md`.
 - `ProGPU.WinUI`
 - `ProGPU.WinUI.Themes.Fluent`
 - `ProGPU.WinUI.Charts`
-- `ProGPU.Avalonia`
+- `ProGPU.A`
 - `ProGPU.Uno`
 - `ProGPU.Dxf`
 - `ProGPU.SkiaSharp`
@@ -208,16 +206,20 @@ pinned in `docs/WINUI_API_PARITY.md` and `docs/SKIASHARP_API_PARITY.md`.
 - `ProGPU.Android.Media`
 - `ProGPU.Apple.Media`
 
-## Avalonia Integration Packages
+## ProGPU.A Integration Packages (for Avalonia®)
 
-- `ProGPU.Avalonia.Rendering` `12.1.1-preview.74`
-- `ProGPU.Avalonia.SilkNet` `12.1.1-preview.74`
-- `ProGPU.Avalonia.Rendering` `11.3.20-preview.74`
-- `ProGPU.Avalonia.SilkNet` `11.3.20-preview.74`
+- `ProGPU.A.Rendering` `12.1.1-preview.74`
+- `ProGPU.A.SilkNet` `12.1.1-preview.74`
+- `ProGPU.A.Rendering` `11.3.20-preview.74`
+- `ProGPU.A.SilkNet` `11.3.20-preview.74`
 
-These packages are packed on the portable runner and published after the
-`0.1.0-preview.74` runtime package set so their exact ProGPU dependencies are
-available first.
+These packages replace the deprecated `ProGPU.Avalonia.Rendering` and
+`ProGPU.Avalonia.SilkNet` packages (see
+[`docs/avalonia-trademark-deprecation.md`](avalonia-trademark-deprecation.md)).
+They are packed on the portable runner and published after the matching ProGPU
+runtime package set so their exact ProGPU dependencies are available first.
+
+*Avalonia is a registered trademark of AvaloniaUI OÜ.*
 
 ## Local Package Build
 

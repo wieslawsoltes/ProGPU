@@ -95,8 +95,8 @@ def discover_live_units(repo_root: pathlib.Path) -> dict[str, tuple[str, int]]:
     )
 
     # 8. Avalonia rendering text bridge
-    av = repo_root / "src/ProGPU.Avalonia.Rendering"
-    units["src/ProGPU.Avalonia.Rendering"] = (
+    av = repo_root / "src/ProGPU.A.Rendering"
+    units["src/ProGPU.A.Rendering"] = (
         "avaloniaBridge",
         sum(1 for f in av.glob("*.cs") if any(k in f.name for k in ("Text", "Glyph", "Font", "Typeface"))),
     )

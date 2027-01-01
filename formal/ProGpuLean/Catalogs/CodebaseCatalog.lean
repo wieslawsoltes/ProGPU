@@ -34,15 +34,14 @@ def CodebaseUnit.isValid (u : CodebaseUnit) : Bool :=
 private def cbChunk0 : List CodebaseUnit := [
   ⟨"bindings/rust/progpu-native", .backendsRuntime, 7, "ProGpuLean.Bindings.Rust.ProGPUNative.Root.scope_save_restore_roundtrip"⟩,
   ⟨"bindings/rust/progpu-native-sys", .backendsRuntime, 47, "ProGpuLean.Bindings.Rust.ProGPUNativeSys.Root.sdk_and_browser_libraries_valid"⟩,
+  ⟨"src/ProGPU.A", .sceneCompositor, 3, "ProGpuLean.Src.ProGPUA.Root.avalonia_iosurface_pitch_256_aligned"⟩,
+  ⟨"src/ProGPU.A.Rendering", .sceneCompositor, 45, "ProGpuLean.Src.ProGPUARendering.Root.avalonia_dirty_region_count_bounded"⟩,
+  ⟨"src/ProGPU.A.Rendering.V11", .sceneCompositor, 1, "ProGpuLean.Src.ProGPUARenderingV11.Root.avalonia_rendering_v11_contract_valid"⟩,
+  ⟨"src/ProGPU.A.SilkNet", .sceneCompositor, 19, "ProGpuLean.Src.ProGPUASilkNet.Root.silknet_fb_growth_ge_req_and_no_overflow"⟩,
+  ⟨"src/ProGPU.A.SilkNet.V11", .sceneCompositor, 1, "ProGpuLean.Src.ProGPUASilkNetV11.Root.avalonia_silknet_v11_contract_valid"⟩,
   ⟨"src/ProGPU.Android", .backendsRuntime, 8, "ProGpuLean.Src.ProGPUAndroid.Root.android_scroll_density_pos_and_precise_iff"⟩,
   ⟨"src/ProGPU.Android.Media", .mediaAudioVideo, 15, "ProGpuLean.Src.ProGPUAndroidMedia.Root.android_pcm16_mix_slice_in_bounds"⟩,
   ⟨"src/ProGPU.Apple.Media", .mediaAudioVideo, 4, "ProGpuLean.Src.ProGPUAppleMedia.Root.apple_audio_tap_frame_stride_bounded"⟩,
-  ⟨"src/ProGPU.Avalonia", .sceneCompositor, 3, "ProGpuLean.Src.ProGPUAvalonia.Root.avalonia_iosurface_pitch_256_aligned"⟩,
-  ⟨"src/ProGPU.Avalonia.Rendering", .sceneCompositor, 45, "ProGpuLean.Src.ProGPUAvaloniaRendering.Root.avalonia_dirty_region_count_bounded"⟩,
-  ⟨"src/ProGPU.Avalonia.Rendering.V11", .sceneCompositor, 1, "ProGpuLean.Src.ProGPUAvaloniaRenderingV11.Root.avalonia_rendering_v11_contract_valid"⟩,
-  ⟨"src/ProGPU.Avalonia.SilkNet", .sceneCompositor, 19, "ProGpuLean.Src.ProGPUAvaloniaSilkNet.Root.silknet_fb_growth_ge_req_and_no_overflow"⟩,
-  ⟨"src/ProGPU.Avalonia.SilkNet.V11", .sceneCompositor, 1, "ProGpuLean.Src.ProGPUAvaloniaSilkNetV11.Root.avalonia_silknet_v11_contract_valid"⟩,
-  ⟨"src/ProGPU.Avalonia.Skia.BinaryCompatibility", .imagingArchive, 1, "ProGpuLean.Src.ProGPUAvaloniaSkiaBinaryCompatibility.Root.avalonia_skia_compat_forwards_complete_and_unique"⟩,
   ⟨"src/ProGPU.Backend", .backendsRuntime, 158, "ProGpuLean.Src.ProGPUBackend.Root.webgpu_aligned_readback_encloses"⟩,
   ⟨"src/ProGPU.Backend.Dawn", .backendsRuntime, 17, "ProGpuLean.Src.ProGPUBackendDawn.Root.dawn_present_mode_in_inventory"⟩
 ]
@@ -129,12 +128,12 @@ private def cbChunk5 : List CodebaseUnit := [
   ⟨"src/ProGPU.Rust/tests", .samplesTestsBench, 150, "ProGpuLean.Src.ProGPURust.Tests.Root.rust_tests_ray_tracing_luma_bounds"⟩,
   ⟨"src/ProGPU.Rust/windows-path", .backendsRuntime, 1, "ProGpuLean.Src.ProGPURust.WindowsPath.Root.dupenv_slice_nonempty_and_bounded"⟩,
   ⟨"src/ProGPU.Samples", .samplesTestsBench, 72, "ProGpuLean.Src.ProGPUSamples.Root.cosmic_waves_smoothstep_bug_and_fix"⟩,
+  ⟨"src/ProGPU.Samples.A", .samplesTestsBench, 4, "ProGpuLean.Src.ProGPUSamplesA.Root.samples_avalonia_percentile_indices_valid"⟩,
   ⟨"src/ProGPU.Samples.ActivityMonitor", .samplesTestsBench, 10, "ProGpuLean.Src.ProGPUSamplesActivityMonitor.Root.activity_monitor_si_decimals_bounded"⟩
 ]
 
 private def cbChunk6 : List CodebaseUnit := [
   ⟨"src/ProGPU.Samples.Android", .samplesTestsBench, 1, "ProGpuLean.Src.ProGPUSamplesAndroid.Root.samples_android_media_lifecycle_balanced"⟩,
-  ⟨"src/ProGPU.Samples.Avalonia", .samplesTestsBench, 4, "ProGpuLean.Src.ProGPUSamplesAvalonia.Root.samples_avalonia_percentile_indices_valid"⟩,
   ⟨"src/ProGPU.Samples.Browser", .samplesTestsBench, 3, "ProGpuLean.Src.ProGPUSamplesBrowser.Root.samples_browser_worklet_gain_nonneg"⟩,
   ⟨"src/ProGPU.Samples.Desktop", .samplesTestsBench, 3, "ProGpuLean.Src.ProGPUSamplesDesktop.Root.samples_desktop_rgba_size_and_counts"⟩,
   ⟨"src/ProGPU.Samples.Uno", .samplesTestsBench, 11, "ProGpuLean.Src.ProGPUSamplesUno.Root.samples_uno_frame_delta_bounded"⟩,
@@ -271,8 +270,8 @@ private theorem cb_prefix7_sorted : strictlySorted ((cbChunk0 ++ cbChunk1 ++ cbC
     rw [hhead] at hb; injection hb with h; exact h.symm
   subst ha_eq; subst hb_eq; decide
 
-/-- Exact count of ALL cataloged ProGPU codebase units (109 units across 10 domains). -/
-theorem progpu_codebase_catalog_count : allProGpuCodebaseUnits.length = 109 := by
+/-- Exact count of ALL cataloged ProGPU codebase units (108 units across 10 domains). -/
+theorem progpu_codebase_catalog_count : allProGpuCodebaseUnits.length = 108 := by
   unfold allProGpuCodebaseUnits
   simp only [List.length_append]
   decide

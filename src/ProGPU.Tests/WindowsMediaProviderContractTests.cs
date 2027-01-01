@@ -2194,12 +2194,12 @@ public sealed class WindowsMediaProviderContractTests
     {
         string program = ReadRepoFile(
             "src",
-            "ProGPU.Samples.Avalonia",
+            "ProGPU.Samples.A",
             "Program.cs");
         string project = ReadRepoFile(
             "src",
-            "ProGPU.Samples.Avalonia",
-            "ProGPU.Samples.Avalonia.csproj");
+            "ProGPU.Samples.A",
+            "ProGPU.Samples.A.csproj");
 
         Assert.Contains(
             "ProGPU.Windows.Media.WindowsMedia.Register()",

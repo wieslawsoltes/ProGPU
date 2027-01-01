@@ -4,7 +4,7 @@
 
 namespace ProGpuLean.Core.Models.ManagedAndPlatformUnits
 
--- 5. src/ProGPU.Avalonia.Rendering.V11 (`ProGPU.Avalonia.Rendering.V11.csproj`)
+-- 5. src/ProGPU.A.Rendering.V11 (`ProGPU.A.Rendering.V11.csproj`)
 structure V11ProjectContract where
   tfm : String
   isPackable : Bool

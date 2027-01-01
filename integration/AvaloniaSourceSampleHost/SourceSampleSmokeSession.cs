@@ -6,8 +6,8 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Media;
-using Avalonia.ProGpu;
-using Avalonia.SilkNet;
+using ProGPU.A.Rendering;
+using ProGPU.A.SilkNet;
 using Avalonia.Threading;
 using ProGPU.Scene;
 

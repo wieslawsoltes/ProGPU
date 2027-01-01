@@ -60,7 +60,7 @@
              Link="iOS\IosIndirectScrollPolicy.cs" />
     <ProjectReference Include="$(ProGpuWindowsBaseProject)" />
     <ProjectReference Include="$(ProGpuPresentationCoreProject)" />
-    <ProjectReference Include="..\ProGPU.Avalonia\ProGPU.Avalonia.csproj" />
+    <ProjectReference Include="..\ProGPU.A\ProGPU.A.csproj" />
     <ProjectReference Include="..\ProGPU.Backend.Native\ProGPU.Backend.Native.csproj" />
     <ProjectReference Include="..\ProGPU.DirectX\ProGPU.DirectX.csproj" />
     <ProjectReference Include="..\ProGPU.Direct2D\ProGPU.Direct2D.csproj" />

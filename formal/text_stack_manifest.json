@@ -5,10 +5,10 @@
   "totalSourceFiles": 706,
   "units": [
     {
-      "path": "src/ProGPU.Avalonia.Rendering",
+      "path": "src/ProGPU.A.Rendering",
       "implementation": "avaloniaBridge",
       "fileCount": 6,
-      "primaryLaw": "ProGpuLean.Src.ProGPUAvaloniaRendering.Root.avalonia_y_offset_negation_involution"
+      "primaryLaw": "ProGpuLean.Src.ProGPUARendering.Root.avalonia_y_offset_negation_involution"
     },
     {
       "path": "src/ProGPU.Backend.Native/Generated/NativeText",

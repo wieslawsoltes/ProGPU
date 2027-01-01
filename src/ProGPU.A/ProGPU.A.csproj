@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>ProGPU.A</AssemblyName>
+    <RootNamespace>ProGPU.A</RootNamespace>
+    <PackageId>ProGPU.A</PackageId>
+    <Title>ProGPU.A — ProGPU UI Hosting Integration for Avalonia®</Title>
+    <Description>Host control, GPU surface sharing, and input bridge for embedding ProGPU rendering in Avalonia® applications. Replaces the deprecated ProGPU.Avalonia package. Avalonia is a registered trademark of AvaloniaUI OÜ.</Description>
+    <PackageDescription>$(Description)</PackageDescription>
+    <PackageTags>progpu;webgpu;silk.net;gpu;hosting;ui;rendering</PackageTags>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia" />
+    <PackageReference Include="Silk.NET.WebGPU" />
+    <PackageReference Include="WebGPUSharp" />
+    <PackageReference Include="Silk.NET.Input" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\ProGPU.Backend\ProGPU.Backend.csproj" />
+    <ProjectReference Include="..\ProGPU.Backend.Dawn\ProGPU.Backend.Dawn.csproj" />
+    <ProjectReference Include="..\ProGPU.Scene\ProGPU.Scene.csproj" />
+    <ProjectReference Include="..\ProGPU.Layout\ProGPU.Layout.csproj" />
+    <ProjectReference Include="..\ProGPU.WinUI\ProGPU.WinUI.csproj" />
+    <ProjectReference Include="..\ProGPU.WinRT\ProGPU.WinRT.csproj" />
+  </ItemGroup>
+</Project>

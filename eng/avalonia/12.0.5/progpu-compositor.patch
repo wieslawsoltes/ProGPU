@@ -67,7 +67,7 @@ index 2ce24a4d20..4c3b0e320d 100644
 -    <ProjectReference Include="..\..\src\Skia\Avalonia.Skia\Avalonia.Skia.csproj" />
 +    <ProjectReference Include="..\..\src\Skia\Avalonia.Skia\Avalonia.Skia.csproj"
 +                      Condition="'$(UseSkiaSharpShim)' != 'true'" />
-+    <ProjectReference Include="$(ProGpuSourceRoot)\src\ProGPU.Avalonia.SkiaSourceCompatibility\ProGPU.Avalonia.SkiaSourceCompatibility.csproj"
++    <ProjectReference Include="$(ProGpuSourceRoot)\src\ProGPU.A.SkiaSourceCompatibility\ProGPU.A.SkiaSourceCompatibility.csproj"
 +                      Condition="'$(UseSkiaSharpShim)' == 'true'"
 +                      AdditionalProperties="ProGpuAvaloniaSourceRoot=$(ProGpuAvaloniaSourceRoot)" />
 +    <ProjectReference Include="$(ProGpuSourceRoot)\src\SkiaSharp\SkiaSharp.csproj"
@@ -455,7 +455,7 @@ index 99524857a7..2f0d3c44db 100644
      <InternalsVisibleTo Include="Avalonia.OpenGL, PublicKey=$(AvaloniaPublicKey)" />
      <InternalsVisibleTo Include="Avalonia.Vulkan, PublicKey=$(AvaloniaPublicKey)" />
      <InternalsVisibleTo Include="Avalonia.Skia, PublicKey=$(AvaloniaPublicKey)" />
-+    <InternalsVisibleTo Include="Avalonia.ProGpu, PublicKey=002400000480000094000000060200000024000052534131000400000100010045aa5f537c126e38b67a4e22a49d30ad6424dc66d3e82890c03de2caa8f421736dbe5170b054610320e4a436e808a38b05e02998b776d1ae9133d2bf7197e5eb39e9ba6bee9ed837236a90c151c6d6e154dc8debd4fef44d6597f795ee9e33bf0b2a959915729166099862717525ec4bab3002d4d8f8a81d656b5c25c891cb91" />
++    <InternalsVisibleTo Include="ProGPU.A.Rendering, PublicKey=002400000480000094000000060200000024000052534131000400000100010045aa5f537c126e38b67a4e22a49d30ad6424dc66d3e82890c03de2caa8f421736dbe5170b054610320e4a436e808a38b05e02998b776d1ae9133d2bf7197e5eb39e9ba6bee9ed837236a90c151c6d6e154dc8debd4fef44d6597f795ee9e33bf0b2a959915729166099862717525ec4bab3002d4d8f8a81d656b5c25c891cb91" />
      <InternalsVisibleTo Include="Avalonia.Controls.ColorPicker, PublicKey=$(AvaloniaPublicKey)" />
      <InternalsVisibleTo Include="Avalonia.Controls.DataGrid, PublicKey=$(AvaloniaPublicKey)" />
      <InternalsVisibleTo Include="Avalonia.Headless, PublicKey=$(AvaloniaPublicKey)" />
@@ -1779,7 +1779,7 @@ index 4a49edd6bf..88825227ef 100644
 -    <ProjectReference Include="..\Skia\Avalonia.Skia\Avalonia.Skia.csproj" />
 +    <ProjectReference Include="..\Skia\Avalonia.Skia\Avalonia.Skia.csproj"
 +                      Condition="'$(UseSkiaSharpShim)' != 'true'" />
-+    <ProjectReference Include="$(ProGpuSourceRoot)\src\ProGPU.Avalonia.SkiaSourceCompatibility\ProGPU.Avalonia.SkiaSourceCompatibility.csproj"
++    <ProjectReference Include="$(ProGpuSourceRoot)\src\ProGPU.A.SkiaSourceCompatibility\ProGPU.A.SkiaSourceCompatibility.csproj"
 +                      Condition="'$(UseSkiaSharpShim)' == 'true'"
 +                      AdditionalProperties="ProGpuAvaloniaSourceRoot=$(ProGpuAvaloniaSourceRoot)" />
      <ProjectReference Include="..\Avalonia.FreeDesktop\Avalonia.FreeDesktop.csproj" />
@@ -2772,7 +2772,7 @@ index 1edcbfa5aa..0f2ea3c8ae 100644
 +                      Include="..\..\src\Skia\Avalonia.Skia\Avalonia.Skia.csproj" />
      <ProjectReference Include="..\Avalonia.UnitTests\Avalonia.UnitTests.csproj" />
 +    <ProjectReference Condition="'$(ProGpuTextShaperTests)' == 'true'"
-+                      Include="$(ProGpuSourceRoot)\src\ProGPU.Avalonia.Rendering\ProGPU.Avalonia.Rendering.csproj"
++                      Include="$(ProGpuSourceRoot)\src\ProGPU.A.Rendering\ProGPU.A.Rendering.csproj"
 +                      AdditionalProperties="ProGpuAvaloniaSourceRoot=$(MSBuildThisFileDirectory)..\.." />
    </ItemGroup>
    <ItemGroup>

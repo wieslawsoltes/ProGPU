@@ -1,5 +1,5 @@
 using System.Reflection;
-using Avalonia.Skia;
+using SkiaSharp;
 using Xunit;
 
 namespace ProGPU.BinaryCompatibility.Tests;
@@ -7,32 +7,55 @@ namespace ProGPU.BinaryCompatibility.Tests;
 public sealed class BinaryCompatibilityAssemblyTests
 {
     [Fact]
-    public void AvaloniaSkiaFacadeUsesOfficialIdentityAndForwardsLeaseContracts()
+    public void SkiaSharpCompatibilityAssemblyUsesExpectedIdentity()
     {
-        var facadePath = Path.Combine(
+        var skiaPath = Path.Combine(
             AppContext.BaseDirectory,
-            "Avalonia.Skia.dll");
-        var identity = AssemblyName.GetAssemblyName(facadePath);
+            "SkiaSharp.dll");
+        var identity = AssemblyName.GetAssemblyName(skiaPath);
 
-        Assert.Equal("Avalonia.Skia", identity.Name);
-        Assert.Equal(new Version(12, 1, 1, 0), identity.Version);
+        Assert.Equal("SkiaSharp", identity.Name);
+        Assert.Equal(new Version(4, 151, 0, 0), identity.Version);
         Assert.Equal(
-            "c8d484a7012f9a8b",
+            "0738eb9f132ed756",
             Convert.ToHexString(identity.GetPublicKeyToken() ?? [])
                 .ToLowerInvariant());
+        Assert.Same(typeof(SKCanvas).Assembly, Assembly.Load(identity));
+    }
 
-        var facade = Assembly.Load(identity);
-        var forwarded = facade.GetForwardedTypes();
+    [Fact]
+    public void BinaryCompatibilityPackageDoesNotShipAvaloniaSkiaAssembly()
+    {
+        string repoRoot = FindRepoRoot();
+        string csproj = File.ReadAllText(Path.Combine(
+            repoRoot,
+            "src",
+            "ProGPU.BinaryCompatibility",
+            "ProGPU.BinaryCompatibility.csproj"));
+        string targets = File.ReadAllText(Path.Combine(
+            repoRoot,
+            "src",
+            "ProGPU.BinaryCompatibility",
+            "build",
+            "ProGPU.BinaryCompatibility.targets"));
 
-        Assert.Contains(typeof(ISkiaSharpApiLeaseFeature), forwarded);
-        Assert.Contains(typeof(ISkiaSharpApiLease), forwarded);
-        Assert.Contains(
-            typeof(ISkiaSharpPlatformGraphicsApiLease),
-            forwarded);
-        Assert.All(
-            forwarded,
-            static type => Assert.Same(
-                typeof(ISkiaSharpApiLeaseFeature).Assembly,
-                type.Assembly));
+        Assert.DoesNotContain("Avalonia.Skia", csproj, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Avalonia.Skia", targets, StringComparison.OrdinalIgnoreCase);
+        Assert.False(File.Exists(Path.Combine(AppContext.BaseDirectory, "Avalonia.Skia.dll")));
+    }
+
+    private static string FindRepoRoot()
+    {
+        for (DirectoryInfo? directory = new(AppContext.BaseDirectory);
+             directory != null;
+             directory = directory.Parent)
+        {
+            if (File.Exists(Path.Combine(directory.FullName, "Directory.Build.props")))
+            {
+                return directory.FullName;
+            }
+        }
+
+        throw new DirectoryNotFoundException("Could not locate repository root.");
     }
 }

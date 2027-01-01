@@ -2,7 +2,8 @@ using System;
 using System.Linq;
 using Avalonia;
 using Avalonia.Logging;
-using Avalonia.ProGpu;
+using ProGPU.A.Rendering;
+using ProGPU.A.SilkNet;
 using ControlCatalog;
 using ProGpu.Avalonia.Integration;
 

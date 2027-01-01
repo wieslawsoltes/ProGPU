@@ -4,7 +4,6 @@ namespace ProGpuLean.Registry.ImagingArchive
 open ProGpuLean.Core.LawEntry
 
 def laws : List LawEntry := [
-  LawEntry.mk "ProGpuLean.Src.ProGPUAvaloniaSkiaBinaryCompatibility.Root.avalonia_skia_compat_forwards_complete_and_unique" "Compat/Avalonia" "src/ProGPU.Avalonia.Skia.BinaryCompatibility/TypeForwards.cs" "L3-L5" "Avalonia Skia binary-compatibility shim forwards all 3 distinct lease interfaces.",
   LawEntry.mk "ProGpuLean.Src.ProGPUNative.Compression.RootFiles.progpu_native_compression_module_exports_contract" "imagingArchive" "src/ProGPU.Native/src/Compression/progpu_native_compression.cppm" "L3-L11" "progpu_native_compression.cppm: 2 exported module/API symbol(s) have pairwise-distinct registry IDs and safe slice-range indexing.",
   LawEntry.mk "ProGpuLean.Src.ProGPUNative.Compression.RootFiles.progpu_native_deflate_module_exports_contract" "imagingArchive" "src/ProGPU.Native/src/Compression/progpu_native_deflate.cpp" "L37-L57" "progpu_native_deflate.cpp: 6 exported module/API symbol(s) have pairwise-distinct registry IDs and safe slice-range indexing.",
   LawEntry.mk "ProGpuLean.Src.ProGPUNative.Compression.RootFiles.progpu_native_deflate_huffman_buffer_capacity_and_subslice_safe" "imagingArchive" "src/ProGPU.Native/src/Compression/progpu_native_deflate_huffman.cpp" "L11-L31" "progpu_native_deflate_huffman.cpp: capped geometric buffer growth satisfies req <= cap <= maxCap and nested subslices stay within buffer bounds.",

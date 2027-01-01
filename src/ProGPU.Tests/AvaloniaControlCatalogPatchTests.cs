@@ -146,7 +146,7 @@ public sealed class AvaloniaControlCatalogPatchTests
         string windowChromeSmoke = File.ReadAllText(
             FindRepoFile(
                 "integration",
-                "ProGpuAvaloniaPackageSmoke",
+                "ProGpuAPackageSmoke",
                 "WindowChromeSmokeCoordinator.cs"));
 
         Assert.Contains(
@@ -205,7 +205,7 @@ public sealed class AvaloniaControlCatalogPatchTests
         string fontCatalog = File.ReadAllText(
             FindRepoFile(
                 "src",
-                "ProGPU.Avalonia.Rendering",
+                "ProGPU.A.Rendering",
                 "AvaloniaFontCatalog.cs"));
         string ttfFont = File.ReadAllText(
             FindRepoFile(
@@ -290,7 +290,7 @@ public sealed class AvaloniaControlCatalogPatchTests
         string scene = File.ReadAllText(
             FindRepoFile(
                 "src",
-                "ProGPU.Avalonia.Rendering",
+                "ProGPU.A.Rendering",
                 "AvaloniaCompositionScene.cs"));
 
         Assert.Contains(
@@ -330,7 +330,7 @@ public sealed class AvaloniaControlCatalogPatchTests
         string scene = File.ReadAllText(
             FindRepoFile(
                 "src",
-                "ProGPU.Avalonia.Rendering",
+                "ProGPU.A.Rendering",
                 "AvaloniaCompositionScene.cs"));
 
         Assert.Contains(
@@ -555,7 +555,7 @@ public sealed class AvaloniaControlCatalogPatchTests
         string scene = File.ReadAllText(
             FindRepoFile(
                 "src",
-                "ProGPU.Avalonia.Rendering",
+                "ProGPU.A.Rendering",
                 "AvaloniaCompositionScene.cs"));
 
         Assert.Contains(

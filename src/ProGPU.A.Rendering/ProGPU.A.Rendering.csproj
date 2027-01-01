@@ -1,0 +1,94 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>true</IsPackable>
+    <AssemblyName>ProGPU.A.Rendering</AssemblyName>
+    <RootNamespace>ProGPU.A.Rendering</RootNamespace>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AvaloniaAccessUnstablePrivateApis>true</AvaloniaAccessUnstablePrivateApis>
+    <Avalonia_I_Want_To_Use_Private_Apis_IN_NUGET_PACKAGE>true</Avalonia_I_Want_To_Use_Private_Apis_IN_NUGET_PACKAGE>
+    <Avalonia_I_Want_To_Use_Private_Apis_In_Nuget_Package_And_Promise_To_Pin_The_Exact_Avalonia_Version_In_Package_Dependency>true</Avalonia_I_Want_To_Use_Private_Apis_In_Nuget_Package_And_Promise_To_Pin_The_Exact_Avalonia_Version_In_Package_Dependency>
+    <PackageId>ProGPU.A.Rendering</PackageId>
+    <Version>12.1.1-$(VersionSuffix)</Version>
+    <PackageVersion>12.1.1-$(VersionSuffix)</PackageVersion>
+    <Title>ProGPU.A.Rendering — ProGPU Rendering Backend for Avalonia® 12</Title>
+    <Description>GPU-accelerated rendering backend for Avalonia® 12 powered by ProGPU, Silk.NET, and WebGPU. Replaces the deprecated ProGPU.Avalonia.Rendering package. Avalonia is a registered trademark of AvaloniaUI OÜ.</Description>
+    <PackageDescription>$(Description)</PackageDescription>
+    <PackageTags>progpu;rendering;webgpu;silk.net;gpu</PackageTags>
+    <PackageIcon>ProGpuAIcon.png</PackageIcon>
+    <PackageReadmeFile>progpu-package-readme.md</PackageReadmeFile>
+    <ProGpuAvaloniaSourceRoot Condition="'$(ProGpuAvaloniaSourceRoot)' != ''">$([MSBuild]::NormalizePath('$(ProGpuAvaloniaSourceRoot)'))</ProGpuAvaloniaSourceRoot>
+    <DefineConstants Condition="'$(ProGpuAvaloniaSourceRoot)' != ''">$(DefineConstants);PROGPU_AVALONIA_SOURCE_COMPOSITOR</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Using Include="Avalonia" />
+    <Using Include="Avalonia.Rect" Alias="Rect" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\ProGPU.Backend\ProGPU.Backend.csproj" />
+    <ProjectReference Include="..\ProGPU.Backend.Dawn\ProGPU.Backend.Dawn.csproj" />
+    <ProjectReference Include="..\ProGPU.Compute\ProGPU.Compute.csproj" />
+    <ProjectReference Include="..\ProGPU.Scene\ProGPU.Scene.csproj" />
+    <ProjectReference Include="..\ProGPU.Text\ProGPU.Text.csproj" />
+    <ProjectReference Include="..\ProGPU.Vector\ProGPU.Vector.csproj" />
+    <ProjectReference Include="..\SkiaSharp\SkiaSharp.csproj" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(ProGpuAvaloniaSourceRoot)' == ''">
+    <PackageReference Include="Avalonia" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(ProGpuAvaloniaSourceRoot)' != ''">
+    <Compile Remove="SkiaSharpApiLeaseContracts.cs" />
+    <ProjectReference Include="$(ProGpuAvaloniaSourceRoot)\packages\Avalonia\Avalonia.csproj"
+                      GlobalPropertiesToRemove="AvaloniaAccessUnstablePrivateApis;Avalonia_I_Want_To_Use_Private_Apis_IN_NUGET_PACKAGE;Avalonia_I_Want_To_Use_Private_Apis_In_Nuget_Package_And_Promise_To_Pin_The_Exact_Avalonia_Version_In_Package_Dependency" />
+    <ProjectReference Include="..\ProGPU.A.SkiaSourceCompatibility\ProGPU.A.SkiaSourceCompatibility.csproj"
+                      Aliases="AvaloniaSkiaContract"
+                      AdditionalProperties="ProGpuAvaloniaSourceRoot=$(ProGpuAvaloniaSourceRoot)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="OpenFontSharp" />
+    <PackageReference Include="SixLabors.ImageSharp" />
+    <PackageReference Include="StbImageSharp" />
+    <PackageReference Include="WebGPUSharp" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\..\build\Assets\ProGpuAIcon.png" Pack="true" PackagePath="\" Visible="false" />
+    <None Include="..\..\build\Assets\ProGpuAIcon.svg" Pack="true" PackagePath="\" Visible="false" />
+    <None Include="..\..\docs\progpu-package-readme.md" Pack="true" PackagePath="\" Visible="false" />
+  </ItemGroup>
+
+  <ItemGroup Label="FriendAssemblies">
+    <InternalsVisibleTo Include="ProGPU.A.ContractTests, PublicKey=$(ProGPUPublicKey)" />
+    <InternalsVisibleTo Include="ProGPU.A.BitmapOwnershipTests, PublicKey=$(ProGPUPublicKey)" />
+    <InternalsVisibleTo Include="Avalonia.Skia.UnitTests, PublicKey=0024000004800000940000000602000000240000525341310004000001000100c1bba1142285fe0419326fb25866ba62c47e6c2b5c1ab0c95b46413fad375471232cb81706932e1cef38781b9ebd39d5100401bacb651c6c5bbf59e571e81b3bc08d2a622004e08b1a6ece82a7e0b9857525c86d2b95fab4bc3dce148558d7f3ae61aa3a234086902aeface87d9dfdd32b9d2fe3c6dd4055b5ab4b104998bd87"
+                        Condition="'$(ProGpuAvaloniaSourceRoot)' != ''" />
+  </ItemGroup>
+
+  <Target Name="BindPinnedAvaloniaSourceAssemblies"
+          AfterTargets="AddReferencePathsToRealAvaloniaAssemblies"
+          Condition="'$(ProGpuAvaloniaSourceRoot)' != ''">
+    <PropertyGroup>
+      <PinnedAvaloniaOutput>$(ProGpuAvaloniaSourceRoot)\packages\Avalonia\bin\$(Configuration)\$(TargetFramework)</PinnedAvaloniaOutput>
+    </PropertyGroup>
+    <ItemGroup>
+      <Reference Remove="@(Reference)"
+                 Condition="$([System.String]::Copy('%(Reference.Filename)').StartsWith('Avalonia')) and '%(Reference.Aliases)' != 'AvaloniaSkiaContract'" />
+      <ReferencePath Remove="@(ReferencePath)"
+                     Condition="$([System.String]::Copy('%(ReferencePath.Filename)').StartsWith('Avalonia')) and '%(ReferencePath.Aliases)' != 'AvaloniaSkiaContract'" />
+      <ReferencePathWithRefAssemblies Remove="@(ReferencePathWithRefAssemblies)"
+                                      Condition="$([System.String]::Copy('%(ReferencePathWithRefAssemblies.Filename)').StartsWith('Avalonia')) and '%(ReferencePathWithRefAssemblies.Aliases)' != 'AvaloniaSkiaContract'" />
+      <PinnedAvaloniaAssembly Include="$(PinnedAvaloniaOutput)\Avalonia*.dll" />
+      <Reference Include="@(PinnedAvaloniaAssembly)" />
+      <ReferencePath Include="@(PinnedAvaloniaAssembly)" />
+      <ReferencePathWithRefAssemblies Include="@(PinnedAvaloniaAssembly)" />
+    </ItemGroup>
+    <Error Condition="'@(PinnedAvaloniaAssembly)' == ''"
+           Text="Pinned Avalonia assemblies were not found in $(PinnedAvaloniaOutput)." />
+  </Target>
+</Project>

@@ -42,24 +42,6 @@ internal static class Program
             new Version(4, 151, 0, 0),
             SkiaToken);
 
-        var facade = Assembly.Load(
-            "Avalonia.Skia, Version=12.1.1.0, Culture=neutral, " +
-            $"PublicKeyToken={AvaloniaToken}");
-        AssertIdentity(
-            facade.GetName(),
-            "Avalonia.Skia",
-            new Version(12, 1, 1, 0),
-            AvaloniaToken);
-        var forwardedLease = facade.GetForwardedTypes().Single(
-            static type =>
-                type.FullName ==
-                "Avalonia.Skia.ISkiaSharpApiLeaseFeature");
-        if (forwardedLease.Assembly.GetName().Name != "Avalonia.ProGpu")
-        {
-            throw new InvalidOperationException(
-                "The Avalonia.Skia lease contract did not forward to ProGPU.");
-        }
-
         using (var svg = SKSvg.CreateFromSvg(Markup))
         {
             if (svg.Picture is not { } picture ||

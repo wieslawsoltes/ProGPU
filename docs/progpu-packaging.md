@@ -1,43 +1,46 @@
-# ProGPU rendering and Silk.NET windowing
+# ProGPU.A Rendering and Silk.NET Windowing for Avalonia®
 
-The ProGPU integration ships the same two package IDs in separate Avalonia 12 and
-Avalonia 11 version lanes:
+The ProGPU.A integration ships the same two package IDs in separate Avalonia® 12
+and Avalonia 11 version lanes (replacing the deprecated
+`ProGPU.Avalonia.Rendering` and `ProGPU.Avalonia.SilkNet` packages):
 
-| Avalonia lane | Package | Assembly | Purpose |
+| Target lane | Package | Assembly | Purpose |
 | --- | --- | --- | --- |
-| 12.1.1 | `ProGPU.Avalonia.Rendering` `12.1.1-preview.74` | `Avalonia.ProGpu` | ProGPU/WebGPU rendering backend |
-| 12.1.1 | `ProGPU.Avalonia.SilkNet` `12.1.1-preview.74` | `Avalonia.SilkNet` | Cross-platform Silk.NET windowing backend |
-| 11.3.20 | `ProGPU.Avalonia.Rendering` `11.3.20-preview.74` | `Avalonia.ProGpu` | Shared-source ProGPU/WebGPU rendering backend |
-| 11.3.20 | `ProGPU.Avalonia.SilkNet` `11.3.20-preview.74` | `Avalonia.SilkNet` | Shared-source Silk.NET windowing backend |
+| 12.1.1 | `ProGPU.A.Rendering` `12.1.1-preview.74` | `ProGPU.A.Rendering` | ProGPU/WebGPU rendering backend |
+| 12.1.1 | `ProGPU.A.SilkNet` `12.1.1-preview.74` | `ProGPU.A.SilkNet` | Cross-platform Silk.NET windowing backend |
+| 11.3.20 | `ProGPU.A.Rendering` `11.3.20-preview.74` | `ProGPU.A.Rendering` | Shared-source ProGPU/WebGPU rendering backend |
+| 11.3.20 | `ProGPU.A.SilkNet` `11.3.20-preview.74` | `ProGPU.A.SilkNet` | Shared-source Silk.NET windowing backend |
 | native ABI | `ProGPU.Backend.Native` `0.1.0-preview.74` | `ProGPU.Backend.Native` | Experimental typed C++ renderer host with isolated wgpu-native and provider-resolved Dawn binaries for Linux, macOS, and Windows x64/arm64 |
 | native ABI | `ProGPU.Backend.Dawn` `0.1.0-preview.74` | `ProGPU.Backend.Dawn` | Exact-ABI Dawn device, IOSurface shared memory, and timeline fences |
 
-The Avalonia 12 packages are built against exactly Avalonia `12.1.1`; the
-Avalonia 11 packages are built against exactly Avalonia `11.3.20`. Both lanes
-use ProGPU `0.1.0-preview.74`. They intentionally use `ProGPU.*` package IDs;
-no `Avalonia.*` package ID is published by the normal NuGet.org release lane.
+> *Avalonia is a registered trademark of AvaloniaUI OÜ. ProGPU is an independent open-source project and is not affiliated with or endorsed by AvaloniaUI OÜ.*
+
+The v12 packages are built against exactly Avalonia `12.1.1`; the v11 packages
+are built against exactly Avalonia `11.3.20`. Both lanes use ProGPU
+`0.1.0-preview.74`. All shipped package IDs, assembly names, and namespaces use
+`ProGPU.A*`; no package ID, DLL name, or C# namespace contains `Avalonia`.
 The separately gated private/local replacement lane described below produces
 an exact-identity `Avalonia` package and must never be pushed to NuGet.org.
 
 The NuGet package page uses `docs/progpu-package-readme.md`. Keep its install, startup, API lease, and troubleshooting instructions current when package contracts change.
 
-The original package artwork is maintained as `build/Assets/ProGpuAvaloniaIcon.svg` and rendered to `build/Assets/ProGpuAvaloniaIcon.png`. NuGet uses the PNG, and both files are included in each integration package.
+The original package artwork is maintained as `build/Assets/ProGpuAIcon.svg` and rendered to `build/Assets/ProGpuAIcon.png`. NuGet uses the PNG, and both files are included in each integration package.
 
 ## Development projects
 
 All four integration projects live in this repository and reference the local
-ProGPU runtime projects. Build the Avalonia 12 lane with:
+ProGPU runtime projects. Build the v12 lane with:
 
 ```bash
-dotnet build src/ProGPU.Avalonia.Rendering/ProGPU.Avalonia.Rendering.csproj
-dotnet build src/ProGPU.Avalonia.SilkNet/ProGPU.Avalonia.SilkNet.csproj
+dotnet build src/ProGPU.A.Rendering/ProGPU.A.Rendering.csproj
+dotnet build src/ProGPU.A.SilkNet/ProGPU.A.SilkNet.csproj
 ```
 
-Build the Avalonia 11 lane with:
+Build the v11 lane with:
 
 ```bash
-dotnet build src/ProGPU.Avalonia.Rendering.V11/ProGPU.Avalonia.Rendering.V11.csproj
-dotnet build src/ProGPU.Avalonia.SilkNet.V11/ProGPU.Avalonia.SilkNet.V11.csproj
+dotnet build src/ProGPU.A.Rendering.V11/ProGPU.A.Rendering.V11.csproj
+dotnet build src/ProGPU.A.SilkNet.V11/ProGPU.A.SilkNet.V11.csproj
 ```
 
 The v11 projects contain no duplicated backend implementation. They source-link
@@ -141,7 +144,7 @@ Run the package-only native chrome contract with:
 ```bash
 PROGPU_PACKAGE_SMOKE_WINDOW_CHROME=1 \
 PROGPU_PACKAGE_SMOKE_FRAMES=8 \
-  ./integration/ProGpuAvaloniaPackageSmoke/run.sh local
+  ./integration/ProGpuAPackageSmoke/run.sh local
 ```
 
 Run every ControlCatalog page in a fresh Release process and collect FPS,
@@ -236,7 +239,7 @@ isolated package cache:
 
 ```bash
 PROGPU_INTEGRATION_BUILD_ONLY=1 \
-  ./integration/ProGpuAvaloniaPackageSmoke/run.sh local
+  ./integration/ProGpuAPackageSmoke/run.sh local
 ```
 
 Set `PROGPU_PACKAGE_SOURCE` to use another absolute local package directory. The
@@ -273,7 +276,7 @@ binary instead of the validated local replacement:
 
 ```bash
 PROGPU_INTEGRATION_BUILD_ONLY=1 \
-  ./integration/ProGpuAvaloniaPackageSmoke/run.sh replacement
+  ./integration/ProGpuAPackageSmoke/run.sh replacement
 ```
 
 The isolated consumer restores into a fresh NuGet package directory, builds
@@ -288,7 +291,7 @@ PROGPU_PACKAGE_SOURCE=artifacts/avalonia-replacement \
 PROGPU_REUSE_REPLACEMENT_STACK=1 \
 PROGPU_INTEGRATION_NATIVE_AOT=1 \
 PROGPU_INTEGRATION_SMOKE=1 \
-  ./integration/ProGpuAvaloniaPackageSmoke/run.sh replacement
+  ./integration/ProGpuAPackageSmoke/run.sh replacement
 ```
 
 This is a runtime gate, not only a linker check. The native executable must
@@ -309,7 +312,7 @@ The checked-in gate also caught and fixed input-device list mutation during
 owner disposal. Its NativeAOT runner now restores the IL compiler into the
 isolated cache and rejects an IL-only self-contained publish.
 NativeAOT analysis warnings were confined to the third-party Silk.NET loader
-and ImageSharp assemblies; `Avalonia.ProGpu.dll` and `Avalonia.SilkNet.dll`
+and ImageSharp assemblies; `ProGPU.A.Rendering.dll` and `ProGPU.A.SilkNet.dll`
 remain clean under the runtime-reflection metadata audit.
 
 ## Publish to NuGet.org
@@ -339,8 +342,8 @@ Release order:
 <ItemGroup>
   <PackageReference Include="Avalonia" Version="12.1.1" />
   <PackageReference Include="Avalonia.Fonts.Inter" Version="12.1.1" />
-  <PackageReference Include="ProGPU.Avalonia.Rendering" Version="12.1.1-preview.74" />
-  <PackageReference Include="ProGPU.Avalonia.SilkNet" Version="12.1.1-preview.74" />
+  <PackageReference Include="ProGPU.A.Rendering" Version="12.1.1-preview.74" />
+  <PackageReference Include="ProGPU.A.SilkNet" Version="12.1.1-preview.74" />
 </ItemGroup>
 ```
 
@@ -348,6 +351,8 @@ Configure both backends before starting the desktop lifetime:
 
 ```csharp
 using Avalonia.Rendering.Composition;
+using ProGPU.A.Rendering;
+using ProGPU.A.SilkNet;
 
 public static AppBuilder BuildAvaloniaApp() =>
     AppBuilder.Configure<App>()

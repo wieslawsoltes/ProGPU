@@ -5,7 +5,7 @@ using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 #if PROGPU_AVALONIA_BACKEND
-using Avalonia.ProGpu;
+using ProGPU.A.Rendering;
 using ProGPU.Scene;
 #endif
 

@@ -8,7 +8,7 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="..\..\src\ProGPU.Avalonia\ProGPU.Avalonia.csproj" />
+    <ProjectReference Include="..\..\src\ProGPU.A\ProGPU.A.csproj" />
     <ProjectReference Include="..\..\src\ProGPU.Backend.Dawn\ProGPU.Backend.Dawn.csproj" />
   </ItemGroup>
 </Project>

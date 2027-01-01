@@ -498,14 +498,14 @@ public class DiagnosticsLoggingSourceTests
         string presentationCoreGpuProvider = ReadSource("external", "LibreWPF", "src", "ProGPU.Compatibility", "PresentationCore", "GpuProvider.cs");
         string systemDrawingGpuProvider = ReadSource("external", "LibreWinForms", "src", "ProGPU.Drawing", "System.Drawing.Common", "GpuProvider.cs");
         string skiaSharp = ReadSource("src", "SkiaSharp", "SkiaSharp.cs");
-        string avaloniaHost = ReadSource("src", "ProGPU.Avalonia", "ProGpuHostControl.cs");
+        string avaloniaHost = ReadSource("src", "ProGPU.A", "ProGpuHostControl.cs");
         string avaloniaGpuDevicePool = ReadSource(
             "src",
-            "ProGPU.Avalonia.Rendering",
+            "ProGPU.A.Rendering",
             "AvaloniaGpuDevicePool.cs");
         string avaloniaBackendContext = ReadSource(
             "src",
-            "ProGPU.Avalonia.Rendering",
+            "ProGPU.A.Rendering",
             "AvaloniaBackendContext.cs");
         string framebufferPresentationRegistry = ReadSource(
             "src",

@@ -13,6 +13,6 @@
     <PackageReference Include="Avalonia.Fonts.Inter" />
     <PackageReference Include="Avalonia.HarfBuzz" />
     <PackageReference Include="Avalonia.Themes.Fluent" />
-    <ProjectReference Include="..\..\src\ProGPU.Avalonia.SilkNet\ProGPU.Avalonia.SilkNet.csproj" />
+    <ProjectReference Include="..\..\src\ProGPU.A.SilkNet\ProGPU.A.SilkNet.csproj" />
   </ItemGroup>
 </Project>

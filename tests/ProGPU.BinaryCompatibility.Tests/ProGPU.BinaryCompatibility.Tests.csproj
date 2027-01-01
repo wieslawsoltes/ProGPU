@@ -13,6 +13,6 @@
     <PackageReference Include="xunit.runner.visualstudio">
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
-    <ProjectReference Include="..\..\src\ProGPU.Avalonia.Skia.BinaryCompatibility\ProGPU.Avalonia.Skia.BinaryCompatibility.csproj" />
+    <ProjectReference Include="..\..\src\SkiaSharp\SkiaSharp.csproj" />
   </ItemGroup>
 </Project>

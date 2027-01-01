@@ -567,7 +567,7 @@ Run the renderer and platform contracts:
 dotnet test tests/ProGPU.Avalonia.ContractTests/ProGPU.Avalonia.ContractTests.csproj \
   -c Release
 
-dotnet test tests/ProGPU.Avalonia.SilkNet.ContractTests/ProGPU.Avalonia.SilkNet.ContractTests.csproj \
+dotnet test tests/ProGPU.A.SilkNet.ContractTests/ProGPU.A.SilkNet.ContractTests.csproj \
   -c Release
 
 dotnet test tests/ProGPU.Avalonia.HeadlessPixelTests/ProGPU.Avalonia.HeadlessPixelTests.csproj \

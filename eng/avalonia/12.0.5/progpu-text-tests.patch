@@ -33,7 +33,7 @@ index 1edcbfa5aa..2798489c06 100644
 +                      Include="..\..\src\Skia\Avalonia.Skia\Avalonia.Skia.csproj" />
      <ProjectReference Include="..\Avalonia.UnitTests\Avalonia.UnitTests.csproj" />
 +    <ProjectReference Condition="'$(ProGpuTextShaperTests)' == 'true'"
-+                      Include="$(ProGpuSourceRoot)\src\ProGPU.Avalonia.Rendering\ProGPU.Avalonia.Rendering.csproj"
++                      Include="$(ProGpuSourceRoot)\src\ProGPU.A.Rendering\ProGPU.A.Rendering.csproj"
 +                      AdditionalProperties="ProGpuAvaloniaSourceRoot=$(MSBuildThisFileDirectory)..\.." />
    </ItemGroup>
    <ItemGroup>
