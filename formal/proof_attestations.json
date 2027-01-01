@@ -47,13 +47,14 @@
       "files": [
         "src/ProGPU.Rust/src/geometry.rs",
         "src/ProGPU.Rust/src/lib.rs",
-        "src/ProGPU.Rust/src/ray_tracing.rs"
+        "src/ProGPU.Rust/src/ray_tracing.rs",
+        "src/ProGPU.Rust/src/lean_formal_tests.rs"
       ],
       "laws": [
         "ProGpuLean.Src.ProGPURust.Root.Root.affine_mul_identity_left",
         "ProGpuLean.Src.ProGPURust.Root.Files.lib_error_discriminants_valid"
       ],
-      "reason": "Mechanical crate split: re-export progpu-core geometry/CoreError and progpu-raytracing facade with canonical WGSL shader constants; preserves exact ABI and public API."
+      "reason": "Mechanical crate split: re-export progpu-core geometry/CoreError and progpu-raytracing facade with canonical WGSL shader constants; preserves exact ABI and public API. Updated codebase_unit_count oracle assertion from 109 to 108 after removing ProGPU.Avalonia.Skia.BinaryCompatibility."
     },
     {
       "unit": "src/ProGPU.Rust/src/picture_archive",

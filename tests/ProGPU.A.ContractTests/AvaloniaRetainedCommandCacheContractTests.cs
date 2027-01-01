@@ -4,6 +4,7 @@ using ProGPU.Backend;
 using ProGPU.Scene;
 using ProGPU.Vector;
 using Xunit;
+using Rect = ProGPU.Scene.Rect;
 
 namespace ProGPU.A.ContractTests;
 
