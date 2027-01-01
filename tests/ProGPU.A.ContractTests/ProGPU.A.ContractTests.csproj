@@ -1,0 +1,73 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <AssemblyName>ProGPU.A.ContractTests</AssemblyName>
+    <RootNamespace>ProGPU.A.ContractTests</RootNamespace>
+    <ProGpuAvaloniaSourceRoot Condition="'$(ProGpuAvaloniaSourceRoot)' == ''">$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)..\..\.worktrees\avalonia-12.1.1'))</ProGpuAvaloniaSourceRoot>
+    <DefineConstants Condition="'$(ProGpuAvaloniaSourceRoot)' != ''">$(DefineConstants);PROGPU_AVALONIA_SOURCE_COMPOSITOR</DefineConstants>
+    <AvaloniaAccessUnstablePrivateApis>true</AvaloniaAccessUnstablePrivateApis>
+    <Avalonia_I_Want_To_Use_Private_Apis_IN_NUGET_PACKAGE>true</Avalonia_I_Want_To_Use_Private_Apis_IN_NUGET_PACKAGE>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Using Include="Avalonia" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="AvaloniaBitmapEncodingContractTests.cs" />
+    <Compile Include="AvaloniaDirtyRegionContractTests.cs" />
+    <Compile Include="AvaloniaEncodedImageContractTests.cs" />
+    <Compile Include="AvaloniaGeometryFactoryContractTests.cs" />
+    <Compile Include="AvaloniaGlyphRunContractTests.cs" />
+    <Compile Include="AvaloniaBackendContextContractTests.cs" />
+    <Compile Include="AvaloniaBrushTranslatorContractTests.cs" />
+    <Compile Include="AvaloniaEffectScopeContractTests.cs" />
+    <Compile Include="AvaloniaRendererTelemetryContractTests.cs" />
+    <Compile Include="AvaloniaCompositionStateStoreContractTests.cs" />
+    <Compile Include="AvaloniaCompositionLayoutClipContractTests.cs" />
+    <Compile Include="AvaloniaRetainedCommandCacheContractTests.cs" />
+    <Compile Include="AvaloniaStreamPathContractTests.cs" />
+    <Compile Include="AvaloniaStrokeTransformContractTests.cs" />
+    <Compile Include="ColorGlyphMetricCacheContractTests.cs" />
+    <Compile Include="DawnNativeWindowSourceTests.cs" />
+    <Compile Include="OffscreenTextureCacheTests.cs" />
+    <Compile Include="ProGpuExternalObjectsFeatureTests.cs" />
+    <Compile Include="ProGpuTextShaperContractTests.cs" />
+    <Compile Include="RenderTargetBitmapContractTests.cs" />
+    <Compile Include="SkiaSharpApiLeaseContractTests.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="$(ProGpuAvaloniaSourceRoot)\src\Avalonia.Fonts.Inter\Assets\Inter-Regular.ttf"
+          Link="TestAssets\Inter-Regular.ttf"
+          CopyToOutputDirectory="PreserveNewest" />
+    <PackageReference Include="Avalonia"
+                      Condition="'$(ProGpuAvaloniaSourceRoot)' == ''" />
+    <PackageReference Include="Avalonia.Fonts.Inter"
+                      Condition="'$(ProGpuAvaloniaSourceRoot)' == ''" />
+    <PackageReference Include="Avalonia.HarfBuzz"
+                      Condition="'$(ProGpuAvaloniaSourceRoot)' == ''" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+    <ProjectReference Include="..\..\src\ProGPU.A.Rendering\ProGPU.A.Rendering.csproj"
+                      AdditionalProperties="ProGpuAvaloniaSourceRoot=$(ProGpuAvaloniaSourceRoot)" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(ProGpuAvaloniaSourceRoot)' != ''">
+    <ProjectReference Include="$(ProGpuAvaloniaSourceRoot)\packages\Avalonia\Avalonia.csproj" />
+    <ProjectReference Include="$(ProGpuAvaloniaSourceRoot)\src\Avalonia.Fonts.Inter\Avalonia.Fonts.Inter.csproj" />
+    <ProjectReference Include="$(ProGpuAvaloniaSourceRoot)\src\HarfBuzz\Avalonia.HarfBuzz\Avalonia.HarfBuzz.csproj" />
+    <Reference Include="Avalonia.Skia">
+      <HintPath>..\..\src\ProGPU.A.SkiaSourceCompatibility\bin\$(Configuration)\$(TargetFramework)\Avalonia.Skia.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+  </ItemGroup>
+</Project>

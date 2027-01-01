@@ -308,7 +308,7 @@ internal sealed class MacOsNativeWindowPlatform : GlfwNativeWindowPlatform
             nint toolbarClass = objc_getClass("NSToolbar");
             nint allocated = SendObject(toolbarClass, "alloc");
             nint identifier = CreateNSString(
-                "ProGPU.Avalonia.ThickTitleBar");
+                "ProGPU.A.ThickTitleBar");
             _toolbar = SendObjectObject(
                 allocated,
                 "initWithIdentifier:",

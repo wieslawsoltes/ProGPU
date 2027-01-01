@@ -40,7 +40,7 @@ progpu_portable_package_ids=(
   ProGPU.WinUI
   ProGPU.WinUI.Themes.Fluent
   ProGPU.WinUI.Charts
-  ProGPU.Avalonia
+  ProGPU.A
   ProGPU.Uno
   ProGPU.Dxf
   ProGPU.SkiaSharp
@@ -85,7 +85,7 @@ progpu_portable_package_projects=(
   src/ProGPU.WinUI/ProGPU.WinUI.csproj
   src/ProGPU.WinUI.Themes.Fluent/ProGPU.WinUI.Themes.Fluent.csproj
   src/ProGPU.WinUI.Charts/ProGPU.WinUI.Charts.csproj
-  src/ProGPU.Avalonia/ProGPU.Avalonia.csproj
+  src/ProGPU.A/ProGPU.A.csproj
   src/ProGPU.Uno/ProGPU.Uno.csproj
   src/ProGPU.Dxf/ProGPU.Dxf.csproj
   src/SkiaSharp/SkiaSharp.csproj
@@ -130,11 +130,11 @@ progpu_portable_package_purposes=(
   "WinUI-shaped controls and app model implemented on ProGPU."
   "Compiled unchanged WinUI Fluent theme resources and inspectable XAML content."
   "Chart controls and chart rendering primitives for the WinUI-shaped layer."
-  "Avalonia integration and compositor backend adapter."
+  "Host control, GPU surface sharing, and input bridge for Avalonia applications."
   "Uno/WinUI integration and compositor backend adapter."
   "DXF import/rendering support for ProGPU vector scenes."
   "ProGPU-backed portable SkiaSharp compatibility shim used by drawing and imaging adapters."
-  "Opt-in official-identity SkiaSharp and Avalonia.Skia runtime/publish compatibility assets."
+  "Opt-in official-identity SkiaSharp runtime/publish compatibility assets."
   "ProGPU-backed portable System.Drawing.Common compatibility shim for LibreWinForms and GDI-style callers."
   "LibreWPF portable interop contracts consumed by the ProGPU/Silk.NET SDK lane."
 )
@@ -277,14 +277,12 @@ progpu_package_purposes=("${progpu_portable_package_purposes[@]}" "${progpu_mobi
 progpu_nonshipping_projects=(
   external/LibreWPF/src/ProGPU.Compatibility/PresentationCore/PresentationCore.csproj
   src/ProGPU.Backend.Tests/ProGPU.Backend.Tests.csproj
-  src/ProGPU.Avalonia.SkiaSourceCompatibility/ProGPU.Avalonia.SkiaSourceCompatibility.csproj
-  src/ProGPU.Avalonia.Skia.BinaryCompatibility/ProGPU.Avalonia.Skia.BinaryCompatibility.csproj
-  src/ProGPU.Avalonia.Skia.BinaryCompatibility.V11/ProGPU.Avalonia.Skia.BinaryCompatibility.V11.csproj
+  src/ProGPU.A.SkiaSourceCompatibility/ProGPU.A.SkiaSourceCompatibility.csproj
   src/ProGPU.Native.Benchmarks/ProGPU.Native.Benchmarks.csproj
   src/ProGPU.Native.ManagedSample/ProGPU.Native.ManagedSample.csproj
   src/ProGPU.Samples.ActivityMonitor/ProGPU.Samples.ActivityMonitor.csproj
   src/ProGPU.Samples.Android/ProGPU.Samples.Android.csproj
-  src/ProGPU.Samples.Avalonia/ProGPU.Samples.Avalonia.csproj
+  src/ProGPU.Samples.A/ProGPU.Samples.A.csproj
   src/ProGPU.Samples.Browser/ProGPU.Samples.Browser.csproj
   src/ProGPU.Samples.Desktop/ProGPU.Samples.Desktop.csproj
   src/ProGPU.Samples.Uno/ProGPU.Samples.Uno/ProGPU.Samples.Uno.csproj
@@ -300,14 +298,12 @@ progpu_nonshipping_projects=(
 progpu_nonshipping_reasons=(
   "Framework implementation shim; shipped through consuming compatibility packages."
   "Backend ownership-registry and native-window state test project."
-  "Non-shipping source dependency used to validate the ProGPU SkiaSharp contract against Avalonia's ordinary Skia backend."
-  "Non-shipping Avalonia.Skia facade shipped inside ProGPU.BinaryCompatibility."
-  "Non-shipping Avalonia 11 validation facade for the universal compatibility identity."
+  "Non-shipping source dependency used to validate the ProGPU SkiaSharp contract against the upstream Skia backend."
   "Native C++ renderer differential and performance benchmark."
   "Native C++ renderer managed-host sample."
   "Activity Monitor sample application."
   "Android sample application."
-  "Avalonia sample application."
+  "ProGPU.A sample application."
   "Browser sample application."
   "Desktop sample application."
   "Uno sample application."
@@ -324,17 +320,17 @@ progpu_nonshipping_reasons=(
 # than the runtime package lane above. The v11 and v12 projects share package
 # IDs but publish distinct, exact Avalonia-compatible versions.
 progpu_integration_lane_projects=(
-  src/ProGPU.Avalonia.Rendering/ProGPU.Avalonia.Rendering.csproj
-  src/ProGPU.Avalonia.Rendering.V11/ProGPU.Avalonia.Rendering.V11.csproj
-  src/ProGPU.Avalonia.SilkNet/ProGPU.Avalonia.SilkNet.csproj
-  src/ProGPU.Avalonia.SilkNet.V11/ProGPU.Avalonia.SilkNet.V11.csproj
+  src/ProGPU.A.Rendering/ProGPU.A.Rendering.csproj
+  src/ProGPU.A.Rendering.V11/ProGPU.A.Rendering.V11.csproj
+  src/ProGPU.A.SilkNet/ProGPU.A.SilkNet.csproj
+  src/ProGPU.A.SilkNet.V11/ProGPU.A.SilkNet.V11.csproj
 )
 
 progpu_integration_lane_reasons=(
-  "Avalonia 12 renderer package."
-  "Avalonia 11 shared-source renderer package."
-  "Avalonia 12 Silk.NET package."
-  "Avalonia 11 shared-source Silk.NET package."
+  "ProGPU.A.Rendering package for Avalonia 12."
+  "ProGPU.A.Rendering shared-source package for Avalonia 11."
+  "ProGPU.A.SilkNet package for Avalonia 12."
+  "ProGPU.A.SilkNet shared-source package for Avalonia 11."
 )
 
 validate_parallel_arrays() {

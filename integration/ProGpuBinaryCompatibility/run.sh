@@ -64,18 +64,6 @@ build_contract SkiaSharp 4.150.0 12
 build_contract SkiaSharp 4.150.2 12
 build_contract SkiaSharp 4.151.0 12
 build_contract SkiaSharp 4.151.1 12
-build_contract Avalonia.Skia 11.0.0 11
-build_contract Avalonia.Skia 11.0.13 11
-build_contract Avalonia.Skia 11.1.0 11
-build_contract Avalonia.Skia 11.1.5 11
-build_contract Avalonia.Skia 11.2.0 11
-build_contract Avalonia.Skia 11.2.8 11
-build_contract Avalonia.Skia 11.3.0 11
-build_contract Avalonia.Skia 11.3.20 11
-build_contract Avalonia.Skia 12.0.0 12
-build_contract Avalonia.Skia 12.0.5 12
-build_contract Avalonia.Skia 12.1.0 12
-build_contract Avalonia.Skia 12.1.1 12
 
 run_contracts() {
   local host_output="$1"
@@ -206,7 +194,11 @@ verify_package_assembly \
   "WebScene.Sdk.Avalonia.dll"
 
 compatibility_package="${package_output}/ProGPU.BinaryCompatibility.${package_version}.nupkg"
-for replacement_name in SkiaSharp.dll Avalonia.Skia.dll; do
+if unzip -Z1 "${compatibility_package}" | grep -Fq "Avalonia.Skia.dll"; then
+  echo "ProGPU.BinaryCompatibility must not ship Avalonia.Skia.dll." >&2
+  exit 1
+fi
+for replacement_name in SkiaSharp.dll; do
   payload_hash="$(unzip -p \
     "${compatibility_package}" \
     "tools/net10.0/${replacement_name}" | shasum -a 256 | awk '{print $1}')"

@@ -1,12 +1,15 @@
-# ProGPU rendering for Avalonia
+# ProGPU.A Rendering and Silk.NET Backends for Avalonia®
 
-These packages run Avalonia 12 on the ProGPU/WebGPU renderer with either
-Silk.NET windowing or Avalonia's existing native windowing backend.
+These packages run Avalonia® 12 on the ProGPU/WebGPU renderer with either
+Silk.NET windowing or the platform native windowing backend. They replace the
+deprecated `ProGPU.Avalonia.Rendering` and `ProGPU.Avalonia.SilkNet` packages.
 
-| Package | Purpose |
-| --- | --- |
-| `ProGPU.Avalonia.Rendering` | Avalonia renderer backed by ProGPU and WebGPU |
-| `ProGPU.Avalonia.SilkNet` | Cross-platform Silk.NET desktop windowing backend |
+| Package | Assembly | Purpose |
+| --- | --- | --- |
+| `ProGPU.A.Rendering` | `ProGPU.A.Rendering.dll` | Rendering backend for Avalonia® powered by ProGPU and WebGPU |
+| `ProGPU.A.SilkNet` | `ProGPU.A.SilkNet.dll` | Cross-platform Silk.NET desktop windowing backend for Avalonia® |
+
+> *Avalonia is a registered trademark of AvaloniaUI OÜ. ProGPU is an independent open-source project and is not affiliated with or endorsed by AvaloniaUI OÜ.*
 
 Version `12.1.1-preview.74` is built against exactly Avalonia `12.1.1` and
 ProGPU `0.1.0-preview.74` on .NET 10. Avalonia 11 applications use the same
@@ -20,12 +23,12 @@ Reference the renderer, windowing backend, text shaper, and font package:
 <ItemGroup>
   <PackageReference Include="Avalonia" Version="12.1.1" />
   <PackageReference Include="Avalonia.Fonts.Inter" Version="12.1.1" />
-  <PackageReference Include="ProGPU.Avalonia.Rendering" Version="12.1.1-preview.74" />
-  <PackageReference Include="ProGPU.Avalonia.SilkNet" Version="12.1.1-preview.74" />
+  <PackageReference Include="ProGPU.A.Rendering" Version="12.1.1-preview.74" />
+  <PackageReference Include="ProGPU.A.SilkNet" Version="12.1.1-preview.74" />
 </ItemGroup>
 ```
 
-The integration packages carry exact dependencies on their supported Avalonia and ProGPU versions. Upgrade the five references together when a matching integration preview is released.
+The integration packages carry exact dependencies on their supported Avalonia and ProGPU versions. Upgrade the references together when a matching integration preview is released.
 
 ## Configure the app
 
@@ -34,6 +37,8 @@ Configure Silk.NET windowing, ProGPU rendering and managed text shaping, and the
 ```csharp
 using Avalonia;
 using Avalonia.Rendering.Composition;
+using ProGPU.A.Rendering;
+using ProGPU.A.SilkNet;
 
 public static AppBuilder BuildAvaloniaApp() =>
     AppBuilder.Configure<App>()
@@ -47,7 +52,7 @@ public static AppBuilder BuildAvaloniaApp() =>
         .WithInterFont();
 ```
 
-`UseRegionDirtyRectClipping = false` is the current recommended setting for the ProGPU renderer. `UseSkia()` remains a compatibility alias for `UseProGpu()`, but the explicit ProGPU name avoids confusion with Avalonia's Skia renderer.
+`UseRegionDirtyRectClipping = false` is the current recommended setting for the ProGPU renderer. `UseSkia()` remains a compatibility alias for `UseProGpu()`, but the explicit ProGPU name avoids confusion with the Skia renderer.
 
 Silk.NET schedules animation frames at the primary display's reported refresh
 rate and stops submitting when Avalonia has no queued invalidation. For a
@@ -62,12 +67,15 @@ public static void Main(string[] args) =>
     BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
 ```
 
-## Use Avalonia Native windowing with Dawn
+## Use Native macOS Windowing with Dawn
 
-Avalonia 12 applications may keep Avalonia's macOS windowing backend while
+Avalonia 12 applications may keep the native macOS windowing backend while
 using the same ProGPU compositor:
 
 ```csharp
+using Avalonia;
+using ProGPU.A.Rendering;
+
 public static AppBuilder BuildAvaloniaApp() =>
     AppBuilder.Configure<App>()
         .UseAvaloniaNative()
@@ -81,26 +89,25 @@ public static AppBuilder BuildAvaloniaApp() =>
         .WithInterFont();
 ```
 
-This path uses WebGPUSharp/Dawn to import Avalonia's drawable IOSurface and
+This path uses WebGPUSharp/Dawn to import the drawable IOSurface and
 exchanges Metal shared-event timeline values before presentation. It performs
 no CPU readback or full-frame copy. Strict mode currently requires the
-source-built Avalonia.Native lane whose CAMetalLayer produces an
+source-built native backend whose CAMetalLayer produces an
 uncompressed, Dawn-importable BGRA IOSurface. Leave
 `RequireDawnMetalPresentation` false for package compatibility; an unsupported
-drawable then releases the attempted Dawn device and uses Avalonia's
+drawable then releases the attempted Dawn device and uses the
 framebuffer surface.
 
 ## Use the ProGPU API lease
 
-### Keep existing Avalonia SkiaSharp custom draw operations
+### SkiaSharp-compatible custom draw operations
 
-`ProGPU.Avalonia.Rendering` exposes Avalonia's
-`ISkiaSharpApiLeaseFeature` source contract through the ProGPU SkiaSharp
-shim. Existing custom draw operation source can keep its backend probe and
-drawing code:
+`ProGPU.A.Rendering` exposes the `ISkiaSharpApiLeaseFeature` source contract in
+`namespace ProGPU.A.Rendering` through the ProGPU SkiaSharp shim:
 
 ```csharp
-using Avalonia.Skia;
+using ProGPU.A.Rendering;
+using SkiaSharp;
 
 public void Render(ImmediateDrawingContext context)
 {
@@ -115,13 +122,13 @@ public void Render(ImmediateDrawingContext context)
 ```
 
 The canvas already uses the active ProGPU recorder, WebGPU device, physical
-target size, Avalonia transform, clip, and opacity stack. Do not apply the
-Avalonia transform or current opacity again. `SkSurface` and
-`TryLeasePlatformGraphicsApi()` return `null` because the ProGPU recorder is
-not backed by an Avalonia Skia surface or platform graphics context.
+target size, transform, clip, and opacity stack. Do not apply the transform or
+current opacity again. `SkSurface` and `TryLeasePlatformGraphicsApi()` return
+`null` because the ProGPU recorder is not backed by a Skia surface or platform
+graphics context.
 
 Source rebuilds need no additional package. For a precompiled modern-.NET
-library tied to the official `Avalonia.Skia` and `SkiaSharp` identities, add
+library tied to the official `SkiaSharp` identity, add
 `ProGPU.BinaryCompatibility` and opt in at the application boundary:
 
 ```xml
@@ -130,11 +137,10 @@ library tied to the official `Avalonia.Skia` and `SkiaSharp` identities, add
 </PropertyGroup>
 ```
 
-The current `net10.0` profile uses ceiling identities that accept released
-stable Avalonia.Skia 11.x/12.x packages through 12.1.1 and SkiaSharp
-2.x/3.x/4.x packages through 4.151.1 without a version selector. It does not
-promise removed historical APIs, future releases above those ceilings, or
-.NET Framework compatibility. See
+The current `net10.0` profile uses a ceiling identity that accepts released
+stable SkiaSharp 2.x/3.x/4.x packages through 4.151.1 without a version
+selector. It does not promise removed historical APIs, future releases above
+that ceiling, or .NET Framework compatibility. See
 `docs/PROGPU_BINARY_ASSEMBLY_COMPATIBILITY.md` for identity, packaging, and
 security details.
 
@@ -147,7 +153,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Platform;
-using Avalonia.ProGpu;
+using ProGPU.A.Rendering;
 using Avalonia.Rendering.SceneGraph;
 using ProGpuBrush = ProGPU.Vector.SolidColorBrush;
 using ProGpuRect = ProGPU.Scene.Rect;
@@ -269,14 +275,14 @@ The repository includes a package-only integration app that exercises startup an
 Use packages freshly built from the checkout:
 
 ```bash
-./integration/ProGpuAvaloniaPackageSmoke/run.sh local
+./integration/ProGpuAPackageSmoke/run.sh local
 ```
 
 Use the exact-identity Avalonia 12.1.1 replacement package from an isolated
 local feed:
 
 ```bash
-./integration/ProGpuAvaloniaPackageSmoke/run.sh replacement
+./integration/ProGpuAPackageSmoke/run.sh replacement
 ```
 
 The replacement mode verifies that restore selected the locally validated
@@ -287,14 +293,14 @@ NuGet.org.
 Use packages from NuGet.org only:
 
 ```bash
-./integration/ProGpuAvaloniaPackageSmoke/run.sh nuget
+./integration/ProGpuAPackageSmoke/run.sh nuget
 ```
 
 For a non-interactive restore and build check:
 
 ```bash
-PROGPU_INTEGRATION_BUILD_ONLY=1 ./integration/ProGpuAvaloniaPackageSmoke/run.sh local
-PROGPU_INTEGRATION_BUILD_ONLY=1 ./integration/ProGpuAvaloniaPackageSmoke/run.sh nuget
+PROGPU_INTEGRATION_BUILD_ONLY=1 ./integration/ProGpuAPackageSmoke/run.sh local
+PROGPU_INTEGRATION_BUILD_ONLY=1 ./integration/ProGpuAPackageSmoke/run.sh nuget
 ```
 
 For an exact package-only NativeAOT publish and retained-rendering smoke:
@@ -303,7 +309,7 @@ For an exact package-only NativeAOT publish and retained-rendering smoke:
 PROGPU_REUSE_REPLACEMENT_STACK=1 \
 PROGPU_INTEGRATION_NATIVE_AOT=1 \
 PROGPU_INTEGRATION_SMOKE=1 \
-  ./integration/ProGpuAvaloniaPackageSmoke/run.sh replacement
+  ./integration/ProGpuAPackageSmoke/run.sh replacement
 ```
 
 The Silk.NET host registers its GLFW window and input implementations through
@@ -317,7 +323,7 @@ For the Avalonia 11 lane, set both versions:
 PROGPU_AVALONIA_PACKAGE_VERSION=11.3.20 \
 PROGPU_INTEGRATION_PACKAGE_VERSION=11.3.20-preview.74 \
 PROGPU_INTEGRATION_BUILD_ONLY=1 \
-  ./integration/ProGpuAvaloniaPackageSmoke/run.sh local
+  ./integration/ProGpuAPackageSmoke/run.sh local
 ```
 
 The Avalonia 11 renderer contains its shared-source HarfBuzz adapter, so the

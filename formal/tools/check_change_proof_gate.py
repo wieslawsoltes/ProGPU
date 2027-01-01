@@ -57,6 +57,7 @@ NON_SHIPPED_TOP_DIRS = {
     "benchmarks", ".github", "artifacts", "external", "third_party",
 }
 NON_SHIPPED_SRC_PREFIXES = (
+    "src/ProGPU.A.SkiaSourceCompatibility",
     "src/ProGPU.Tests",
     "src/ProGPU.Tests.Headless",
     "src/ProGPU.Backend.Tests",

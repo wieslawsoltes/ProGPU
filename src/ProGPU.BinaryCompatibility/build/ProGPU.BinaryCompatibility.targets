@@ -8,15 +8,13 @@
           Condition="'$(ProGpuBinaryCompatibility)' == 'true'">
     <Error Condition="!Exists('$(_ProGpuBinaryCompatibilityPayload)\SkiaSharp.dll')"
            Text="ProGPU binary compatibility does not provide assets for $(TargetFramework)." />
-    <Error Condition="!Exists('$(_ProGpuBinaryCompatibilityPayload)\Avalonia.Skia.dll')"
-           Text="ProGPU binary compatibility does not provide assets for $(TargetFramework)." />
   </Target>
 
   <Target Name="_ProGpuApplyBinaryCompatibility"
           AfterTargets="CopyFilesToOutputDirectory"
           Condition="'$(ProGpuBinaryCompatibility)' == 'true'">
-    <Copy SourceFiles="$(_ProGpuBinaryCompatibilityPayload)\SkiaSharp.dll;$(_ProGpuBinaryCompatibilityPayload)\Avalonia.Skia.dll"
-          DestinationFiles="$(OutDir)SkiaSharp.dll;$(OutDir)Avalonia.Skia.dll"
+    <Copy SourceFiles="$(_ProGpuBinaryCompatibilityPayload)\SkiaSharp.dll"
+          DestinationFiles="$(OutDir)SkiaSharp.dll"
           SkipUnchangedFiles="true" />
   </Target>
 
@@ -26,14 +24,9 @@
           Condition="'$(ProGpuBinaryCompatibility)' == 'true'">
     <ItemGroup>
       <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
-                             Condition="'%(Filename)%(Extension)' == 'SkiaSharp.dll' Or '%(Filename)%(Extension)' == 'Avalonia.Skia.dll'" />
+                             Condition="'%(Filename)%(Extension)' == 'SkiaSharp.dll'" />
       <ResolvedFileToPublish Include="$(_ProGpuBinaryCompatibilityPayload)\SkiaSharp.dll">
         <RelativePath>SkiaSharp.dll</RelativePath>
-        <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
-        <ExcludeFromSingleFile>false</ExcludeFromSingleFile>
-      </ResolvedFileToPublish>
-      <ResolvedFileToPublish Include="$(_ProGpuBinaryCompatibilityPayload)\Avalonia.Skia.dll">
-        <RelativePath>Avalonia.Skia.dll</RelativePath>
         <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
         <ExcludeFromSingleFile>false</ExcludeFromSingleFile>
       </ResolvedFileToPublish>

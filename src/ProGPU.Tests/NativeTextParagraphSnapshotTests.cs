@@ -2,7 +2,7 @@ using System.Text;
 using ProGPU.Backend.Native;
 using Xunit;
 
-namespace Avalonia.ProGpu.UnitTests;
+namespace ProGPU.Tests;
 
 public sealed class NativeTextParagraphSnapshotTests
 {

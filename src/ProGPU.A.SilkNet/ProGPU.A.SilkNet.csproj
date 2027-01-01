@@ -1,0 +1,66 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>true</IsPackable>
+    <AssemblyName>ProGPU.A.SilkNet</AssemblyName>
+    <RootNamespace>ProGPU.A.SilkNet</RootNamespace>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AvaloniaAccessUnstablePrivateApis>true</AvaloniaAccessUnstablePrivateApis>
+    <Avalonia_I_Want_To_Use_Private_Apis_IN_NUGET_PACKAGE>true</Avalonia_I_Want_To_Use_Private_Apis_IN_NUGET_PACKAGE>
+    <Avalonia_I_Want_To_Use_Private_Apis_In_Nuget_Package_And_Promise_To_Pin_The_Exact_Avalonia_Version_In_Package_Dependency>true</Avalonia_I_Want_To_Use_Private_Apis_In_Nuget_Package_And_Promise_To_Pin_The_Exact_Avalonia_Version_In_Package_Dependency>
+    <PackageId>ProGPU.A.SilkNet</PackageId>
+    <Version>12.1.1-$(VersionSuffix)</Version>
+    <PackageVersion>12.1.1-$(VersionSuffix)</PackageVersion>
+    <Title>ProGPU.A.SilkNet — ProGPU Silk.NET Windowing Backend for Avalonia® 12</Title>
+    <Description>Typed, reflection-free Silk.NET desktop windowing and WebGPU presentation backend for Avalonia® 12 and ProGPU. Replaces the deprecated ProGPU.Avalonia.SilkNet package. Avalonia is a registered trademark of AvaloniaUI OÜ.</Description>
+    <PackageDescription>$(Description)</PackageDescription>
+    <PackageTags>progpu;silk.net;windowing;webgpu</PackageTags>
+    <PackageIcon>ProGpuAIcon.png</PackageIcon>
+    <PackageReadmeFile>progpu-package-readme.md</PackageReadmeFile>
+    <ProGpuAvaloniaSourceRoot Condition="'$(ProGpuAvaloniaSourceRoot)' != ''">$([MSBuild]::NormalizePath('$(ProGpuAvaloniaSourceRoot)'))</ProGpuAvaloniaSourceRoot>
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Using Include="Avalonia" />
+    <Using Include="Avalonia.Rect" Alias="Rect" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\ProGPU.Backend\ProGPU.Backend.csproj" />
+    <ProjectReference Include="$(ProGpuAvaloniaSourceRoot)\packages\Avalonia\Avalonia.csproj"
+                      Condition="'$(ProGpuAvaloniaSourceRoot)' != ''"
+                      GlobalPropertiesToRemove="AvaloniaAccessUnstablePrivateApis;Avalonia_I_Want_To_Use_Private_Apis_IN_NUGET_PACKAGE;Avalonia_I_Want_To_Use_Private_Apis_In_Nuget_Package_And_Promise_To_Pin_The_Exact_Avalonia_Version_In_Package_Dependency" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia"
+                      Condition="'$(ProGpuAvaloniaSourceRoot)' == ''" />
+    <PackageReference Include="Silk.NET.GLFW" />
+    <PackageReference Include="Silk.NET.Input" />
+    <PackageReference Include="Silk.NET.Input.Glfw" />
+    <PackageReference Include="Silk.NET.WebGPU" />
+    <PackageReference Include="Silk.NET.WebGPU.Native.WGPU" />
+    <PackageReference Include="Silk.NET.Windowing" />
+    <PackageReference Include="Silk.NET.Windowing.Glfw" />
+    <PackageReference Include="SixLabors.ImageSharp" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\..\build\Assets\ProGpuAIcon.png"
+          Pack="true"
+          PackagePath="\" />
+    <None Include="..\..\build\Assets\ProGpuAIcon.svg"
+          Pack="true"
+          PackagePath="\" />
+    <None Include="..\..\docs\progpu-package-readme.md"
+          Pack="true"
+          PackagePath="\" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="ProGPU.A.SilkNet.ContractTests, PublicKey=$(ProGPUPublicKey)" />
+    <InternalsVisibleTo Include="ProGpuAPackageSmoke, PublicKey=$(ProGPUPublicKey)" />
+  </ItemGroup>
+</Project>

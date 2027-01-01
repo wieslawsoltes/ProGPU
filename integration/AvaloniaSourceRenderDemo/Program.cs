@@ -1,7 +1,8 @@
 using System;
 using System.Linq;
 using Avalonia;
-using Avalonia.ProGpu;
+using ProGPU.A.Rendering;
+using ProGPU.A.SilkNet;
 using ProGpuAvaloniaSamples;
 
 namespace ProGpuAvaloniaSamples.RenderDemoHost;

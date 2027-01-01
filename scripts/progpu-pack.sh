@@ -22,7 +22,7 @@ for index in "${!progpu_avalonia_package_ids[@]}"; do
     -delete
 done
 
-echo "Packing ProGPU Avalonia 12 and 11 integration packages..."
+echo "Packing ProGPU.A rendering and Silk.NET integration packages (v12 and v11)..."
 for index in "${!progpu_avalonia_package_ids[@]}"; do
   package_id="${progpu_avalonia_package_ids[$index]}"
   package_version="${progpu_avalonia_package_versions[$index]}"
@@ -32,6 +32,7 @@ for index in "${!progpu_avalonia_package_ids[@]}"; do
     --output "${package_output}"
     --verbosity minimal
     -p:ContinuousIntegrationBuild=true
+    -p:VersionSuffix="${progpu_integration_version_suffix}"
     -p:IncludeSymbols=true
     -p:SymbolPackageFormat=snupkg
   )
@@ -51,6 +52,10 @@ for index in "${!progpu_avalonia_package_ids[@]}"; do
       exit 1
     fi
   done
+  if unzip -Z1 "${package_output}/${package_id}.${package_version}.nupkg" | grep -Eiq '(^|/)Avalonia[^/]*\.dll$'; then
+    echo "Integration package must not ship any Avalonia-named DLL: ${package_id}.${package_version}.nupkg" >&2
+    exit 1
+  fi
 done
 
 is_expected_artifact() {
@@ -80,7 +85,11 @@ while IFS= read -r -d '' artifact; do
     unexpected_artifact_found=1
   fi
 done < <(find "${package_output}" -maxdepth 1 -type f \
-  \( -name "ProGPU.Avalonia.Rendering.*.nupkg" -o \
+  \( -name "ProGPU.A.Rendering.*.nupkg" -o \
+     -name "ProGPU.A.Rendering.*.snupkg" -o \
+     -name "ProGPU.A.SilkNet.*.nupkg" -o \
+     -name "ProGPU.A.SilkNet.*.snupkg" -o \
+     -name "ProGPU.Avalonia.Rendering.*.nupkg" -o \
      -name "ProGPU.Avalonia.Rendering.*.snupkg" -o \
      -name "ProGPU.Avalonia.SilkNet.*.nupkg" -o \
      -name "ProGPU.Avalonia.SilkNet.*.snupkg" \) -print0)
@@ -89,4 +98,4 @@ if [[ "${unexpected_artifact_found}" -ne 0 ]]; then
   exit 1
 fi
 
-echo "ProGPU Avalonia package build succeeded: ${package_output}"
+echo "ProGPU.A integration package build succeeded: ${package_output}"

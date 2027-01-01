@@ -11,7 +11,7 @@ diff --git a/src/Avalonia.Desktop/Avalonia.Desktop.csproj b/src/Avalonia.Desktop
 -    <ProjectReference Include="../../src/Skia/Avalonia.Skia/Avalonia.Skia.csproj" />
 +    <ProjectReference Include="../../src/Skia/Avalonia.Skia/Avalonia.Skia.csproj"
 +                      Condition="'$(UseSkiaSharpShim)' != 'true'" />
-+    <ProjectReference Include="$(ProGpuSourceRoot)\src\ProGPU.Avalonia.SkiaSourceCompatibility\ProGPU.Avalonia.SkiaSourceCompatibility.csproj"
++    <ProjectReference Include="$(ProGpuSourceRoot)\src\ProGPU.A.SkiaSourceCompatibility\ProGPU.A.SkiaSourceCompatibility.csproj"
 +                      Condition="'$(UseSkiaSharpShim)' == 'true'"
 +                      AdditionalProperties="ProGpuAvaloniaSourceRoot=$(ProGpuAvaloniaSourceRoot)" />
      <ProjectReference Include="../../src/Avalonia.Native/Avalonia.Native.csproj" />

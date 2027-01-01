@@ -19,7 +19,7 @@ internal static class TextShapingTestBackend
     internal static IPlatformRenderInterface CreateRenderInterface(long? maxResourceBytes = null)
     {
 #if PROGPU_TEXT_SHAPER_TESTS
-        return new Avalonia.ProGpu.PlatformRenderInterface(maxResourceBytes);
+        return new ProGPU.A.Rendering.PlatformRenderInterface(maxResourceBytes);
 #else
         return new Avalonia.Skia.PlatformRenderInterface(maxResourceBytes);
 #endif
@@ -37,7 +37,7 @@ internal static class TextShapingTestBackend
     internal static ITextShaperImpl CreateTextShaper()
     {
 #if PROGPU_TEXT_SHAPER_TESTS
-        return new Avalonia.ProGpu.ProGpuTextShaper();
+        return new ProGPU.A.Rendering.ProGpuTextShaper();
 #else
         return new Avalonia.Harfbuzz.HarfBuzzTextShaper();
 #endif
@@ -68,7 +68,7 @@ internal static class TextShapingTestBackend
             new("resm:Avalonia.Skia.UnitTests.Fonts?assembly=Avalonia.Skia.UnitTests")
         };
 
-        private readonly Avalonia.ProGpu.FontManagerImpl _loader = new();
+        private readonly ProGPU.A.Rendering.FontManagerImpl _loader = new();
         private readonly object _sync = new();
         private List<LoadedTypeface>? _fonts;
 

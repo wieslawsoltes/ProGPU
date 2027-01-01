@@ -2,8 +2,9 @@
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <PackageId>ProGPU.BinaryCompatibility</PackageId>
-    <Description>Opt-in CLR assembly identity compatibility for ProGPU SkiaSharp and Avalonia custom drawing.</Description>
-    <PackageTags>progpu;skiasharp;avalonia;binary-compatibility</PackageTags>
+    <Description>Opt-in CLR assembly identity compatibility for ProGPU SkiaSharp custom drawing.</Description>
+    <PackageDescription>$(Description)</PackageDescription>
+    <PackageTags>progpu;skiasharp;binary-compatibility</PackageTags>
     <IsPackable>true</IsPackable>
     <IncludeBuildOutput>false</IncludeBuildOutput>
     <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
@@ -11,8 +12,6 @@
 
   <ItemGroup>
     <ProjectReference Include="..\SkiaSharp\SkiaSharp.csproj"
-                      PrivateAssets="all" />
-    <ProjectReference Include="..\ProGPU.Avalonia.Skia.BinaryCompatibility\ProGPU.Avalonia.Skia.BinaryCompatibility.csproj"
                       PrivateAssets="all" />
   </ItemGroup>
 
@@ -26,10 +25,6 @@
     <None Include="..\SkiaSharp\bin\$(Configuration)\$(TargetFramework)\SkiaSharp.dll"
           Pack="true"
           PackagePath="tools\$(TargetFramework)\SkiaSharp.dll"
-          Visible="false" />
-    <None Include="..\ProGPU.Avalonia.Skia.BinaryCompatibility\bin\$(Configuration)\$(TargetFramework)\Avalonia.Skia.dll"
-          Pack="true"
-          PackagePath="tools\$(TargetFramework)\Avalonia.Skia.dll"
           Visible="false" />
   </ItemGroup>
 </Project>

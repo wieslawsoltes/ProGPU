@@ -3,7 +3,7 @@ using System.Runtime.CompilerServices;
 
 [assembly: MetadataUpdateHandler(typeof(Microsoft.UI.Xaml.HotReload.HotReloadManager))]
 [assembly: InternalsVisibleTo(
-    "ProGPU.Avalonia, PublicKey=" +
+    "ProGPU.A, PublicKey=" +
     "002400000480000094000000060200000024000052534131000400000100010045aa5f537c126e" +
     "38b67a4e22a49d30ad6424dc66d3e82890c03de2caa8f421736dbe5170b054610320e4a436e808" +
     "a38b05e02998b776d1ae9133d2bf7197e5eb39e9ba6bee9ed837236a90c151c6d6e154dc8debd4" +

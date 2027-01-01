@@ -476,9 +476,9 @@
     },
     {
       "id": "src.pro_gpu_avalonia_rendering.pro_gpu_avalonia_rendering_cs_avalonia_y_offset_negated",
-      "file": "src/ProGPU.Avalonia.Rendering/ProGpuTextShaper.cs",
+      "file": "src/ProGPU.A.Rendering/ProGpuTextShaper.cs",
       "pattern": "glyph\\.OffsetX \\* textScale,\\s*glyph\\.OffsetY \\* textScale\\);",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaRendering.Root.avalonia_y_offset_negation_involution"
+      "law": "ProGpuLean.Src.ProGPUARendering.Root.avalonia_y_offset_negation_involution"
     },
     {
       "id": "src.skia_sharp.skia_sharp_cs_skfont_contains_encoded_parity",
@@ -808,10 +808,10 @@
     },
     {
       "id": "src.pro_gpu_avalonia_rendering.pro_gpu_avalonia_rendering_dirty_region_cap",
-      "file": "src/ProGPU.Avalonia.Rendering/AvaloniaDirtyRegion.cs",
+      "file": "src/ProGPU.A.Rendering/AvaloniaDirtyRegion.cs",
       "pattern": "MaximumIndependentRectangles = (\\d+);",
       "expected": "64",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaRendering.Root.avalonia_dirty_region_count_bounded"
+      "law": "ProGpuLean.Src.ProGPUARendering.Root.avalonia_dirty_region_count_bounded"
     },
     {
       "id": "src.pro_gpu_transpiler.pro_gpu_transpiler_reserved_kw",
@@ -972,33 +972,27 @@
     },
     {
       "id": "src.pro_gpu_avalonia.pro_gpu_avalonia_avalonia_iosurface_pitch",
-      "file": "src/ProGPU.Avalonia/GpuSharingInterop.cs",
+      "file": "src/ProGPU.A/GpuSharingInterop.cs",
       "pattern": "uint bytesPerRow = \\(width \\* 4 \\+ 255\\) & ~255u;",
-      "law": "ProGpuLean.Src.ProGPUAvalonia.Root.avalonia_iosurface_pitch_256_aligned"
+      "law": "ProGpuLean.Src.ProGPUA.Root.avalonia_iosurface_pitch_256_aligned"
     },
     {
       "id": "src.pro_gpu_avalonia_rendering_v11.pro_gpu_avalonia_rendering_v11_avalonia_rendering_v11_define",
-      "file": "src/ProGPU.Avalonia.Rendering.V11/ProGPU.Avalonia.Rendering.V11.csproj",
+      "file": "src/ProGPU.A.Rendering.V11/ProGPU.A.Rendering.V11.csproj",
       "pattern": "<DefineConstants>\\$\\(DefineConstants\\);AVALONIA11</DefineConstants>",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaRenderingV11.Root.avalonia_rendering_v11_contract_valid"
+      "law": "ProGpuLean.Src.ProGPUARenderingV11.Root.avalonia_rendering_v11_contract_valid"
     },
     {
       "id": "src.pro_gpu_avalonia_silk_net.pro_gpu_avalonia_silk_net_avalonia_silknet_fb_growth",
-      "file": "src/ProGPU.Avalonia.SilkNet/FramebufferStorage.cs",
+      "file": "src/ProGPU.A.SilkNet/FramebufferStorage.cs",
       "pattern": ": _capacity <= int\\.MaxValue / 2",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaSilkNet.Root.silknet_fb_growth_ge_req_and_no_overflow"
+      "law": "ProGpuLean.Src.ProGPUASilkNet.Root.silknet_fb_growth_ge_req_and_no_overflow"
     },
     {
       "id": "src.pro_gpu_avalonia_silk_net_v11.pro_gpu_avalonia_silk_net_v11_avalonia_silknet_v11_define",
-      "file": "src/ProGPU.Avalonia.SilkNet.V11/ProGPU.Avalonia.SilkNet.V11.csproj",
+      "file": "src/ProGPU.A.SilkNet.V11/ProGPU.A.SilkNet.V11.csproj",
       "pattern": "<DefineConstants>\\$\\(DefineConstants\\);AVALONIA11</DefineConstants>",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaSilkNetV11.Root.avalonia_silknet_v11_contract_valid"
-    },
-    {
-      "id": "src.pro_gpu_avalonia_skia_binary_compatibility.pro_gpu_avalonia_skia_binary_compatibility_avalonia_skia_compat_forward",
-      "file": "src/ProGPU.Avalonia.Skia.BinaryCompatibility/TypeForwards.cs",
-      "pattern": "\\[assembly: TypeForwardedTo\\(typeof\\(Avalonia\\.Skia\\.ISkiaSharpApiLeaseFeature\\)\\)\\]",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaSkiaBinaryCompatibility.Root.avalonia_skia_compat_forwards_complete_and_unique"
+      "law": "ProGpuLean.Src.ProGPUASilkNetV11.Root.avalonia_silknet_v11_contract_valid"
     },
     {
       "id": "src.pro_gpu_backend_native.pro_gpu_backend_native_backend_native_tile_composite",
@@ -1074,9 +1068,9 @@
     },
     {
       "id": "src.pro_gpu_samples_avalonia.pro_gpu_samples_avalonia_samples_avalonia_percentile",
-      "file": "src/ProGPU.Samples.Avalonia/AvaloniaSampleBenchmark.cs",
+      "file": "src/ProGPU.Samples.A/AvaloniaSampleBenchmark.cs",
       "pattern": "int upperIndex = Math\\.Min\\(count - 1, lowerIndex \\+ 1\\);",
-      "law": "ProGpuLean.Src.ProGPUSamplesAvalonia.Root.samples_avalonia_percentile_indices_valid"
+      "law": "ProGpuLean.Src.ProGPUSamplesA.Root.samples_avalonia_percentile_indices_valid"
     },
     {
       "id": "src.pro_gpu_samples_browser.pro_gpu_samples_browser_samples_browser_worklet_gain",
@@ -2037,7 +2031,7 @@
     {
       "id": "src.pro_gpu_binary_compatibility.pro_gpu_binary_compatibility_pro_gpu_binary_compatibility",
       "file": "src/ProGPU.BinaryCompatibility/ProGPU.BinaryCompatibility.csproj",
-      "law": "ProGpuLean.Src.ProGPUBinaryCompatibility.Root.binary_compat_nuget_suppresses_deps_and_packs_4_assets",
+      "law": "ProGpuLean.Src.ProGPUBinaryCompatibility.Root.binary_compat_nuget_suppresses_deps_and_packs_3_assets",
       "pattern": "<SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>"
     },
     {
@@ -6974,392 +6968,392 @@
     },
     {
       "id": "src.pro_gpu_avalonia.pro_gpu_avalonia_avalonia_input_bridge",
-      "file": "src/ProGPU.Avalonia/AvaloniaInputBridge.cs",
-      "law": "ProGpuLean.Src.ProGPUAvalonia.RootFiles.avalonia_input_bridge_avalonia_input_bridge_type_contract",
-      "pattern": "public\\ static\\ class\\ AvaloniaInputBridge"
+      "file": "src/ProGPU.A/ProGpuAInputBridge.cs",
+      "law": "ProGpuLean.Src.ProGPUA.RootFiles.avalonia_input_bridge_avalonia_input_bridge_type_contract",
+      "pattern": "public\\ static\\ class\\ ProGpuAInputBridge"
     },
     {
       "id": "src.pro_gpu_avalonia.pro_gpu_avalonia_pro_gpu_host_control",
-      "file": "src/ProGPU.Avalonia/ProGpuHostControl.cs",
-      "law": "ProGpuLean.Src.ProGPUAvalonia.RootFiles.pro_gpu_host_control_pro_gpu_avalonia_presentation_mode_discriminants_valid",
-      "pattern": "public\\ enum\\ ProGpuAvaloniaPresentationMode"
+      "file": "src/ProGPU.A/ProGpuHostControl.cs",
+      "law": "ProGpuLean.Src.ProGPUA.RootFiles.pro_gpu_host_control_pro_gpu_avalonia_presentation_mode_discriminants_valid",
+      "pattern": "public\\ enum\\ ProGpuAPresentationMode"
     },
     {
       "id": "src.pro_gpu_avalonia_rendering.pro_gpu_avalonia_rendering_avalonia_backend_context",
-      "file": "src/ProGPU.Avalonia.Rendering/AvaloniaBackendContext.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaRendering.RootFilesPart01.avalonia_backend_context_lifecycle_close_fail_closed",
+      "file": "src/ProGPU.A.Rendering/AvaloniaBackendContext.cs",
+      "law": "ProGpuLean.Src.ProGPUARendering.RootFilesPart01.avalonia_backend_context_lifecycle_close_fail_closed",
       "pattern": "private\\ readonly\\ IDisposable\\?\\ _compositionServerBackendLifetime;"
     },
     {
       "id": "src.pro_gpu_avalonia_rendering.pro_gpu_avalonia_rendering_avalonia_bitmap_encoding",
-      "file": "src/ProGPU.Avalonia.Rendering/AvaloniaBitmapEncoding.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaRendering.RootFilesPart01.avalonia_bitmap_encoding_avalonia_bitmap_encoding_type_contract",
+      "file": "src/ProGPU.A.Rendering/AvaloniaBitmapEncoding.cs",
+      "law": "ProGpuLean.Src.ProGPUARendering.RootFilesPart01.avalonia_bitmap_encoding_avalonia_bitmap_encoding_type_contract",
       "pattern": "internal\\ static\\ class\\ AvaloniaBitmapEncoding"
     },
     {
       "id": "src.pro_gpu_avalonia_rendering.pro_gpu_avalonia_rendering_avalonia_brush_translator",
-      "file": "src/ProGPU.Avalonia.Rendering/AvaloniaBrushTranslator.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaRendering.RootFilesPart01.avalonia_brush_translator_buffer_capacity_and_subslice_safe",
+      "file": "src/ProGPU.A.Rendering/AvaloniaBrushTranslator.cs",
+      "law": "ProGpuLean.Src.ProGPUARendering.RootFilesPart01.avalonia_brush_translator_buffer_capacity_and_subslice_safe",
       "pattern": "dashOffset\\ =\\ double\\.IsFinite\\(dashStyle\\.Offset\\)"
     },
     {
       "id": "src.pro_gpu_avalonia_rendering.pro_gpu_avalonia_rendering_avalonia_composition_scene",
-      "file": "src/ProGPU.Avalonia.Rendering/AvaloniaCompositionScene.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaRendering.RootFilesPart01.avalonia_composition_scene_avalonia_composition_effect_kind_discriminants_valid",
+      "file": "src/ProGPU.A.Rendering/AvaloniaCompositionScene.cs",
+      "law": "ProGpuLean.Src.ProGPUARendering.RootFilesPart01.avalonia_composition_scene_avalonia_composition_effect_kind_discriminants_valid",
       "pattern": "internal\\ enum\\ AvaloniaCompositionEffectKind\\ :\\ byte"
     },
     {
       "id": "src.pro_gpu_avalonia_rendering.pro_gpu_avalonia_rendering_avalonia_composition_state_store",
-      "file": "src/ProGPU.Avalonia.Rendering/AvaloniaCompositionStateStore.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaRendering.RootFilesPart01.avalonia_composition_state_store_lifecycle_close_fail_closed",
+      "file": "src/ProGPU.A.Rendering/AvaloniaCompositionStateStore.cs",
+      "law": "ProGpuLean.Src.ProGPUARendering.RootFilesPart01.avalonia_composition_state_store_lifecycle_close_fail_closed",
       "pattern": "internal\\ sealed\\ class\\ AvaloniaCompositionStateStore<T>"
     },
     {
       "id": "src.pro_gpu_avalonia_rendering.pro_gpu_avalonia_rendering_avalonia_drawing_context",
-      "file": "src/ProGPU.Avalonia.Rendering/AvaloniaDrawingContext.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaRendering.RootFilesPart01.avalonia_drawing_context_bounded_clamp_order_safe",
+      "file": "src/ProGPU.A.Rendering/AvaloniaDrawingContext.cs",
+      "law": "ProGpuLean.Src.ProGPUARendering.RootFilesPart01.avalonia_drawing_context_bounded_clamp_order_safe",
       "pattern": "\\?\\ \\(float\\)Math\\.Clamp\\(value,\\ 0d,\\ 1d\\)"
     },
     {
       "id": "src.pro_gpu_avalonia_rendering.pro_gpu_avalonia_rendering_avalonia_drawing_context_gpu_contracts",
-      "file": "src/ProGPU.Avalonia.Rendering/AvaloniaDrawingContextGpuContracts.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaRendering.RootFilesPart01.avalonia_drawing_context_gpu_contracts_buffer_capacity_and_subslice_safe",
+      "file": "src/ProGPU.A.Rendering/AvaloniaDrawingContextGpuContracts.cs",
+      "law": "ProGpuLean.Src.ProGPUARendering.RootFilesPart01.avalonia_drawing_context_gpu_contracts_buffer_capacity_and_subslice_safe",
       "pattern": "DrawingContext\\.Commands\\.Capacity;"
     },
     {
       "id": "src.pro_gpu_avalonia_rendering.pro_gpu_avalonia_rendering_avalonia_effect_scopes",
-      "file": "src/ProGPU.Avalonia.Rendering/AvaloniaEffectScopes.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaRendering.RootFilesPart01.avalonia_effect_scopes_avalonia_effect_operations_discriminants_valid",
+      "file": "src/ProGPU.A.Rendering/AvaloniaEffectScopes.cs",
+      "law": "ProGpuLean.Src.ProGPUARendering.RootFilesPart01.avalonia_effect_scopes_avalonia_effect_operations_discriminants_valid",
       "pattern": "private\\ enum\\ AvaloniaEffectOperations\\ :\\ byte"
     },
     {
       "id": "src.pro_gpu_avalonia_rendering.pro_gpu_avalonia_rendering_avalonia_encoded_image",
-      "file": "src/ProGPU.Avalonia.Rendering/AvaloniaEncodedImage.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaRendering.RootFilesPart01.avalonia_encoded_image_buffer_capacity_and_subslice_safe",
+      "file": "src/ProGPU.A.Rendering/AvaloniaEncodedImage.cs",
+      "law": "ProGpuLean.Src.ProGPUARendering.RootFilesPart01.avalonia_encoded_image_buffer_capacity_and_subslice_safe",
       "pattern": "ReadOnlySpan<byte>\\ payload\\ ="
     },
     {
       "id": "src.pro_gpu_avalonia_rendering.pro_gpu_avalonia_rendering_avalonia_font_catalog",
-      "file": "src/ProGPU.Avalonia.Rendering/AvaloniaFontCatalog.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaRendering.RootFilesPart01.avalonia_font_catalog_clamp_bounds_and_mono",
+      "file": "src/ProGPU.A.Rendering/AvaloniaFontCatalog.cs",
+      "law": "ProGpuLean.Src.ProGPUARendering.RootFilesPart01.avalonia_font_catalog_clamp_bounds_and_mono",
       "pattern": "\\(FontWeight\\)Math\\.Clamp\\(weight\\ ==\\ 0\\ \\?\\ 400\\ :\\ weight,\\ 1,\\ 1000\\);"
     },
     {
       "id": "src.pro_gpu_avalonia_rendering.pro_gpu_avalonia_rendering_avalonia_framebuffer_target",
-      "file": "src/ProGPU.Avalonia.Rendering/AvaloniaFramebufferTarget.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaRendering.RootFilesPart01.avalonia_framebuffer_target_lifecycle_close_fail_closed",
+      "file": "src/ProGPU.A.Rendering/AvaloniaFramebufferTarget.cs",
+      "law": "ProGpuLean.Src.ProGPUARendering.RootFilesPart01.avalonia_framebuffer_target_lifecycle_close_fail_closed",
       "pattern": "public\\ void\\ Dispose\\(\\)"
     },
     {
       "id": "src.pro_gpu_avalonia_rendering.pro_gpu_avalonia_rendering_avalonia_geometry_factory",
-      "file": "src/ProGPU.Avalonia.Rendering/AvaloniaGeometryFactory.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaRendering.RootFilesPart01.avalonia_geometry_factory_rect_extents_nonneg",
+      "file": "src/ProGPU.A.Rendering/AvaloniaGeometryFactory.cs",
+      "law": "ProGpuLean.Src.ProGPUARendering.RootFilesPart01.avalonia_geometry_factory_rect_extents_nonneg",
       "pattern": "public\\ static\\ AvaloniaPathAdapter\\ Ellipse\\(Rect\\ rectangle\\)\\ =>"
     },
     {
       "id": "src.pro_gpu_avalonia_rendering.pro_gpu_avalonia_rendering_avalonia_glyph_run",
-      "file": "src/ProGPU.Avalonia.Rendering/AvaloniaGlyphRun.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaRendering.RootFilesPart01.avalonia_glyph_run_lifecycle_close_fail_closed",
+      "file": "src/ProGPU.A.Rendering/AvaloniaGlyphRun.cs",
+      "law": "ProGpuLean.Src.ProGPUARendering.RootFilesPart01.avalonia_glyph_run_lifecycle_close_fail_closed",
       "pattern": "public\\ void\\ Dispose\\(\\)"
     },
     {
       "id": "src.pro_gpu_avalonia_rendering.pro_gpu_avalonia_rendering_avalonia_gpu_device_pool",
-      "file": "src/ProGPU.Avalonia.Rendering/AvaloniaGpuDevicePool.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaRendering.RootFilesPart01.avalonia_gpu_device_pool_lifecycle_close_fail_closed",
+      "file": "src/ProGPU.A.Rendering/AvaloniaGpuDevicePool.cs",
+      "law": "ProGpuLean.Src.ProGPUARendering.RootFilesPart01.avalonia_gpu_device_pool_lifecycle_close_fail_closed",
       "pattern": "s_standaloneContext\\?\\.Dispose\\(\\);"
     },
     {
       "id": "src.pro_gpu_avalonia_rendering.pro_gpu_avalonia_rendering_avalonia_image_brush_bitmap_resolver",
-      "file": "src/ProGPU.Avalonia.Rendering/AvaloniaImageBrushBitmapResolver.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaRendering.RootFilesPart01.avalonia_image_brush_bitmap_resolver_lifecycle_close_fail_closed",
+      "file": "src/ProGPU.A.Rendering/AvaloniaImageBrushBitmapResolver.cs",
+      "law": "ProGpuLean.Src.ProGPUARendering.RootFilesPart01.avalonia_image_brush_bitmap_resolver_lifecycle_close_fail_closed",
       "pattern": "_snapshot\\?\\.Dispose\\(\\);"
     },
     {
       "id": "src.pro_gpu_avalonia_rendering.pro_gpu_avalonia_rendering_avalonia_path_adapter",
-      "file": "src/ProGPU.Avalonia.Rendering/AvaloniaPathAdapter.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaRendering.RootFilesPart01.avalonia_path_adapter_clamp_bounds_and_mono",
+      "file": "src/ProGPU.A.Rendering/AvaloniaPathAdapter.cs",
+      "law": "ProGpuLean.Src.ProGPUARendering.RootFilesPart01.avalonia_path_adapter_clamp_bounds_and_mono",
       "pattern": "point\\ =\\ Vector2\\.Lerp\\(line\\.Start,\\ line\\.End,\\ Math\\.Clamp\\(local,\\ 0,\\ 1\\)\\);"
     },
     {
       "id": "src.pro_gpu_avalonia_rendering.pro_gpu_avalonia_rendering_avalonia_pixel_transfer",
-      "file": "src/ProGPU.Avalonia.Rendering/AvaloniaPixelTransfer.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaRendering.RootFilesPart01.avalonia_pixel_transfer_stride_align_idempotent",
+      "file": "src/ProGPU.A.Rendering/AvaloniaPixelTransfer.cs",
+      "law": "ProGpuLean.Src.ProGPUARendering.RootFilesPart01.avalonia_pixel_transfer_stride_align_idempotent",
       "pattern": "int\\ stride,"
     },
     {
       "id": "src.pro_gpu_avalonia_rendering.pro_gpu_avalonia_rendering_avalonia_pro_gpu_bootstrap",
-      "file": "src/ProGPU.Avalonia.Rendering/AvaloniaProGpuBootstrap.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaRendering.RootFilesPart01.avalonia_pro_gpu_bootstrap_skia_options_type_contract",
+      "file": "src/ProGPU.A.Rendering/AvaloniaProGpuBootstrap.cs",
+      "law": "ProGpuLean.Src.ProGPUARendering.RootFilesPart01.avalonia_pro_gpu_bootstrap_skia_options_type_contract",
       "pattern": "public\\ class\\ SkiaOptions"
     },
     {
       "id": "src.pro_gpu_avalonia_rendering.pro_gpu_avalonia_rendering_avalonia_rect_math",
-      "file": "src/ProGPU.Avalonia.Rendering/AvaloniaRectMath.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaRendering.RootFilesPart01.avalonia_rect_math_rect_extents_nonneg",
+      "file": "src/ProGPU.A.Rendering/AvaloniaRectMath.cs",
+      "law": "ProGpuLean.Src.ProGPUARendering.RootFilesPart01.avalonia_rect_math_rect_extents_nonneg",
       "pattern": "public\\ static\\ Rect\\ ToRect\\(LtrbPixelRect\\ rectangle\\)\\ =>"
     },
     {
       "id": "src.pro_gpu_avalonia_rendering.pro_gpu_avalonia_rendering_avalonia_render_services",
-      "file": "src/ProGPU.Avalonia.Rendering/AvaloniaRenderServices.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaRendering.RootFilesPart01.avalonia_render_services_stride_align_idempotent",
+      "file": "src/ProGPU.A.Rendering/AvaloniaRenderServices.cs",
+      "law": "ProGpuLean.Src.ProGPUARendering.RootFilesPart01.avalonia_render_services_stride_align_idempotent",
       "pattern": "int\\ stride\\)\\ =>"
     },
     {
       "id": "src.pro_gpu_avalonia_rendering.pro_gpu_avalonia_rendering_avalonia_renderer_telemetry",
-      "file": "src/ProGPU.Avalonia.Rendering/AvaloniaRendererTelemetry.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaRendering.RootFilesPart01.avalonia_renderer_telemetry_pro_gpu_rendering_diagnostics_type_contract",
+      "file": "src/ProGPU.A.Rendering/AvaloniaRendererTelemetry.cs",
+      "law": "ProGpuLean.Src.ProGPUARendering.RootFilesPart01.avalonia_renderer_telemetry_pro_gpu_rendering_diagnostics_type_contract",
       "pattern": "public\\ static\\ class\\ ProGpuRenderingDiagnostics"
     },
     {
       "id": "src.pro_gpu_avalonia_rendering.pro_gpu_avalonia_rendering_avalonia_retained_composition_recorder",
-      "file": "src/ProGPU.Avalonia.Rendering/AvaloniaRetainedCompositionRecorder.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaRendering.RootFilesPart01.avalonia_retained_composition_recorder_buffer_capacity_and_subslice_safe",
-      "pattern": "namespace\\ Avalonia\\.ProGpu;"
+      "file": "src/ProGPU.A.Rendering/AvaloniaRetainedCompositionRecorder.cs",
+      "law": "ProGpuLean.Src.ProGPUARendering.RootFilesPart01.avalonia_retained_composition_recorder_buffer_capacity_and_subslice_safe",
+      "pattern": "namespace\\ ProGPU\\.A\\.Rendering;"
     },
     {
       "id": "src.pro_gpu_avalonia_rendering.pro_gpu_avalonia_rendering_avalonia_rounded_rect_path",
-      "file": "src/ProGPU.Avalonia.Rendering/AvaloniaRoundedRectPath.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaRendering.RootFilesPart01.avalonia_rounded_rect_path_clamp_bounds_and_mono",
+      "file": "src/ProGPU.A.Rendering/AvaloniaRoundedRectPath.cs",
+      "law": "ProGpuLean.Src.ProGPUARendering.RootFilesPart01.avalonia_rounded_rect_path_clamp_bounds_and_mono",
       "pattern": "int\\ rings\\ =\\ Math\\.Clamp\\("
     },
     {
       "id": "src.pro_gpu_avalonia_rendering.pro_gpu_avalonia_rendering_avalonia_tile_brush_mapping",
-      "file": "src/ProGPU.Avalonia.Rendering/AvaloniaTileBrushMapping.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaRendering.RootFilesPart01.avalonia_tile_brush_mapping_rect_extents_nonneg",
+      "file": "src/ProGPU.A.Rendering/AvaloniaTileBrushMapping.cs",
+      "law": "ProGpuLean.Src.ProGPUARendering.RootFilesPart01.avalonia_tile_brush_mapping_rect_extents_nonneg",
       "pattern": "Size\\ contentSize,"
     },
     {
       "id": "src.pro_gpu_avalonia_rendering.pro_gpu_avalonia_rendering_avalonia_typeface",
-      "file": "src/ProGPU.Avalonia.Rendering/AvaloniaTypeface.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaRendering.RootFilesPart01.avalonia_typeface_lifecycle_close_fail_closed",
+      "file": "src/ProGPU.A.Rendering/AvaloniaTypeface.cs",
+      "law": "ProGpuLean.Src.ProGPUARendering.RootFilesPart01.avalonia_typeface_lifecycle_close_fail_closed",
       "pattern": "public\\ void\\ Dispose\\(\\)"
     },
     {
       "id": "src.pro_gpu_avalonia_rendering.pro_gpu_avalonia_rendering_bounded_color_glyph_metrics",
-      "file": "src/ProGPU.Avalonia.Rendering/BoundedColorGlyphMetrics.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaRendering.RootFilesPart01.bounded_color_glyph_metrics_buffer_capacity_and_subslice_safe",
+      "file": "src/ProGPU.A.Rendering/BoundedColorGlyphMetrics.cs",
+      "law": "ProGpuLean.Src.ProGPUARendering.RootFilesPart01.bounded_color_glyph_metrics_buffer_capacity_and_subslice_safe",
       "pattern": "ReadOnlySpan<byte>\\ encoded,"
     },
     {
       "id": "src.pro_gpu_avalonia_rendering.pro_gpu_avalonia_rendering_dawn_fallback_render_target",
-      "file": "src/ProGPU.Avalonia.Rendering/DawnFallbackRenderTarget.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaRendering.RootFilesPart01.dawn_fallback_render_target_lifecycle_close_fail_closed",
+      "file": "src/ProGPU.A.Rendering/DawnFallbackRenderTarget.cs",
+      "law": "ProGpuLean.Src.ProGPUARendering.RootFilesPart01.dawn_fallback_render_target_lifecycle_close_fail_closed",
       "pattern": "dawn\\.Dispose\\(\\);"
     },
     {
       "id": "src.pro_gpu_avalonia_rendering.pro_gpu_avalonia_rendering_dawn_metal_render_target",
-      "file": "src/ProGPU.Avalonia.Rendering/DawnMetalRenderTarget.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaRendering.RootFilesPart01.dawn_metal_render_target_lifecycle_close_fail_closed",
+      "file": "src/ProGPU.A.Rendering/DawnMetalRenderTarget.cs",
+      "law": "ProGpuLean.Src.ProGPUARendering.RootFilesPart01.dawn_metal_render_target_lifecycle_close_fail_closed",
       "pattern": "private\\ readonly\\ IDisposable\\ _contextLifetime;"
     },
     {
       "id": "src.pro_gpu_avalonia_rendering.pro_gpu_avalonia_rendering_dawn_native_window_render_target",
-      "file": "src/ProGPU.Avalonia.Rendering/DawnNativeWindowRenderTarget.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaRendering.RootFilesPart02.dawn_native_window_render_target_lifecycle_close_fail_closed",
+      "file": "src/ProGPU.A.Rendering/DawnNativeWindowRenderTarget.cs",
+      "law": "ProGpuLean.Src.ProGPUARendering.RootFilesPart02.dawn_native_window_render_target_lifecycle_close_fail_closed",
       "pattern": "private\\ bool\\ _disposed;"
     },
     {
       "id": "src.pro_gpu_avalonia_rendering.pro_gpu_avalonia_rendering_i_pro_gpu_bitmap_source",
-      "file": "src/ProGPU.Avalonia.Rendering/IProGpuBitmapSource.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaRendering.RootFilesPart02.ipro_gpu_bitmap_source_ipro_gpu_bitmap_source_type_contract",
+      "file": "src/ProGPU.A.Rendering/IProGpuBitmapSource.cs",
+      "law": "ProGpuLean.Src.ProGPUARendering.RootFilesPart02.ipro_gpu_bitmap_source_ipro_gpu_bitmap_source_type_contract",
       "pattern": "internal\\ interface\\ IProGpuBitmapSource\\ :\\ IBitmapImpl"
     },
     {
       "id": "src.pro_gpu_avalonia_rendering.pro_gpu_avalonia_rendering_immutable_pro_gpu_bitmap",
-      "file": "src/ProGPU.Avalonia.Rendering/ImmutableProGpuBitmap.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaRendering.RootFilesPart02.immutable_pro_gpu_bitmap_lifecycle_close_fail_closed",
+      "file": "src/ProGPU.A.Rendering/ImmutableProGpuBitmap.cs",
+      "law": "ProGpuLean.Src.ProGPUARendering.RootFilesPart02.immutable_pro_gpu_bitmap_lifecycle_close_fail_closed",
       "pattern": "private\\ bool\\ _disposed;"
     },
     {
       "id": "src.pro_gpu_avalonia_rendering.pro_gpu_avalonia_rendering_mutable_pro_gpu_bitmap",
-      "file": "src/ProGPU.Avalonia.Rendering/MutableProGpuBitmap.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaRendering.RootFilesPart02.mutable_pro_gpu_bitmap_lifecycle_close_fail_closed",
+      "file": "src/ProGPU.A.Rendering/MutableProGpuBitmap.cs",
+      "law": "ProGpuLean.Src.ProGPUARendering.RootFilesPart02.mutable_pro_gpu_bitmap_lifecycle_close_fail_closed",
       "pattern": "private\\ bool\\ _disposed;"
     },
     {
       "id": "src.pro_gpu_avalonia_rendering.pro_gpu_avalonia_rendering_pro_gpu_api_lease_contracts",
-      "file": "src/ProGPU.Avalonia.Rendering/ProGpuApiLeaseContracts.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaRendering.RootFilesPart02.pro_gpu_api_lease_contracts_lifecycle_close_fail_closed",
+      "file": "src/ProGPU.A.Rendering/ProGpuApiLeaseContracts.cs",
+      "law": "ProGpuLean.Src.ProGPUARendering.RootFilesPart02.pro_gpu_api_lease_contracts_lifecycle_close_fail_closed",
       "pattern": "public\\ interface\\ IProGpuApiLease\\ :\\ IDisposable"
     },
     {
       "id": "src.pro_gpu_avalonia_rendering.pro_gpu_avalonia_rendering_pro_gpu_composition_server_backend",
-      "file": "src/ProGPU.Avalonia.Rendering/ProGpuCompositionServerBackend.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaRendering.RootFilesPart02.pro_gpu_composition_server_backend_lifecycle_close_fail_closed",
+      "file": "src/ProGPU.A.Rendering/ProGpuCompositionServerBackend.cs",
+      "law": "ProGpuLean.Src.ProGPUARendering.RootFilesPart02.pro_gpu_composition_server_backend_lifecycle_close_fail_closed",
       "pattern": "IDisposable"
     },
     {
       "id": "src.pro_gpu_avalonia_rendering.pro_gpu_avalonia_rendering_pro_gpu_drawing_layer",
-      "file": "src/ProGPU.Avalonia.Rendering/ProGpuDrawingLayer.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaRendering.RootFilesPart02.pro_gpu_drawing_layer_lifecycle_close_fail_closed",
+      "file": "src/ProGPU.A.Rendering/ProGpuDrawingLayer.cs",
+      "law": "ProGpuLean.Src.ProGPUARendering.RootFilesPart02.pro_gpu_drawing_layer_lifecycle_close_fail_closed",
       "pattern": "private\\ bool\\ _disposed;"
     },
     {
       "id": "src.pro_gpu_avalonia_rendering.pro_gpu_avalonia_rendering_pro_gpu_external_objects_feature",
-      "file": "src/ProGPU.Avalonia.Rendering/ProGpuExternalObjectsFeature.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaRendering.RootFilesPart02.pro_gpu_external_objects_feature_lifecycle_close_fail_closed",
+      "file": "src/ProGPU.A.Rendering/ProGpuExternalObjectsFeature.cs",
+      "law": "ProGpuLean.Src.ProGPUARendering.RootFilesPart02.pro_gpu_external_objects_feature_lifecycle_close_fail_closed",
       "pattern": "lease\\.Dispose\\(\\);"
     },
     {
       "id": "src.pro_gpu_avalonia_rendering.pro_gpu_avalonia_rendering_pro_gpu_options",
-      "file": "src/ProGPU.Avalonia.Rendering/ProGpuOptions.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaRendering.RootFilesPart02.pro_gpu_options_pro_gpu_options_type_contract",
+      "file": "src/ProGPU.A.Rendering/ProGpuOptions.cs",
+      "law": "ProGpuLean.Src.ProGPUARendering.RootFilesPart02.pro_gpu_options_pro_gpu_options_type_contract",
       "pattern": "public\\ sealed\\ class\\ ProGpuOptions"
     },
     {
       "id": "src.pro_gpu_avalonia_rendering.pro_gpu_avalonia_rendering_pro_gpu_platform_bootstrap",
-      "file": "src/ProGPU.Avalonia.Rendering/ProGpuPlatformBootstrap.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaRendering.RootFilesPart02.pro_gpu_platform_bootstrap_skia_platform_type_contract",
+      "file": "src/ProGPU.A.Rendering/ProGpuPlatformBootstrap.cs",
+      "law": "ProGpuLean.Src.ProGPUARendering.RootFilesPart02.pro_gpu_platform_bootstrap_skia_platform_type_contract",
       "pattern": "public\\ static\\ class\\ SkiaPlatform"
     },
     {
       "id": "src.pro_gpu_avalonia_rendering.pro_gpu_avalonia_rendering_pro_gpu_render_resource_cache",
-      "file": "src/ProGPU.Avalonia.Rendering/ProGpuRenderResourceCache.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaRendering.RootFilesPart02.pro_gpu_render_resource_cache_lifecycle_close_fail_closed",
+      "file": "src/ProGPU.A.Rendering/ProGpuRenderResourceCache.cs",
+      "law": "ProGpuLean.Src.ProGPUARendering.RootFilesPart02.pro_gpu_render_resource_cache_lifecycle_close_fail_closed",
       "pattern": "internal\\ sealed\\ class\\ OffscreenTextureCache\\ :\\ IDisposable"
     },
     {
       "id": "src.pro_gpu_avalonia_rendering.pro_gpu_avalonia_rendering_pro_gpu_render_target_bitmap",
-      "file": "src/ProGPU.Avalonia.Rendering/ProGpuRenderTargetBitmap.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaRendering.RootFilesPart02.pro_gpu_render_target_bitmap_lifecycle_close_fail_closed",
+      "file": "src/ProGPU.A.Rendering/ProGpuRenderTargetBitmap.cs",
+      "law": "ProGpuLean.Src.ProGPUARendering.RootFilesPart02.pro_gpu_render_target_bitmap_lifecycle_close_fail_closed",
       "pattern": "public\\ override\\ void\\ Dispose\\(\\)"
     },
     {
       "id": "src.pro_gpu_avalonia_rendering.pro_gpu_avalonia_rendering_pro_gpu_skia_sharp_api_lease",
-      "file": "src/ProGPU.Avalonia.Rendering/ProGpuSkiaSharpApiLease.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaRendering.RootFilesPart02.pro_gpu_skia_sharp_api_lease_lifecycle_close_fail_closed",
+      "file": "src/ProGPU.A.Rendering/ProGpuSkiaSharpApiLease.cs",
+      "law": "ProGpuLean.Src.ProGPUARendering.RootFilesPart02.pro_gpu_skia_sharp_api_lease_lifecycle_close_fail_closed",
       "pattern": "_canvas\\?\\.Dispose\\(\\);"
     },
     {
       "id": "src.pro_gpu_avalonia_rendering.pro_gpu_avalonia_rendering_pro_gpu_text_shaping_application_extensions",
-      "file": "src/ProGPU.Avalonia.Rendering/ProGpuTextShapingApplicationExtensions.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaRendering.RootFilesPart02.pro_gpu_text_shaping_application_extensions_type_contract",
+      "file": "src/ProGPU.A.Rendering/ProGpuTextShapingApplicationExtensions.cs",
+      "law": "ProGpuLean.Src.ProGPUARendering.RootFilesPart02.pro_gpu_text_shaping_application_extensions_type_contract",
       "pattern": "public\\ static\\ class\\ ProGpuTextShapingApplicationExtensions"
     },
     {
       "id": "src.pro_gpu_avalonia_rendering.pro_gpu_avalonia_rendering_skia_sharp_api_lease_contracts",
-      "file": "src/ProGPU.Avalonia.Rendering/SkiaSharpApiLeaseContracts.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaRendering.RootFilesPart02.skia_sharp_api_lease_contracts_lifecycle_close_fail_closed",
+      "file": "src/ProGPU.A.Rendering/SkiaSharpApiLeaseContracts.cs",
+      "law": "ProGpuLean.Src.ProGPUARendering.RootFilesPart02.skia_sharp_api_lease_contracts_lifecycle_close_fail_closed",
       "pattern": "public\\ interface\\ ISkiaSharpApiLease\\ :\\ IDisposable"
     },
     {
       "id": "src.pro_gpu_avalonia_silk_net.pro_gpu_avalonia_silk_net_app_builder_integration",
-      "file": "src/ProGPU.Avalonia.SilkNet/AppBuilderIntegration.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaSilkNet.RootFiles.app_builder_integration_silk_net_app_builder_extensions_type_contract",
+      "file": "src/ProGPU.A.SilkNet/AppBuilderIntegration.cs",
+      "law": "ProGpuLean.Src.ProGPUASilkNet.RootFiles.app_builder_integration_silk_net_app_builder_extensions_type_contract",
       "pattern": "public\\ static\\ class\\ SilkNetAppBuilderExtensions"
     },
     {
       "id": "src.pro_gpu_avalonia_silk_net.pro_gpu_avalonia_silk_net_desktop_assets",
-      "file": "src/ProGPU.Avalonia.SilkNet/DesktopAssets.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaSilkNet.RootFiles.desktop_assets_lifecycle_close_fail_closed",
+      "file": "src/ProGPU.A.SilkNet/DesktopAssets.cs",
+      "law": "ProGpuLean.Src.ProGPUASilkNet.RootFiles.desktop_assets_lifecycle_close_fail_closed",
       "pattern": "public\\ void\\ Dispose\\(\\)"
     },
     {
       "id": "src.pro_gpu_avalonia_silk_net.pro_gpu_avalonia_silk_net_frame_pulse_timer",
-      "file": "src/ProGPU.Avalonia.SilkNet/FramePulseTimer.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaSilkNet.RootFiles.frame_pulse_timer_silk_net_render_timer_type_contract",
+      "file": "src/ProGPU.A.SilkNet/FramePulseTimer.cs",
+      "law": "ProGpuLean.Src.ProGPUASilkNet.RootFiles.frame_pulse_timer_silk_net_render_timer_type_contract",
       "pattern": "public\\ sealed\\ class\\ SilkNetRenderTimer\\ :\\ IRenderTimer"
     },
     {
       "id": "src.pro_gpu_avalonia_silk_net.pro_gpu_avalonia_silk_net_input_translation",
-      "file": "src/ProGPU.Avalonia.SilkNet/InputTranslation.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaSilkNet.RootFiles.input_translation_buffer_capacity_and_subslice_safe",
+      "file": "src/ProGPU.A.SilkNet/InputTranslation.cs",
+      "law": "ProGpuLean.Src.ProGPUASilkNet.RootFiles.input_translation_buffer_capacity_and_subslice_safe",
       "pattern": "int\\ offset\\ =\\ value\\ \\-\\ \\(int\\)SilkKey\\.Number0;"
     },
     {
       "id": "src.pro_gpu_avalonia_silk_net.pro_gpu_avalonia_silk_net_mac_os_gesture_input_source",
-      "file": "src/ProGPU.Avalonia.SilkNet/MacOsGestureInputSource.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaSilkNet.RootFiles.mac_os_gesture_input_source_mac_os_gesture_kind_discriminants_valid",
+      "file": "src/ProGPU.A.SilkNet/MacOsGestureInputSource.cs",
+      "law": "ProGpuLean.Src.ProGPUASilkNet.RootFiles.mac_os_gesture_input_source_mac_os_gesture_kind_discriminants_valid",
       "pattern": "internal\\ enum\\ MacOsGestureKind"
     },
     {
       "id": "src.pro_gpu_avalonia_silk_net.pro_gpu_avalonia_silk_net_monitor_provider",
-      "file": "src/ProGPU.Avalonia.SilkNet/MonitorProvider.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaSilkNet.RootFiles.monitor_provider_rect_extents_nonneg",
+      "file": "src/ProGPU.A.SilkNet/MonitorProvider.cs",
+      "law": "ProGpuLean.Src.ProGPUASilkNet.RootFiles.monitor_provider_rect_extents_nonneg",
       "pattern": "PixelRect\\ Bounds,"
     },
     {
       "id": "src.pro_gpu_avalonia_silk_net.pro_gpu_avalonia_silk_net_native_event_loop",
-      "file": "src/ProGPU.Avalonia.SilkNet/NativeEventLoop.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaSilkNet.RootFiles.native_event_loop_clamp_bounds_and_mono",
+      "file": "src/ProGPU.A.SilkNet/NativeEventLoop.cs",
+      "law": "ProGpuLean.Src.ProGPUASilkNet.RootFiles.native_event_loop_clamp_bounds_and_mono",
       "pattern": "int\\ wait\\ =\\ \\(int\\)Math\\.Clamp\\("
     },
     {
       "id": "src.pro_gpu_avalonia_silk_net.pro_gpu_avalonia_silk_net_native_input_router",
-      "file": "src/ProGPU.Avalonia.SilkNet/NativeInputRouter.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaSilkNet.RootFiles.native_input_router_lifecycle_close_fail_closed",
+      "file": "src/ProGPU.A.SilkNet/NativeInputRouter.cs",
+      "law": "ProGpuLean.Src.ProGPUASilkNet.RootFiles.native_input_router_lifecycle_close_fail_closed",
       "pattern": "internal\\ sealed\\ unsafe\\ class\\ SilkNetInputRouter\\ :\\ IDisposable"
     },
     {
       "id": "src.pro_gpu_avalonia_silk_net.pro_gpu_avalonia_silk_net_platform_bootstrap",
-      "file": "src/ProGPU.Avalonia.SilkNet/PlatformBootstrap.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaSilkNet.RootFiles.platform_bootstrap_minimum_frames_per_second_const_bound",
+      "file": "src/ProGPU.A.SilkNet/PlatformBootstrap.cs",
+      "law": "ProGpuLean.Src.ProGPUASilkNet.RootFiles.platform_bootstrap_minimum_frames_per_second_const_bound",
       "pattern": "private\\ const\\ int\\ MinimumFramesPerSecond\\ =\\ 24;"
     },
     {
       "id": "src.pro_gpu_avalonia_silk_net.pro_gpu_avalonia_silk_net_resize_reason_tracker",
-      "file": "src/ProGPU.Avalonia.SilkNet/ResizeReasonTracker.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaSilkNet.RootFiles.resize_reason_tracker_silk_net_resize_reason_tracker_type_contract",
+      "file": "src/ProGPU.A.SilkNet/ResizeReasonTracker.cs",
+      "law": "ProGpuLean.Src.ProGPUASilkNet.RootFiles.resize_reason_tracker_silk_net_resize_reason_tracker_type_contract",
       "pattern": "internal\\ struct\\ SilkNetResizeReasonTracker"
     },
     {
       "id": "src.pro_gpu_avalonia_silk_net.pro_gpu_avalonia_silk_net_screen_inventory",
-      "file": "src/ProGPU.Avalonia.SilkNet/ScreenInventory.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaSilkNet.RootFiles.screen_inventory_lifecycle_close_fail_closed",
+      "file": "src/ProGPU.A.SilkNet/ScreenInventory.cs",
+      "law": "ProGpuLean.Src.ProGPUASilkNet.RootFiles.screen_inventory_lifecycle_close_fail_closed",
       "pattern": "internal\\ sealed\\ class\\ SilkNetScreenImpl\\ :\\ IScreenImpl,\\ IDisposable"
     },
     {
       "id": "src.pro_gpu_avalonia_silk_net.pro_gpu_avalonia_silk_net_shared_web_gpu_devices",
-      "file": "src/ProGPU.Avalonia.SilkNet/SharedWebGpuDevices.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaSilkNet.RootFiles.shared_web_gpu_devices_lifecycle_close_fail_closed",
+      "file": "src/ProGPU.A.SilkNet/SharedWebGpuDevices.cs",
+      "law": "ProGpuLean.Src.ProGPUASilkNet.RootFiles.shared_web_gpu_devices_lifecycle_close_fail_closed",
       "pattern": "context\\.Dispose\\(\\);"
     },
     {
       "id": "src.pro_gpu_avalonia_silk_net.pro_gpu_avalonia_silk_net_silk_net_desktop_window",
-      "file": "src/ProGPU.Avalonia.SilkNet/SilkNetDesktopWindow.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaSilkNet.RootFiles.silk_net_desktop_window_bounded_clamp_order_safe",
+      "file": "src/ProGPU.A.SilkNet/SilkNetDesktopWindow.cs",
+      "law": "ProGpuLean.Src.ProGPUASilkNet.RootFiles.silk_net_desktop_window_bounded_clamp_order_safe",
       "pattern": "Math\\.Clamp\\("
     },
     {
       "id": "src.pro_gpu_avalonia_silk_net.platform_bootstrap_glfw_lookup",
-      "file": "src/ProGPU.Avalonia.SilkNet/PlatformBootstrap.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaSilkNet.RootFiles.platform_bootstrap_glfw_lookup_is_registered_before_the_platforms",
+      "file": "src/ProGPU.A.SilkNet/PlatformBootstrap.cs",
+      "law": "ProGpuLean.Src.ProGPUASilkNet.RootFiles.platform_bootstrap_glfw_lookup_is_registered_before_the_platforms",
       "pattern": "GlfwLibraryResolver\\.EnsureRegistered\\(\\);\\s+GlfwWindowing\\.RegisterPlatform\\(\\);"
     },
     {
       "id": "src.pro_gpu_avalonia_silk_net.silk_net_desktop_window_full_screen_request",
-      "file": "src/ProGPU.Avalonia.SilkNet/SilkNetDesktopWindow.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaSilkNet.RootFiles.silk_net_desktop_window_full_screen_request_needs_a_primary_monitor",
+      "file": "src/ProGPU.A.SilkNet/SilkNetDesktopWindow.cs",
+      "law": "ProGpuLean.Src.ProGPUASilkNet.RootFiles.silk_net_desktop_window_full_screen_request_needs_a_primary_monitor",
       "pattern": "_window\\.WindowState = NativeFullscreen\\.Resolve\\(ToSilkState\\(value\\)\\);"
     },
     {
       "id": "src.pro_gpu_avalonia_silk_net.pro_gpu_avalonia_silk_net_silk_net_display_metrics",
-      "file": "src/ProGPU.Avalonia.SilkNet/SilkNetDisplayMetrics.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaSilkNet.RootFiles.silk_net_display_metrics_rect_extents_nonneg",
+      "file": "src/ProGPU.A.SilkNet/SilkNetDisplayMetrics.cs",
+      "law": "ProGpuLean.Src.ProGPUASilkNet.RootFiles.silk_net_display_metrics_rect_extents_nonneg",
       "pattern": "internal\\ static\\ Size\\?\\ ResolveFrameSize\\("
     },
     {
       "id": "src.pro_gpu_avalonia_silk_net.pro_gpu_avalonia_silk_net_silk_net_window_chrome",
-      "file": "src/ProGPU.Avalonia.SilkNet/SilkNetWindowChrome.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaSilkNet.RootFiles.silk_net_window_chrome_rect_extents_nonneg",
+      "file": "src/ProGPU.A.SilkNet/SilkNetWindowChrome.cs",
+      "law": "ProGpuLean.Src.ProGPUASilkNet.RootFiles.silk_net_window_chrome_rect_extents_nonneg",
       "pattern": "Size\\ size,"
     },
     {
       "id": "src.pro_gpu_avalonia_silk_net.pro_gpu_avalonia_silk_net_web_gpu_framebuffer_surface",
-      "file": "src/ProGPU.Avalonia.SilkNet/WebGpuFramebufferSurface.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaSilkNet.RootFiles.web_gpu_framebuffer_surface_lifecycle_close_fail_closed",
+      "file": "src/ProGPU.A.SilkNet/WebGpuFramebufferSurface.cs",
+      "law": "ProGpuLean.Src.ProGPUASilkNet.RootFiles.web_gpu_framebuffer_surface_lifecycle_close_fail_closed",
       "pattern": "private\\ bool\\ _disposed;"
     },
     {
       "id": "src.pro_gpu_avalonia_silk_net.pro_gpu_avalonia_silk_net_window_factory",
-      "file": "src/ProGPU.Avalonia.SilkNet/WindowFactory.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaSilkNet.RootFiles.window_factory_buffer_capacity_and_subslice_safe",
+      "file": "src/ProGPU.A.SilkNet/WindowFactory.cs",
+      "law": "ProGpuLean.Src.ProGPUASilkNet.RootFiles.window_factory_buffer_capacity_and_subslice_safe",
       "pattern": "ReadOnlySpan<IWindowImpl>\\ windows,"
     },
     {
       "id": "src.pro_gpu_avalonia_silk_net.pro_gpu_avalonia_silk_net_x11_touch_input_source",
-      "file": "src/ProGPU.Avalonia.SilkNet/X11TouchInputSource.cs",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaSilkNet.RootFiles.x11_touch_input_source_lifecycle_close_fail_closed",
+      "file": "src/ProGPU.A.SilkNet/X11TouchInputSource.cs",
+      "law": "ProGpuLean.Src.ProGPUASilkNet.RootFiles.x11_touch_input_source_lifecycle_close_fail_closed",
       "pattern": "internal\\ sealed\\ unsafe\\ class\\ X11TouchInputSource\\ :\\ IDisposable"
     },
     {
@@ -20762,20 +20756,20 @@
     },
     {
       "id": "src.pro_gpu_samples_avalonia.pro_gpu_samples_avalonia_app_axaml",
-      "file": "src/ProGPU.Samples.Avalonia/App.axaml.cs",
-      "law": "ProGpuLean.Src.ProGPUSamplesAvalonia.RootFiles.app_axaml_app_type_contract",
+      "file": "src/ProGPU.Samples.A/App.axaml.cs",
+      "law": "ProGpuLean.Src.ProGPUSamplesA.RootFiles.app_axaml_app_type_contract",
       "pattern": "public\\ partial\\ class\\ App\\ :\\ Application"
     },
     {
       "id": "src.pro_gpu_samples_avalonia.pro_gpu_samples_avalonia_main_window_axaml",
-      "file": "src/ProGPU.Samples.Avalonia/MainWindow.axaml.cs",
-      "law": "ProGpuLean.Src.ProGPUSamplesAvalonia.RootFiles.main_window_axaml_lifecycle_close_fail_closed",
+      "file": "src/ProGPU.Samples.A/MainWindow.axaml.cs",
+      "law": "ProGpuLean.Src.ProGPUSamplesA.RootFiles.main_window_axaml_lifecycle_close_fail_closed",
       "pattern": "_devToolsWindow\\.Close\\(\\);"
     },
     {
       "id": "src.pro_gpu_samples_avalonia.pro_gpu_samples_avalonia_program",
-      "file": "src/ProGPU.Samples.Avalonia/Program.cs",
-      "law": "ProGpuLean.Src.ProGPUSamplesAvalonia.RootFiles.program_lifecycle_close_fail_closed",
+      "file": "src/ProGPU.Samples.A/Program.cs",
+      "law": "ProGpuLean.Src.ProGPUSamplesA.RootFiles.program_lifecycle_close_fail_closed",
       "pattern": "ProGPU\\.Apple\\.Media\\.AppleMedia\\.Register\\(\\);"
     },
     {
@@ -24350,15 +24344,15 @@
     },
     {
       "id": "src.pro_gpu_avalonia_rendering.dawn_target_observed_presentation_path",
-      "file": "src/ProGPU.Avalonia.Rendering/DawnNativeWindowRenderTarget.cs",
+      "file": "src/ProGPU.A.Rendering/DawnNativeWindowRenderTarget.cs",
       "pattern": "WgpuAdapterSelectionPolicy\\.FormatObservedPresentationPath\\(",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaRendering.Root.avalonia_observed_presentation_path_software_tag"
+      "law": "ProGpuLean.Src.ProGPUARendering.Root.avalonia_observed_presentation_path_software_tag"
     },
     {
       "id": "src.pro_gpu_avalonia_rendering.drawing_context_observed_presentation_path",
-      "file": "src/ProGPU.Avalonia.Rendering/AvaloniaDrawingContext.cs",
+      "file": "src/ProGPU.A.Rendering/AvaloniaDrawingContext.cs",
       "pattern": "WgpuAdapterSelectionPolicy\\.FormatObservedPresentationPath\\(",
-      "law": "ProGpuLean.Src.ProGPUAvaloniaRendering.Root.avalonia_observed_presentation_path_software_tag"
+      "law": "ProGpuLean.Src.ProGPUARendering.Root.avalonia_observed_presentation_path_software_tag"
     },
     {
       "id": "src.pro_gpu_android.targets_progpuandroid004_rejects_vrooom",

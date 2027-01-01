@@ -1654,7 +1654,7 @@ jobs:
         shell: bash
         run: |
           for major in 11 12; do
-            dotnet test tests/ProGPU.Avalonia.BitmapOwnershipTests/ProGPU.Avalonia.BitmapOwnershipTests.csproj \
+            dotnet test tests/ProGPU.A.BitmapOwnershipTests/ProGPU.A.BitmapOwnershipTests.csproj \
               --configuration Release \
               --artifacts-path "artifacts/avalonia-bitmap-v${major}" \
               -p:ProGpuAvaloniaMajorVersion="$major" \
@@ -1683,8 +1683,8 @@ jobs:
             -p:ProGpuAvaloniaSourceRoot="${{ github.workspace }}/.worktrees/avalonia-12.1.1" \
             -p:ProGpuSourceRoot="${{ github.workspace }}" \
             -p:UseSkiaSharpShim=true
-          dotnet restore tests/ProGPU.Avalonia.ContractTests/ProGPU.Avalonia.ContractTests.csproj
-          dotnet test tests/ProGPU.Avalonia.ContractTests/ProGPU.Avalonia.ContractTests.csproj \
+          dotnet restore tests/ProGPU.A.ContractTests/ProGPU.A.ContractTests.csproj
+          dotnet test tests/ProGPU.A.ContractTests/ProGPU.A.ContractTests.csproj \
             --configuration Release \
             --no-restore \
             -m:1 \

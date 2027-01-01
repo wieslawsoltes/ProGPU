@@ -8,7 +8,6 @@
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <ProGpuContractKind Condition="'$(ProGpuContractKind)' == ''">SkiaSharp</ProGpuContractKind>
     <ProGpuSkiaSharpPackageVersion Condition="'$(ProGpuSkiaSharpPackageVersion)' == ''">4.151.1</ProGpuSkiaSharpPackageVersion>
-    <ProGpuAvaloniaSkiaPackageVersion Condition="'$(ProGpuAvaloniaSkiaPackageVersion)' == ''">12.1.1</ProGpuAvaloniaSkiaPackageVersion>
   </PropertyGroup>
 
   <ItemGroup Condition="'$(ProGpuContractKind)' == 'SkiaSharp'">
@@ -17,15 +16,9 @@
                       Version="$(ProGpuSkiaSharpPackageVersion)" />
   </ItemGroup>
 
-  <ItemGroup Condition="'$(ProGpuContractKind)' == 'Avalonia.Skia'">
-    <Compile Include="AvaloniaSkiaCompatibilityConsumer.cs" />
-    <PackageReference Include="Avalonia.Skia"
-                      Version="$(ProGpuAvaloniaSkiaPackageVersion)" />
-  </ItemGroup>
-
   <Target Name="ValidateBinaryCompatibilityContractKind"
           BeforeTargets="PrepareForBuild">
-    <Error Condition="'$(ProGpuContractKind)' != 'SkiaSharp' And '$(ProGpuContractKind)' != 'Avalonia.Skia'"
-           Text="ProGpuContractKind must be SkiaSharp or Avalonia.Skia." />
+    <Error Condition="'$(ProGpuContractKind)' != 'SkiaSharp'"
+           Text="ProGpuContractKind must be SkiaSharp." />
   </Target>
 </Project>

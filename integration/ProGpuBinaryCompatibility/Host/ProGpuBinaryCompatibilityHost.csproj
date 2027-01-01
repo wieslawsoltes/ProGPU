@@ -11,19 +11,15 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\..\src\ProGPU.Avalonia.Rendering\ProGPU.Avalonia.Rendering.csproj"
+    <ProjectReference Include="..\..\..\src\SkiaSharp\SkiaSharp.csproj"
+                      Condition="'$(ProGpuBinaryCompatibilityPackageVersion)' == ''" />
+    <ProjectReference Include="..\..\..\src\ProGPU.A.Rendering\ProGPU.A.Rendering.csproj"
                       Condition="'$(ProGpuAvaloniaLane)' == '12'" />
-    <ProjectReference Include="..\..\..\src\ProGPU.Avalonia.Rendering.V11\ProGPU.Avalonia.Rendering.V11.csproj"
+    <ProjectReference Include="..\..\..\src\ProGPU.A.Rendering.V11\ProGPU.A.Rendering.V11.csproj"
                       Condition="'$(ProGpuAvaloniaLane)' == '11'" />
-    <ProjectReference Include="..\..\..\src\ProGPU.Avalonia.Skia.BinaryCompatibility\ProGPU.Avalonia.Skia.BinaryCompatibility.csproj"
-                      Condition="'$(ProGpuBinaryCompatibilityPackageVersion)' == '' And '$(ProGpuAvaloniaLane)' == '12'" />
-    <ProjectReference Include="..\..\..\src\ProGPU.Avalonia.Skia.BinaryCompatibility.V11\ProGPU.Avalonia.Skia.BinaryCompatibility.V11.csproj"
-                      Condition="'$(ProGpuBinaryCompatibilityPackageVersion)' == '' And '$(ProGpuAvaloniaLane)' == '11'" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(ProGpuBinaryCompatibilityPackageVersion)' != ''">
-    <PackageReference Include="Avalonia.Skia"
-                      Version="$(ProGpuAvaloniaSkiaPackageVersion)" />
     <PackageReference Include="SkiaSharp" Version="4.151.1" />
     <PackageReference Include="ProGPU.BinaryCompatibility"
                       Version="$(ProGpuBinaryCompatibilityPackageVersion)" />

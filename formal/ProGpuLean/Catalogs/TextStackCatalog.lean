@@ -35,7 +35,7 @@ def TextStackUnit.isValid (u : TextStackUnit) : Bool :=
   !u.path.isEmpty && u.fileCount > 0 && !u.primaryLaw.isEmpty
 
 private def textChunk0 : List TextStackUnit := [
-  ⟨"src/ProGPU.Avalonia.Rendering", .avaloniaBridge, 6, "ProGpuLean.Src.ProGPUAvaloniaRendering.Root.avalonia_y_offset_negation_involution"⟩,
+  ⟨"src/ProGPU.A.Rendering", .avaloniaBridge, 6, "ProGpuLean.Src.ProGPUARendering.Root.avalonia_y_offset_negation_involution"⟩,
   ⟨"src/ProGPU.Backend.Native/Generated/NativeText", .nativeInterop, 6, "ProGpuLean.Src.ProGPURust.Text.NativePipeline.hangul_clear_preserves_public_flags"⟩,
   ⟨"src/ProGPU.Backend.Native/NativeText", .nativeInterop, 22, "ProGpuLean.Src.ProGPURust.Text.NativeLayout.bidi_visual_order_accepts_resolved_level"⟩,
   ⟨"src/ProGPU.Compute/Shaders/OpenTypeShaping.wgsl", .computeWgsl, 1, "ProGpuLean.Src.ProGPURust.Font.Layout.quad_stack_minstd_parity"⟩,

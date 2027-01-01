@@ -1,7 +1,7 @@
 using System.IO;
 using System.Reflection;
 using Avalonia.Rendering.Composition;
-using ProGPU.Avalonia;
+using ProGPU.A;
 using ProGPU.Backend;
 using ProGPU.Scene;
 using Xunit;
@@ -250,13 +250,13 @@ public class ProGpuHostControlTests
         string source = File.ReadAllText(FindProGpuHostControlSource()).Replace("\r\n", "\n");
         string sampleSource = File.ReadAllText(FindProGpuAvaloniaSampleSource()).Replace("\r\n", "\n");
 
-        Assert.False(ProGpuAvaloniaHostFrameState.Empty.HasPresentedFrame);
-        Assert.Equal(ProGpuAvaloniaPresentationMode.None, ProGpuAvaloniaHostFrameState.Empty.PresentationMode);
+        Assert.False(ProGpuAHostFrameState.Empty.HasPresentedFrame);
+        Assert.Equal(ProGpuAPresentationMode.None, ProGpuAHostFrameState.Empty.PresentationMode);
 
         var frame = CompositorHostFrame.FromLogicalSize(100, 50, 2);
-        var state = new ProGpuAvaloniaHostFrameState(
+        var state = new ProGpuAHostFrameState(
             frame,
-            ProGpuAvaloniaPresentationMode.CustomVisualReadback,
+            ProGpuAPresentationMode.CustomVisualReadback,
             3,
             1,
             2,
@@ -271,9 +271,9 @@ public class ProGpuHostControlTests
         Assert.Equal(1ul, state.ZeroCopyPresentedFrameCount);
         Assert.Equal(2ul, state.ReadbackPresentedFrameCount);
 
-        Assert.Contains("public ProGpuAvaloniaHostFrameState LastPresentedFrameState", source, StringComparison.Ordinal);
-        Assert.Contains("private void RecordPresentedFrame(CompositorHostFrame frame, ProGpuAvaloniaPresentationMode mode)", source, StringComparison.Ordinal);
-        Assert.Contains("RecordPresentedFrame(hostFrame, ProGpuAvaloniaPresentationMode.SharedImageReadback);", source, StringComparison.Ordinal);
+        Assert.Contains("public ProGpuAHostFrameState LastPresentedFrameState", source, StringComparison.Ordinal);
+        Assert.Contains("private void RecordPresentedFrame(CompositorHostFrame frame, ProGpuAPresentationMode mode)", source, StringComparison.Ordinal);
+        Assert.Contains("RecordPresentedFrame(hostFrame, ProGpuAPresentationMode.SharedImageReadback);", source, StringComparison.Ordinal);
         Assert.Contains("new ProGpuCustomVisualHandler(_wgpuContext, _compositor, RecordReadbackPresentedFrame)", source, StringComparison.Ordinal);
         Assert.Contains("_framePresented?.Invoke(hostFrame);", source, StringComparison.Ordinal);
         Assert.Contains("var frameState = ProGpuHost.LastPresentedFrameState;", sampleSource, StringComparison.Ordinal);
@@ -330,7 +330,7 @@ public class ProGpuHostControlTests
     public void MacSharedSurfaceFreesTemporaryUtf8Keys()
     {
         string source = File.ReadAllText(FindProGpuSource(
-            "ProGPU.Avalonia",
+            "ProGPU.A",
             "GpuSharingInterop.cs")).Replace("\r\n", "\n");
 
         Assert.Contains(
@@ -448,12 +448,12 @@ public class ProGpuHostControlTests
 
     private static string FindProGpuHostControlSource()
     {
-        return FindProGpuSource("ProGPU.Avalonia", "ProGpuHostControl.cs");
+        return FindProGpuSource("ProGPU.A", "ProGpuHostControl.cs");
     }
 
     private static string FindProGpuAvaloniaSampleSource()
     {
-        return FindProGpuSource("ProGPU.Samples.Avalonia", "MainWindow.axaml.cs");
+        return FindProGpuSource("ProGPU.Samples.A", "MainWindow.axaml.cs");
     }
 
     private static string FindProGpuBackendSource(string fileName)

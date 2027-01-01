@@ -1,0 +1,62 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>true</IsPackable>
+    <AssemblyName>ProGPU.A.Rendering</AssemblyName>
+    <RootNamespace>ProGPU.A.Rendering</RootNamespace>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <DefineConstants>$(DefineConstants);AVALONIA11</DefineConstants>
+    <AvaloniaAccessUnstablePrivateApis>true</AvaloniaAccessUnstablePrivateApis>
+    <Avalonia_I_Want_To_Use_Private_Apis_IN_NUGET_PACKAGE>true</Avalonia_I_Want_To_Use_Private_Apis_IN_NUGET_PACKAGE>
+    <Avalonia_I_Want_To_Use_Private_Apis_In_Nuget_Package_And_Promise_To_Pin_The_Exact_Avalonia_Version_In_Package_Dependency>true</Avalonia_I_Want_To_Use_Private_Apis_In_Nuget_Package_And_Promise_To_Pin_The_Exact_Avalonia_Version_In_Package_Dependency>
+    <PackageId>ProGPU.A.Rendering</PackageId>
+    <Version>11.3.20-$(VersionSuffix)</Version>
+    <PackageVersion>11.3.20-$(VersionSuffix)</PackageVersion>
+    <Title>ProGPU.A.Rendering — ProGPU Rendering Backend for Avalonia® 11</Title>
+    <Description>GPU-accelerated rendering backend for Avalonia® 11 powered by ProGPU, Silk.NET, and WebGPU. Replaces the deprecated ProGPU.Avalonia.Rendering package. Avalonia is a registered trademark of AvaloniaUI OÜ.</Description>
+    <PackageDescription>$(Description)</PackageDescription>
+    <PackageTags>progpu;rendering;webgpu;silk.net;gpu</PackageTags>
+    <PackageIcon>ProGpuAIcon.png</PackageIcon>
+    <PackageReadmeFile>progpu-package-readme.md</PackageReadmeFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Using Include="Avalonia" />
+    <Using Include="Avalonia.Rect" Alias="Rect" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="ProGPU.A.ContractTests, PublicKey=$(ProGPUPublicKey)" />
+    <InternalsVisibleTo Include="ProGPU.A.BitmapOwnershipTests, PublicKey=$(ProGPUPublicKey)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\ProGPU.A.Rendering\**\*.cs"
+             Exclude="..\ProGPU.A.Rendering\bin\**;..\ProGPU.A.Rendering\obj\**"
+             Link="Shared\%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\ProGPU.Backend\ProGPU.Backend.csproj" />
+    <ProjectReference Include="..\ProGPU.Compute\ProGPU.Compute.csproj" />
+    <ProjectReference Include="..\ProGPU.Scene\ProGPU.Scene.csproj" />
+    <ProjectReference Include="..\ProGPU.Text\ProGPU.Text.csproj" />
+    <ProjectReference Include="..\ProGPU.Vector\ProGPU.Vector.csproj" />
+    <ProjectReference Include="..\SkiaSharp\SkiaSharp.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia" VersionOverride="11.3.20" />
+    <PackageReference Include="OpenFontSharp" />
+    <PackageReference Include="SixLabors.ImageSharp" />
+    <PackageReference Include="StbImageSharp" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\..\build\Assets\ProGpuAIcon.png" Pack="true" PackagePath="\" Visible="false" />
+    <None Include="..\..\build\Assets\ProGpuAIcon.svg" Pack="true" PackagePath="\" Visible="false" />
+    <None Include="..\..\docs\progpu-package-readme.md" Pack="true" PackagePath="\" Visible="false" />
+  </ItemGroup>
+</Project>

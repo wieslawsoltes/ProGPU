@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 using ProGPU.Backend.Native;
 using Xunit;
 
-namespace Avalonia.ProGpu.UnitTests;
+namespace ProGPU.Tests;
 
 public sealed class NativeTextHintingContractTests
 {

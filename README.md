@@ -93,12 +93,12 @@ control lifetime/editing, inline objects, anchored blocks and tables remain sepa
 
 | Package | Purpose | NuGet |
 | --- | --- | --- |
-| `ProGPU.Avalonia` | Avalonia integration and compositor backend adapter. | [![NuGet](https://img.shields.io/nuget/vpre/ProGPU.Avalonia.svg)](https://www.nuget.org/packages/ProGPU.Avalonia/) |
-| `ProGPU.Avalonia.Rendering` | GPU-first ProGPU/WebGPU rendering backend shipped as separate versioned packages for Avalonia 11 and 12. | [![NuGet](https://img.shields.io/nuget/vpre/ProGPU.Avalonia.Rendering.svg)](https://www.nuget.org/packages/ProGPU.Avalonia.Rendering/) |
-| `ProGPU.Avalonia.SilkNet` | Cross-platform windowing, input, surfaces, and WebGPU integration shipped as separate versioned packages for Avalonia 11 and 12. | [![NuGet](https://img.shields.io/nuget/vpre/ProGPU.Avalonia.SilkNet.svg)](https://www.nuget.org/packages/ProGPU.Avalonia.SilkNet/) |
+| `ProGPU.A` | Host control, GPU surface sharing, and input bridge for Avalonia® applications (replaces deprecated `ProGPU.Avalonia`). | [![NuGet](https://img.shields.io/nuget/vpre/ProGPU.A.svg)](https://www.nuget.org/packages/ProGPU.A/) |
+| `ProGPU.A.Rendering` | GPU-first ProGPU/WebGPU rendering backend shipped as separate versioned packages for Avalonia® 11 and 12 (replaces deprecated `ProGPU.Avalonia.Rendering`). | [![NuGet](https://img.shields.io/nuget/vpre/ProGPU.A.Rendering.svg)](https://www.nuget.org/packages/ProGPU.A.Rendering/) |
+| `ProGPU.A.SilkNet` | Cross-platform windowing, input, surfaces, and WebGPU integration shipped as separate versioned packages for Avalonia® 11 and 12 (replaces deprecated `ProGPU.Avalonia.SilkNet`). | [![NuGet](https://img.shields.io/nuget/vpre/ProGPU.A.SilkNet.svg)](https://www.nuget.org/packages/ProGPU.A.SilkNet/) |
 | `ProGPU.Uno` | Uno/WinUI integration and compositor backend adapter. | [![NuGet](https://img.shields.io/nuget/vpre/ProGPU.Uno.svg)](https://www.nuget.org/packages/ProGPU.Uno/) |
 | `ProGPU.SkiaSharp` | ProGPU-backed portable SkiaSharp compatibility shim used by drawing and imaging adapters. | [![NuGet](https://img.shields.io/nuget/vpre/ProGPU.SkiaSharp.svg)](https://www.nuget.org/packages/ProGPU.SkiaSharp/) |
-| `ProGPU.BinaryCompatibility` | Opt-in official-identity SkiaSharp and Avalonia.Skia build/publish substitution for unchanged modern-.NET consumers. | [![NuGet](https://img.shields.io/nuget/vpre/ProGPU.BinaryCompatibility.svg)](https://www.nuget.org/packages/ProGPU.BinaryCompatibility/) |
+| `ProGPU.BinaryCompatibility` | Opt-in official-identity SkiaSharp build/publish substitution for unchanged modern-.NET consumers. | [![NuGet](https://img.shields.io/nuget/vpre/ProGPU.BinaryCompatibility.svg)](https://www.nuget.org/packages/ProGPU.BinaryCompatibility/) |
 | `ProGPU.System.Drawing.Common` | ProGPU-backed portable System.Drawing.Common compatibility shim for LibreWinForms and GDI-style callers; [managed printing lifecycle](docs/system-drawing-print-lifecycle.md). | [![NuGet](https://img.shields.io/nuget/vpre/ProGPU.System.Drawing.Common.svg)](https://www.nuget.org/packages/ProGPU.System.Drawing.Common/) |
 | `LibreWPF.Interop` | LibreWPF portable interop contracts consumed by the ProGPU/Silk.NET SDK lane. | [![NuGet](https://img.shields.io/nuget/vpre/LibreWPF.Interop.svg)](https://www.nuget.org/packages/LibreWPF.Interop/) |
 
@@ -424,51 +424,53 @@ LibreWinForms provides portable WinForms-shaped APIs hosted by the ProGPU/LibreW
 | `LibreWinForms.System.Windows.Forms` | Portable `System.Windows.Forms` API and runtime surface. | [![NuGet](https://img.shields.io/nuget/vpre/LibreWinForms.System.Windows.Forms.svg)](https://www.nuget.org/packages/LibreWinForms.System.Windows.Forms/) |
 | `LibreWinForms.WindowsFormsIntegration` | Portable bridge for hosting WinForms content in LibreWPF applications. | [![NuGet](https://img.shields.io/nuget/vpre/LibreWinForms.WindowsFormsIntegration.svg)](https://www.nuget.org/packages/LibreWinForms.WindowsFormsIntegration/) |
 
-### Avalonia ProGPU and Silk.NET Backends
+### ProGPU.A Rendering and Silk.NET Backends for Avalonia®
 
-The [Avalonia ProGPU renderer](src/ProGPU.Avalonia.Rendering) replaces the Skia
-renderer with a GPU-first WebGPU implementation while preserving Avalonia's
-rendering contracts. It also exposes an API lease for issuing custom ProGPU
-vector operations and WebGPU shaders inside an Avalonia frame.
+The [ProGPU.A.Rendering backend](src/ProGPU.A.Rendering) provides a GPU-first
+WebGPU rendering implementation for Avalonia® while exposing an API lease for
+issuing custom ProGPU vector operations and WebGPU shaders inside a frame.
 
-The [Silk.NET Avalonia backend](src/ProGPU.Avalonia.SilkNet) supplies
-cross-platform desktop windowing, input, surfaces, and WebGPU integration. It
-is designed to pair with the ProGPU renderer but can host another compatible
-Avalonia renderer.
+The [ProGPU.A.SilkNet backend](src/ProGPU.A.SilkNet) supplies cross-platform
+desktop windowing, input, surfaces, and WebGPU integration for Avalonia®. It is
+designed to pair with `ProGPU.A.Rendering` and replaces the deprecated
+`ProGPU.Avalonia.*` packages (see
+[`docs/avalonia-trademark-deprecation.md`](docs/avalonia-trademark-deprecation.md)).
 
 | Package | Purpose | NuGet |
 | --- | --- | --- |
-| `ProGPU.Avalonia.Rendering` | ProGPU and WebGPU rendering platform for Avalonia. | [![NuGet](https://img.shields.io/nuget/vpre/ProGPU.Avalonia.Rendering.svg)](https://www.nuget.org/packages/ProGPU.Avalonia.Rendering/) |
-| `ProGPU.Avalonia.SilkNet` | Cross-platform Silk.NET windowing platform for Avalonia. | [![NuGet](https://img.shields.io/nuget/vpre/ProGPU.Avalonia.SilkNet.svg)](https://www.nuget.org/packages/ProGPU.Avalonia.SilkNet/) |
+| `ProGPU.A` | Host control, GPU surface sharing, and input bridge for Avalonia®. | [![NuGet](https://img.shields.io/nuget/vpre/ProGPU.A.svg)](https://www.nuget.org/packages/ProGPU.A/) |
+| `ProGPU.A.Rendering` | ProGPU and WebGPU rendering backend for Avalonia®. | [![NuGet](https://img.shields.io/nuget/vpre/ProGPU.A.Rendering.svg)](https://www.nuget.org/packages/ProGPU.A.Rendering/) |
+| `ProGPU.A.SilkNet` | Cross-platform Silk.NET windowing backend for Avalonia®. | [![NuGet](https://img.shields.io/nuget/vpre/ProGPU.A.SilkNet.svg)](https://www.nuget.org/packages/ProGPU.A.SilkNet/) |
 
 Each compatibility lane produces its own `.nupkg` and `.snupkg` artifacts from
 separate project files. The v11 and v12 artifacts intentionally share the same
 two NuGet package IDs and are distinguished by their package versions:
 
-| Avalonia | Rendering package | Silk.NET package |
+| Target Avalonia version | Rendering package | Silk.NET package |
 | --- | --- | --- |
-| 12.1.1 | `ProGPU.Avalonia.Rendering` `12.1.1-preview.74` | `ProGPU.Avalonia.SilkNet` `12.1.1-preview.74` |
-| 11.3.20 | `ProGPU.Avalonia.Rendering` `11.3.20-preview.74` | `ProGPU.Avalonia.SilkNet` `11.3.20-preview.74` |
+| 12.1.1 | `ProGPU.A.Rendering` `12.1.1-preview.74` | `ProGPU.A.SilkNet` `12.1.1-preview.74` |
+| 11.3.20 | `ProGPU.A.Rendering` `11.3.20-preview.74` | `ProGPU.A.SilkNet` `11.3.20-preview.74` |
 
-The Avalonia 12 artifacts are built from
-`src/ProGPU.Avalonia.Rendering` and `src/ProGPU.Avalonia.SilkNet`. The Avalonia
-11 artifacts are built separately from the thin
-`src/ProGPU.Avalonia.Rendering.V11` and `src/ProGPU.Avalonia.SilkNet.V11`
-projects, which source-link the shared implementation and define
-`AVALONIA11`.
+The v12 artifacts are built from `src/ProGPU.A.Rendering` and
+`src/ProGPU.A.SilkNet`. The v11 artifacts are built separately from the thin
+`src/ProGPU.A.Rendering.V11` and `src/ProGPU.A.SilkNet.V11` projects, which
+source-link the shared implementation and define `AVALONIA11`.
 
-Install the Avalonia 12 packages with:
+Install the v12 packages with:
 
 ```bash
-dotnet add package ProGPU.Avalonia.Rendering --version 12.1.1-preview.74
-dotnet add package ProGPU.Avalonia.SilkNet --version 12.1.1-preview.74
+dotnet add package ProGPU.A.Rendering --version 12.1.1-preview.74
+dotnet add package ProGPU.A.SilkNet --version 12.1.1-preview.74
 ```
 
 For Avalonia 11, use the same package IDs with `11.3.20-preview.74` and pin all
-Avalonia packages to `11.3.20`. Configure the application with
+Avalonia packages to `11.3.20`. Import `using ProGPU.A.Rendering;` and
+`using ProGPU.A.SilkNet;` and configure the application with
 `UseSilkNet().UseProGpu()` before starting the desktop lifetime. Complete
 startup, API-lease, local packaging, and package-only validation instructions
 are in [`docs/progpu-packaging.md`](docs/progpu-packaging.md).
+
+> *Avalonia is a registered trademark of AvaloniaUI OÜ. ProGPU is an independent open-source project and is not affiliated with or endorsed by AvaloniaUI OÜ.*
 
 ### [SkiaSharp Compatibility Shim](https://github.com/wieslawsoltes/ProGPU/tree/main/src/SkiaSharp)
 
@@ -479,17 +481,17 @@ The [API parity report](docs/SKIASHARP_API_PARITY.md) records the exact metadata
 | Package | Purpose | NuGet |
 | --- | --- | --- |
 | `ProGPU.SkiaSharp` | ProGPU-backed SkiaSharp API compatibility layer. | [![NuGet](https://img.shields.io/nuget/vpre/ProGPU.SkiaSharp.svg)](https://www.nuget.org/packages/ProGPU.SkiaSharp/) |
-| `ProGPU.BinaryCompatibility` | Opt-in binary identity profile for precompiled SkiaSharp/Avalonia.Skia consumers. | [![NuGet](https://img.shields.io/nuget/vpre/ProGPU.BinaryCompatibility.svg)](https://www.nuget.org/packages/ProGPU.BinaryCompatibility/) |
+| `ProGPU.BinaryCompatibility` | Opt-in binary identity profile for precompiled SkiaSharp consumers. | [![NuGet](https://img.shields.io/nuget/vpre/ProGPU.BinaryCompatibility.svg)](https://www.nuget.org/packages/ProGPU.BinaryCompatibility/) |
 
 `ProGPU.SkiaSharp` carries the official SkiaSharp 4.151 ceiling identity. On
 modern .NET this accepts bounded strong-name requests from released stable
 SkiaSharp 2.x, 3.x, and 4.x packages through 4.151.1. For an unchanged library
-that also references released Avalonia.Skia 11.x or 12.x through 12.1.1, add
+that references released SkiaSharp 2.x through 4.151.1, add
 `ProGPU.BinaryCompatibility` and set
 `<ProGpuBinaryCompatibility>true</ProGpuBinaryCompatibility>`. The package
-replaces the two final runtime/publish assets without rewriting the dependent
-assembly. This covers assembly identity and implemented shared APIs, not every
-API removed across historical SkiaSharp majors. See the
+replaces the final `SkiaSharp.dll` runtime/publish asset without rewriting the
+dependent assembly. This covers assembly identity and implemented shared APIs,
+not every API removed across historical SkiaSharp majors. See the
 [binary compatibility design and limits](docs/PROGPU_BINARY_ASSEMBLY_COMPATIBILITY.md).
 
 ### [Svg.Skia](https://github.com/wieslawsoltes/Svg.Skia)
@@ -1449,7 +1451,7 @@ The result separates host layout/animation/surface phases from compositor compil
 
 ## Platform Integration & Host Control Embedding (Avalonia & Uno Platform)
 
-ProGPU is designed to act as an embedded high-performance graphics substrate inside standard host XAML frameworks. We provide native integration packages for both **Avalonia** (`ProGPU.Avalonia`) and **Uno Platform** (`ProGPU.Uno`), allowing developers to overlay low-allocation WebGPU rendering canvases directly inside standard desktop applications.
+ProGPU is designed to act as an embedded high-performance graphics substrate inside standard host XAML frameworks. We provide native integration packages for both **Avalonia®** (`ProGPU.A`) and **Uno Platform** (`ProGPU.Uno`), allowing developers to overlay low-allocation WebGPU rendering canvases directly inside standard desktop applications.
 
 ### 1. Hybrid Rendering Architecture
 
@@ -1747,3 +1749,9 @@ If graphics interop is not supported by the environment (e.g. software rendering
 ProGPU ships a zero-dependency **Lean 4 (`v4.36.0`)** formal verification suite under [`formal/`](formal/README.md) (`ProGpuLean`) covering native scene execution, scissor/damage geometry & NaN fail-closed safety, nested layers & `GroupTree` cache isolation, range uploads, glyph atlas shelf packing & eviction, async fence/device-lost/pipeline unwind guards, text layout CRLF/surrogate clusters, all WGSL/GLSL/HLSL/Metal shaders, C-ABI, C#, and Browser JS/TS bindings.
 
 Proofs are compiled under strict flags (`autoImplicit = false`, `warningAsError = true`, `warn.sorry = true`), swept across all declarations by `formal/Audit.lean`, replayed by independent kernel verifiers (`leanchecker` and `axiom-audit`), anchored to source tokens in `formal/contracts.json`, exported to deterministic JSON fixtures (`formal/conformance_vectors.json`), and differential-tested against live Rust `progpu` crates via `cargo test` in CI (`.github/workflows/lean-formal-verification.yml`). See [`formal/README.md`](formal/README.md), [`formal/PROOF_GATE.md`](formal/PROOF_GATE.md), and [`NOTICE.md`](NOTICE.md) for the trust boundary, traceability matrix, and third-party attributions.
+
+---
+
+## Trademarks
+
+Avalonia is a registered trademark of AvaloniaUI OÜ. ProGPU is an independent open-source project and is not affiliated with, sponsored by, or endorsed by AvaloniaUI OÜ. See [`docs/avalonia-trademark-deprecation.md`](docs/avalonia-trademark-deprecation.md) for the package migration and deprecation notice.

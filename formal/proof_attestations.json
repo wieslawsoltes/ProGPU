@@ -3,42 +3,42 @@
   "description": "Audited refactor attestations for non-semantic changes to shipped ProGPU packages already covered by existing kernel-audited Lean 4 laws. Every entry is strictly verified by formal/tools/check_change_proof_gate.py.",
   "attestations": [
     {
-      "unit": "src/ProGPU.Avalonia.Rendering",
+      "unit": "src/ProGPU.A.Rendering",
       "files": [
-        "src/ProGPU.Avalonia.Rendering/ProGPU.Avalonia.Rendering.csproj"
+        "src/ProGPU.A.Rendering/ProGPU.A.Rendering.csproj"
       ],
       "laws": [
-        "ProGpuLean.Src.ProGPUAvaloniaRendering.Root.avalonia_dirty_region_count_bounded"
+        "ProGpuLean.Src.ProGPUARendering.Root.avalonia_dirty_region_count_bounded"
       ],
       "reason": "Coordinated Version/PackageVersion bump from 12.1.1-preview.70 to 12.1.1-preview.74; no semantic or behavioral change."
     },
     {
-      "unit": "src/ProGPU.Avalonia.Rendering.V11",
+      "unit": "src/ProGPU.A.Rendering.V11",
       "files": [
-        "src/ProGPU.Avalonia.Rendering.V11/ProGPU.Avalonia.Rendering.V11.csproj"
+        "src/ProGPU.A.Rendering.V11/ProGPU.A.Rendering.V11.csproj"
       ],
       "laws": [
-        "ProGpuLean.Src.ProGPUAvaloniaRenderingV11.Root.avalonia_rendering_v11_contract_valid"
+        "ProGpuLean.Src.ProGPUARenderingV11.Root.avalonia_rendering_v11_contract_valid"
       ],
       "reason": "Coordinated Version/PackageVersion bump from 11.3.20-preview.70 to 11.3.20-preview.74; no semantic or behavioral change."
     },
     {
-      "unit": "src/ProGPU.Avalonia.SilkNet",
+      "unit": "src/ProGPU.A.SilkNet",
       "files": [
-        "src/ProGPU.Avalonia.SilkNet/ProGPU.Avalonia.SilkNet.csproj"
+        "src/ProGPU.A.SilkNet/ProGPU.A.SilkNet.csproj"
       ],
       "laws": [
-        "ProGpuLean.Src.ProGPUAvaloniaSilkNet.Root.silknet_fb_growth_ge_req_and_no_overflow"
+        "ProGpuLean.Src.ProGPUASilkNet.Root.silknet_fb_growth_ge_req_and_no_overflow"
       ],
       "reason": "Coordinated Version/PackageVersion bump from 12.1.1-preview.70 to 12.1.1-preview.74; no semantic or behavioral change."
     },
     {
-      "unit": "src/ProGPU.Avalonia.SilkNet.V11",
+      "unit": "src/ProGPU.A.SilkNet.V11",
       "files": [
-        "src/ProGPU.Avalonia.SilkNet.V11/ProGPU.Avalonia.SilkNet.V11.csproj"
+        "src/ProGPU.A.SilkNet.V11/ProGPU.A.SilkNet.V11.csproj"
       ],
       "laws": [
-        "ProGpuLean.Src.ProGPUAvaloniaSilkNetV11.Root.avalonia_silknet_v11_contract_valid"
+        "ProGpuLean.Src.ProGPUASilkNetV11.Root.avalonia_silknet_v11_contract_valid"
       ],
       "reason": "Coordinated Version/PackageVersion bump from 11.3.20-preview.70 to 11.3.20-preview.74; no semantic or behavioral change."
     },
@@ -47,13 +47,14 @@
       "files": [
         "src/ProGPU.Rust/src/geometry.rs",
         "src/ProGPU.Rust/src/lib.rs",
-        "src/ProGPU.Rust/src/ray_tracing.rs"
+        "src/ProGPU.Rust/src/ray_tracing.rs",
+        "src/ProGPU.Rust/src/lean_formal_tests.rs"
       ],
       "laws": [
         "ProGpuLean.Src.ProGPURust.Root.Root.affine_mul_identity_left",
         "ProGpuLean.Src.ProGPURust.Root.Files.lib_error_discriminants_valid"
       ],
-      "reason": "Mechanical crate split: re-export progpu-core geometry/CoreError and progpu-raytracing facade with canonical WGSL shader constants; preserves exact ABI and public API."
+      "reason": "Mechanical crate split: re-export progpu-core geometry/CoreError and progpu-raytracing facade with canonical WGSL shader constants; preserves exact ABI and public API. Updated codebase_unit_count oracle assertion from 109 to 108 after removing ProGPU.Avalonia.Skia.BinaryCompatibility."
     },
     {
       "unit": "src/ProGPU.Rust/src/picture_archive",
@@ -126,6 +127,37 @@
         "ProGpuLean.Src.ProGPURust.WindowsPath.Root.win32_length_ok_iff"
       ],
       "reason": "Add crates.io publishing metadata (homepage, keywords, categories, readme); no semantic or behavioral change."
+    },
+    {
+      "unit": "src/ProGPU.Backend",
+      "files": [
+        "src/ProGPU.Backend/MacOsNativeWindowPlatform.cs",
+        "src/ProGPU.Backend/ProGPU.Backend.csproj"
+      ],
+      "laws": [
+        "ProGpuLean.Src.ProGPUBackend.Root.webgpu_aligned_readback_encloses"
+      ],
+      "reason": "Mechanical trademark-compliance rename of InternalsVisibleTo targets (Avalonia.ProGpu -> ProGPU.A.Rendering, ProGPU.Avalonia.SilkNet.ContractTests -> ProGPU.A.SilkNet.ContractTests) and NSToolbar identifier string; no behavioral change."
+    },
+    {
+      "unit": "src/ProGPU.Backend.Dawn",
+      "files": [
+        "src/ProGPU.Backend.Dawn/ProGPU.Backend.Dawn.csproj"
+      ],
+      "laws": [
+        "ProGpuLean.Src.ProGPUBackendDawn.Root.dawn_present_mode_in_inventory"
+      ],
+      "reason": "Mechanical trademark-compliance rename of InternalsVisibleTo targets (Avalonia.ProGpu -> ProGPU.A.Rendering, Avalonia.ProGpu.UnitTests -> ProGPU.A.ContractTests/ProGPU.A.BitmapOwnershipTests); no behavioral change."
+    },
+    {
+      "unit": "src/SkiaSharp",
+      "files": [
+        "src/SkiaSharp/SkiaSharp.csproj"
+      ],
+      "laws": [
+        "ProGpuLean.Src.SkiaSharp.Root.skiasharp_hex_nibble_expand_exact_8bit"
+      ],
+      "reason": "Mechanical trademark-compliance rename of InternalsVisibleTo target (Avalonia.ProGpu -> ProGPU.A.Rendering); no behavioral change."
     }
   ]
 }

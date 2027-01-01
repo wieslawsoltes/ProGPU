@@ -95,13 +95,16 @@ for package_id in "${selected_package_ids[@]}"; do
     for compatibility_entry in \
       build/ProGPU.BinaryCompatibility.targets \
       buildTransitive/ProGPU.BinaryCompatibility.targets \
-      tools/net10.0/SkiaSharp.dll \
-      tools/net10.0/Avalonia.Skia.dll; do
+      tools/net10.0/SkiaSharp.dll; do
       if ! unzip -Z1 "${package}" | grep -Fx "${compatibility_entry}" >/dev/null; then
         echo "${package_id} is missing ${compatibility_entry}." >&2
         exit 1
       fi
     done
+    if unzip -Z1 "${package}" | grep -Eiq '(^|/)Avalonia[^/]*\.dll$'; then
+      echo "${package_id} must not ship any Avalonia-named DLL." >&2
+      exit 1
+    fi
   elif [[ "${package_id}" == "ProGPU.Native.Sdk" ]]; then
     if [[ -f "${symbols}" ]]; then
       echo "Static-SDK-assets-only package must not produce an empty symbol package: ${symbols}" >&2

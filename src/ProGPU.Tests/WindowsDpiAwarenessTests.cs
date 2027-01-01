@@ -80,7 +80,7 @@ public sealed class WindowsDpiAwarenessTests
         string window = File.ReadAllText(
             FindRepoFile(
                 "src",
-                "ProGPU.Avalonia.SilkNet",
+                "ProGPU.A.SilkNet",
                 "SilkNetDesktopWindow.cs"));
         string win32 = File.ReadAllText(
             FindRepoFile(
