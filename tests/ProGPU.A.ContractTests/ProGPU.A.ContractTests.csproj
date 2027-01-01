@@ -16,7 +16,6 @@
 
   <ItemGroup>
     <Using Include="Avalonia" />
-    <Using Include="Avalonia.Rect" Alias="Rect" />
   </ItemGroup>
 
   <ItemGroup>

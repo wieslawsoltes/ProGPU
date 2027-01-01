@@ -2,6 +2,7 @@ using Avalonia.Media;
 using ProGPU.Backend;
 using ProGPU.Scene;
 using Xunit;
+using Rect = Avalonia.Rect;
 
 namespace ProGPU.A.Rendering.ContractTests;
 
