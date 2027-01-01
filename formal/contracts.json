@@ -11005,6 +11005,12 @@
       "pattern": "private\\ static\\ void\\ IncludeClippedMiter\\(ref\\ LineBounds\\ state,\\ Vector128<double>\\ center,\\ Vector128<double>\\ offs"
     },
     {
+      "id": "src.pro_gpu_scene.stroke_coverage_geometry_linear_path_zero_length_flat_open_dash_filter",
+      "file": "src/ProGPU.Scene/StrokeCoverageGeometry.LinearPath.cs",
+      "law": "ProGpuLean.Src.ProGPUScene.RootFilesPart03.stroke_coverage_geometry_linear_path_zero_length_flat_open_dash_filter_sound",
+      "pattern": "if \\(!figure\\.IsClosed && figure\\.Segments\\.Count == 1"
+    },
+    {
       "id": "src.pro_gpu_scene.pro_gpu_scene_stroke_coverage_geometry_outline_bounds",
       "file": "src/ProGPU.Scene/StrokeCoverageGeometry.OutlineBounds.cs",
       "law": "ProGpuLean.Src.ProGPUScene.RootFilesPart03.stroke_coverage_geometry_outline_bounds_buffer_capacity_and_subslice_safe",

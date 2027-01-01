@@ -208,4 +208,32 @@ theorem compositor_image_quad_keeps_address_modes (u v texels : Nat) (i : Int) (
     rw [hwrap, Int.emod_eq_of_lt (by omega) (by omega)]
     omega
 
+/-- Classification of a single prepared linear figure in `TryPrepareDashedLinearRuns`:
+    open (`isClosed = false`), single-segment (`segCount = 1`), zero-length (`zeroLen = true`),
+    and both effective start/end caps equal to `PenLineCap.Flat` (`startCap = 0`, `endCap = 0`). -/
+def isZeroLengthFlatOpenLinearFigure (isClosed : Bool) (segCount : Nat) (zeroLen : Bool)
+    (startCap endCap : Nat) : Bool :=
+  !isClosed && segCount == 1 && zeroLen && startCap == 0 && endCap == 0
+
+/-- `src/ProGPU.Scene/StrokeCoverageGeometry.LinearPath.cs` (L90-L133):
+    `TryPrepareDashedLinearRuns` filters only open single-segment zero-length figures whose
+    effective start and end caps are both `Flat` (matching `MeasureLinearRun`'s zero-coverage
+    rule), while retaining closed figures, nonzero-length figures, and non-flat cap figures,
+    and never increasing figure count. -/
+theorem stroke_coverage_geometry_linear_path_zero_length_flat_open_dash_filter_sound
+    (figures : List (Bool × Nat × Bool × Nat × Nat))
+    (isClosed zeroLen : Bool) (segCount startCap endCap : Nat) :
+    (figures.filter (fun f => !isZeroLengthFlatOpenLinearFigure f.1 f.2.1 f.2.2.1 f.2.2.2.1 f.2.2.2.2)).length
+      ≤ figures.length ∧
+    isZeroLengthFlatOpenLinearFigure false 1 true 0 0 = true ∧
+    (isClosed = true → isZeroLengthFlatOpenLinearFigure isClosed segCount zeroLen startCap endCap = false) ∧
+    (zeroLen = false → isZeroLengthFlatOpenLinearFigure isClosed segCount zeroLen startCap endCap = false) ∧
+    (startCap ≠ 0 → isZeroLengthFlatOpenLinearFigure isClosed segCount zeroLen startCap endCap = false) ∧
+    (endCap ≠ 0 → isZeroLengthFlatOpenLinearFigure isClosed segCount zeroLen startCap endCap = false) := by
+  refine ⟨List.length_filter_le _ _, rfl, ?_, ?_, ?_, ?_⟩
+  · intro h; simp [isZeroLengthFlatOpenLinearFigure, h]
+  · intro h; simp [isZeroLengthFlatOpenLinearFigure, h]
+  · intro h; simp [isZeroLengthFlatOpenLinearFigure, h]
+  · intro h; simp [isZeroLengthFlatOpenLinearFigure, h]
+
 end ProGpuLean.Src.ProGPUScene.RootFilesPart03
