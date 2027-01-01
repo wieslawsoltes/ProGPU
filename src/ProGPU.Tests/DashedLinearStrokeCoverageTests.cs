@@ -107,6 +107,30 @@ public sealed class DashedLinearStrokeCoverageTests
         Assert.False(path.Figures[1].Segments[0].IsSmoothJoin);
     }
 
+    [Fact]
+    public void ZeroLengthFlatCapOpenDashedLineProducesEmptyCoverageWhilePreservingPatternValidation()
+    {
+        var source = Line(new(0.5f, 0.5f), new(0.5f, 0.5f));
+        var pen = new Pen(new SolidColorBrush(Vector4.One), 1,
+            startLineCap: PenLineCap.Flat, endLineCap: PenLineCap.Flat,
+            dashCap: PenLineCap.Round, dashArray: [0, 2])
+        {
+            UseWpfJoinSemantics = true
+        };
+        Assert.True(StrokeCoverageGeometry.TryPrepareLinearPath(source, pen, out var path, out var coveragePen, out var bounds, out var fillCoverage));
+        Assert.Empty(path.Figures);
+        Assert.False(coveragePen.HasDashPattern);
+        Assert.Equal(default, bounds);
+        Assert.Null(fillCoverage);
+
+        pen.DashArray = [0, 0];
+        Assert.False(StrokeCoverageGeometry.TryPrepareLinearPath(source, pen, out _, out _, out _, out _));
+
+        pen.DashArray = [0, 2];
+        pen.StartLineCap = PenLineCap.Round;
+        Assert.False(StrokeCoverageGeometry.TryPrepareLinearPath(source, pen, out _, out _, out _, out _));
+    }
+
     private static PathGeometry Rectangle(bool closed, bool gap)
     {
         var source = Line(new(10, 20), new(30, 20));

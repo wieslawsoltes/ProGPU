@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "repositories": {
-    "LibreWPF": "e0a0803e09259c41631a4604a6f86580cf272643",
-    "LibreWinForms": "9e5e8055947688edf39dc86d6a3ad93f5db9649f"
+    "LibreWPF": "3d4b1ced3d8d4df3b9d020134435e70d83afd65e",
+    "LibreWinForms": "0c5aa2c20d5dd668a393e6a86dd25d68d1781033"
   }
 }
