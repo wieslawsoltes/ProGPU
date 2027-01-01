@@ -90,12 +90,26 @@ public static partial class StrokeCoverageGeometry
         if (pen.Thickness == 0) { strokePath = prepared; coveragePen = pen; return true; }
         double length = 0;
         int records = prepared.Figures.Count;
+        PathGeometry? filtered = null;
         for (int f = 0; f < prepared.Figures.Count; f++)
         {
             var figure = prepared.Figures[f];
             if (figure.Segments.Count > 1_000_000 - records) return false;
             records += figure.Segments.Count;
             var start = figure.StartPoint;
+            if (!figure.IsClosed && figure.Segments.Count == 1
+                && ((LineSegment)figure.Segments[0]).Point == start
+                && (figure.StrokeStartLineCap ?? pen.StartLineCap) == PenLineCap.Flat
+                && (figure.StrokeEndLineCap ?? pen.EndLineCap) == PenLineCap.Flat)
+            {
+                if (filtered == null)
+                {
+                    filtered = new PathGeometry { FillRule = prepared.FillRule };
+                    for (int prior = 0; prior < f; prior++) filtered.Figures.Add(prepared.Figures[prior]);
+                }
+                continue;
+            }
+            filtered?.Figures.Add(figure);
             for (int i = 0; i < figure.Segments.Count; i++)
             {
                 var end = ((LineSegment)figure.Segments[i]).Point;
@@ -107,10 +121,16 @@ public static partial class StrokeCoverageGeometry
                 start = end;
             }
         }
+        var active = filtered ?? prepared;
         // Includes contour-boundary storage in addition to dash density. This
         // bounds preparation before the scaled interval or dash arrays allocate.
-        if (!CanPrepareDashPattern(pen, length, records * 2)
-            || !Compositor.TryCreateDashedStrokePath(prepared, pen, pen.Thickness,
+        if (!CanPrepareDashPattern(pen, length, records * 2)) return false;
+        if (active.Figures.Count == 0)
+        {
+            strokePath = active; coveragePen = Compositor.CreateUndashedPen(pen);
+            return true;
+        }
+        if (!Compositor.TryCreateDashedStrokePath(active, pen, pen.Thickness,
                 out var dashed, out var terminals, captureTerminalCaps: true)) return false;
         var undashedPen = Compositor.CreateUndashedPen(pen);
         var outline = terminals == null ? null : new PathGeometry { FillRule = FillRule.Nonzero };
