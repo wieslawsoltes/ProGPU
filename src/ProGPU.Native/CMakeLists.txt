@@ -146,6 +146,15 @@ set(PROGPU_NATIVE_HIT_TEST_SHADER
 set(PROGPU_NATIVE_HIT_TEST_READBACK_SHADER
     "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/HitTestReadback.wgsl"
     CACHE FILEPATH "Browser-native retained GPU hit-test readback shader source")
+set(PROGPU_NATIVE_SPARSE_STRIP_COMPUTE_SHADER
+    "${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Backend/Shaders/SparseStripCompute.wgsl"
+    CACHE FILEPATH "Shared ProGPU GPU-driven sparse-strip compute shader source")
+set(PROGPU_NATIVE_SPARSE_STRIP_COMPOSITE_SHADER
+    "${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Backend/Shaders/SparseStripComposite.wgsl"
+    CACHE FILEPATH "Shared ProGPU sparse-strip fine composite shader source")
+set(PROGPU_NATIVE_SLUG_GLYPH_SHADER
+    "${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Backend/Shaders/SlugGlyph.wgsl"
+    CACHE FILEPATH "Shared ProGPU Slug band-accelerated curve glyph shader source")
 set(PROGPU_NATIVE_UNICODE_NORMALIZATION_DATA
     "${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Text/UnicodeNormalizationData.bin"
     CACHE FILEPATH "Shared ProGPU Unicode normalization data")
@@ -262,6 +271,15 @@ if(NOT EXISTS "${PROGPU_NATIVE_HIT_TEST_SHADER}")
 endif()
 if(NOT EXISTS "${PROGPU_NATIVE_HIT_TEST_READBACK_SHADER}")
     message(FATAL_ERROR "The native HitTestReadback.wgsl source is missing")
+endif()
+if(NOT EXISTS "${PROGPU_NATIVE_SPARSE_STRIP_COMPUTE_SHADER}")
+    message(FATAL_ERROR "The shared ProGPU SparseStripCompute.wgsl source is missing")
+endif()
+if(NOT EXISTS "${PROGPU_NATIVE_SPARSE_STRIP_COMPOSITE_SHADER}")
+    message(FATAL_ERROR "The shared ProGPU SparseStripComposite.wgsl source is missing")
+endif()
+if(NOT EXISTS "${PROGPU_NATIVE_SLUG_GLYPH_SHADER}")
+    message(FATAL_ERROR "The shared ProGPU SlugGlyph.wgsl source is missing")
 endif()
 if(NOT EXISTS "${PROGPU_NATIVE_UNICODE_NORMALIZATION_DATA}")
     message(FATAL_ERROR "The shared ProGPU Unicode normalization data is missing")
@@ -1168,6 +1186,53 @@ add_custom_command(
         "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
     COMMENT "Embedding the native fragment group-effect raster fallback shader"
     VERBATIM)
+set(generated_sparse_strip_compute_shader
+    "${generated_directory}/SparseStripComputeWgsl.generated.hpp")
+add_custom_command(
+    OUTPUT "${generated_sparse_strip_compute_shader}"
+    COMMAND "${CMAKE_COMMAND}"
+        "-DINPUT=${PROGPU_NATIVE_SPARSE_STRIP_COMPUTE_SHADER}"
+        "-DOUTPUT=${generated_sparse_strip_compute_shader}"
+        "-DSYMBOL=sparse_strip_compute_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    DEPENDS
+        "${PROGPU_NATIVE_SPARSE_STRIP_COMPUTE_SHADER}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    COMMENT "Embedding the shared ProGPU SparseStripCompute.wgsl shader"
+    VERBATIM)
+set(generated_sparse_strip_composite_shader
+    "${generated_directory}/SparseStripCompositeWgsl.generated.hpp")
+add_custom_command(
+    OUTPUT "${generated_sparse_strip_composite_shader}"
+    COMMAND "${CMAKE_COMMAND}"
+        "-DINPUT=${PROGPU_NATIVE_SPARSE_STRIP_COMPOSITE_SHADER}"
+        "-DOUTPUT=${generated_sparse_strip_composite_shader}"
+        "-DSYMBOL=sparse_strip_composite_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    DEPENDS
+        "${PROGPU_NATIVE_SPARSE_STRIP_COMPOSITE_SHADER}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    COMMENT "Embedding the shared ProGPU SparseStripComposite.wgsl shader"
+    VERBATIM)
+set(generated_slug_glyph_shader
+    "${generated_directory}/SlugGlyphWgsl.generated.hpp")
+add_custom_command(
+    OUTPUT "${generated_slug_glyph_shader}"
+    COMMAND "${CMAKE_COMMAND}"
+        "-DPREFIX_INPUT=${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Backend/Shaders/GlyphCoverageTransfer.wgsl"
+        "-DINPUT=${PROGPU_NATIVE_SLUG_GLYPH_SHADER}"
+        "-DOUTPUT=${generated_slug_glyph_shader}"
+        "-DSYMBOL=slug_glyph_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Backend/Shaders/GlyphCoverageTransfer.wgsl"
+        "${PROGPU_NATIVE_SLUG_GLYPH_SHADER}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    COMMENT "Embedding the shared ProGPU SlugGlyph.wgsl shader"
+    VERBATIM)
 
 # All renderer variants include the same generated headers. Model generation
 # as one target so multi-config generators cannot race two custom commands
@@ -1227,12 +1292,19 @@ add_custom_target(progpu_native_generated_shaders
         "${generated_native_hdr_composite_shader}"
         "${generated_native_fsr_reactive_mask_shader}"
         "${generated_native_color_vision_post_process_shader}"
-        "${generated_native_video_yuv_surface_shader}")
+        "${generated_native_video_yuv_surface_shader}"
+        "${generated_sparse_strip_compute_shader}"
+        "${generated_sparse_strip_composite_shader}"
+        "${generated_slug_glyph_shader}")
 
 set(PROGPU_NATIVE_BACKEND_SOURCES
     src/Backend/progpu_native_rgb_glyph_execution.cpp
     src/Backend/progpu_native_target_clear.cpp
     src/Backend/progpu_native_ray_tracing.cpp
+    src/Backend/progpu_native_sparse_strip.cpp
+    src/Backend/progpu_native_sparse_strip.hpp
+    src/Backend/progpu_native_slug_glyph.cpp
+    src/Backend/progpu_native_slug_glyph.hpp
     src/Geometry/progpu_native_geometry_utility.cpp
     src/Geometry/progpu_native_path_measure_abi.cpp
     src/Backend/progpu_native_advanced_blend_execution.cpp
@@ -3291,6 +3363,28 @@ if(BUILD_TESTING AND NOT EMSCRIPTEN)
     progpu_native_enable_sanitizers(progpu_native_tests)
     add_test(NAME progpu_native_tests COMMAND progpu_native_tests)
     set_tests_properties(progpu_native_tests PROPERTIES TIMEOUT 60)
+
+    add_executable(progpu_native_sparse_strip_slug_tests
+        tests/progpu_native_sparse_strip_slug_tests.cpp)
+    target_compile_features(progpu_native_sparse_strip_slug_tests PRIVATE cxx_std_20)
+    target_include_directories(progpu_native_sparse_strip_slug_tests PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_include_directories(progpu_native_sparse_strip_slug_tests SYSTEM PRIVATE
+        "${PROGPU_NATIVE_WEBGPU_INCLUDE_DIR}")
+    target_link_libraries(progpu_native_sparse_strip_slug_tests PRIVATE
+        progpu_native
+        "${PROGPU_NATIVE_WEBGPU_LIBRARY}")
+    progpu_native_enable_warnings(progpu_native_sparse_strip_slug_tests)
+    progpu_native_enable_sanitizers(progpu_native_sparse_strip_slug_tests)
+    if(APPLE OR UNIX)
+        set_target_properties(progpu_native_sparse_strip_slug_tests PROPERTIES
+            BUILD_RPATH "${webgpu_library_directory}")
+    endif()
+    add_test(
+        NAME progpu_native_sparse_strip_slug_tests
+        COMMAND progpu_native_sparse_strip_slug_tests)
+    set_tests_properties(
+        progpu_native_sparse_strip_slug_tests PROPERTIES TIMEOUT 90)
     endif()
 endif()
 

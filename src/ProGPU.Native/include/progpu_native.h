@@ -4930,6 +4930,239 @@ progpu_native_device_set_stage_shader_factory(
     progpu_native_stage_shader_factory_fn factory,
     void* user_data);
 
+/*
+ * GPU-driven Sparse-Strip vector rendering (Vello-style tiled fine rasterizer)
+ * and Slug band-accelerated quadratic/cubic curve glyph rendering C ABI.
+ * All structures are purely additive and preserve PROGPU_NATIVE_ABI_VERSION.
+ */
+typedef struct progpu_native_sparse_strip_context progpu_native_sparse_strip_context;
+typedef struct progpu_native_slug_context progpu_native_slug_context;
+
+typedef enum progpu_native_compute_execution_preference {
+    PROGPU_NATIVE_COMPUTE_EXECUTION_AUTO = 0U,
+    PROGPU_NATIVE_COMPUTE_EXECUTION_FORCE_NATIVE_COMPUTE = 1U,
+    PROGPU_NATIVE_COMPUTE_EXECUTION_FORCE_RASTER_SHADER = 2U,
+    PROGPU_NATIVE_COMPUTE_EXECUTION_FORCE_INTRINSIC_SIMD_CPU = 3U,
+    PROGPU_NATIVE_COMPUTE_EXECUTION_FORCE_SCALAR_CPU = 4U,
+    PROGPU_NATIVE_COMPUTE_EXECUTION_FORCE_GPU_ONLY = 5U
+} progpu_native_compute_execution_preference;
+
+typedef enum progpu_native_compute_execution_path {
+    PROGPU_NATIVE_COMPUTE_PATH_NATIVE_COMPUTE = 0U,
+    PROGPU_NATIVE_COMPUTE_PATH_RASTER_SHADER = 1U,
+    PROGPU_NATIVE_COMPUTE_PATH_INTRINSIC_SIMD_CPU = 2U,
+    PROGPU_NATIVE_COMPUTE_PATH_SCALAR_CPU = 3U,
+    PROGPU_NATIVE_COMPUTE_PATH_FRAGMENT_SHADER = 4U
+} progpu_native_compute_execution_path;
+
+typedef enum progpu_native_sparse_segment_kind {
+    PROGPU_NATIVE_SPARSE_SEG_LINE = 0U,
+    PROGPU_NATIVE_SPARSE_SEG_QUAD = 1U,
+    PROGPU_NATIVE_SPARSE_SEG_CUBIC = 2U
+} progpu_native_sparse_segment_kind;
+
+typedef enum progpu_native_sparse_fill_rule {
+    PROGPU_NATIVE_SPARSE_FILL_NONZERO = 0U,
+    PROGPU_NATIVE_SPARSE_FILL_EVENODD = 1U
+} progpu_native_sparse_fill_rule;
+
+typedef enum progpu_native_sparse_paint_kind {
+    PROGPU_NATIVE_SPARSE_PAINT_SOLID = 0U,
+    PROGPU_NATIVE_SPARSE_PAINT_LINEAR_GRADIENT = 1U,
+    PROGPU_NATIVE_SPARSE_PAINT_RADIAL_GRADIENT = 2U
+} progpu_native_sparse_paint_kind;
+
+typedef enum progpu_native_slug_curve_kind {
+    PROGPU_NATIVE_SLUG_CURVE_LINE = 0U,
+    PROGPU_NATIVE_SLUG_CURVE_QUAD = 1U,
+    PROGPU_NATIVE_SLUG_CURVE_CUBIC = 2U
+} progpu_native_slug_curve_kind;
+
+typedef enum progpu_native_slug_sample_mode {
+    PROGPU_NATIVE_SLUG_SAMPLE_ANALYTIC = 0U,
+    PROGPU_NATIVE_SLUG_SAMPLE_ALIASED = 1U,
+    PROGPU_NATIVE_SLUG_SAMPLE_SUPERSAMPLED_2X2 = 2U
+} progpu_native_slug_sample_mode;
+
+/* Exact WGSL SparsePathDescriptor layout (144 bytes). */
+/* PROGPU_CSHARP_STRUCT: Public.NativeSparseStripPathDesc */
+typedef struct progpu_native_sparse_strip_path_desc {
+    float transform[16];
+    float color[4];
+    float clip_rect[4];
+    float paint_params0[4];
+    float paint_params1[4];
+    uint32_t fill_rule;
+    uint32_t paint_type;
+    uint32_t stop_offset;
+    uint32_t stop_count;
+} progpu_native_sparse_strip_path_desc;
+
+/* Exact WGSL SparseCurveSegment layout (48 bytes). */
+/* PROGPU_CSHARP_STRUCT: Public.NativeSparseStripSegment */
+typedef struct progpu_native_sparse_strip_segment {
+    float p0[2];
+    float p1[2];
+    float p2[2];
+    float p3[2];
+    uint32_t segment_type;
+    uint32_t path_index;
+    uint32_t flags;
+    uint32_t pad0;
+} progpu_native_sparse_strip_segment;
+
+/* Exact WGSL SparseGradientStop layout (32 bytes). */
+/* PROGPU_CSHARP_STRUCT: Public.NativeSparseStripGradientStop */
+typedef struct progpu_native_sparse_strip_gradient_stop {
+    float color[4];
+    float offset;
+    float pad0;
+    float pad1;
+    float pad2;
+} progpu_native_sparse_strip_gradient_stop;
+
+/* PROGPU_CSHARP_STRUCT: Public.NativeSparseStripCounters */
+typedef struct progpu_native_sparse_strip_counters {
+    uint32_t struct_size;
+    uint32_t resolved_execution_path;
+    uint32_t flat_line_count;
+    uint32_t tile_seg_count;
+    uint32_t active_tile_count;
+    uint32_t active_row_count;
+    uint32_t strip_count;
+    uint32_t alpha_col_count;
+    uint32_t overflow_flags;
+    uint32_t reserved;
+} progpu_native_sparse_strip_counters;
+
+/* Exact WGSL SlugCurve layout (64 bytes). */
+/* PROGPU_CSHARP_STRUCT: Public.NativeSlugCurve */
+typedef struct progpu_native_slug_curve {
+    float p0[2];
+    float p1[2];
+    float p2[2];
+    float p3[2];
+    float min_bounds[2];
+    float max_bounds[2];
+    uint32_t curve_kind;
+    uint32_t pad0;
+    uint32_t pad1;
+    uint32_t pad2;
+} progpu_native_slug_curve;
+
+/* Per-instance 2D/3D Slug glyph submission descriptor (128 bytes). */
+/* PROGPU_CSHARP_STRUCT: Public.NativeSlugInstanceDesc */
+typedef struct progpu_native_slug_instance_desc {
+    float transform[16];
+    float color[4];
+    float clip_rect[4];
+    uint32_t glyph_index;
+    uint32_t sample_mode;
+    uint32_t flags;
+    uint32_t clip_enabled;
+    float extra[4];
+} progpu_native_slug_instance_desc;
+
+/* PROGPU_CSHARP_STRUCT: Public.NativeSlugGlyphCounters */
+typedef struct progpu_native_slug_glyph_counters {
+    uint32_t struct_size;
+    uint32_t resolved_execution_path;
+    uint32_t cached_glyph_count;
+    uint32_t instance_count;
+    uint64_t last_frame_uploaded_cache_bytes;
+    uint64_t total_uploaded_cache_bytes;
+} progpu_native_slug_glyph_counters;
+
+/* Fail-closed execution policy resolvers shared across C#, Rust, and C++20. */
+PROGPU_NATIVE_API progpu_native_status
+progpu_native_sparse_strip_resolve_execution(
+    uint32_t preference,
+    uint32_t compute_supported,
+    uint32_t* out_execution_path);
+
+PROGPU_NATIVE_API progpu_native_status
+progpu_native_slug_glyph_resolve_execution(
+    uint32_t preference,
+    uint32_t compute_supported,
+    uint32_t* out_execution_path);
+
+/* Retained GPU/SIMD Sparse-Strip vector engine context lifecycle & rendering. */
+PROGPU_NATIVE_API progpu_native_status
+progpu_native_sparse_strip_context_create(
+    void* device,
+    void* queue,
+    uint32_t preference,
+    progpu_native_sparse_strip_context** out_context);
+
+PROGPU_NATIVE_API void
+progpu_native_sparse_strip_context_destroy(
+    progpu_native_sparse_strip_context* context);
+
+PROGPU_NATIVE_API progpu_native_status
+progpu_native_sparse_strip_context_get_execution_path(
+    const progpu_native_sparse_strip_context* context,
+    uint32_t* out_execution_path);
+
+PROGPU_NATIVE_API progpu_native_status
+progpu_native_sparse_strip_context_render_rgba(
+    progpu_native_sparse_strip_context* context,
+    const progpu_native_sparse_strip_path_desc* paths,
+    uint32_t path_count,
+    const progpu_native_sparse_strip_segment* segments,
+    uint32_t segment_count,
+    const progpu_native_sparse_strip_gradient_stop* stops,
+    uint32_t stop_count,
+    uint32_t width,
+    uint32_t height,
+    float dpi_scale,
+    const float clear_color[4],
+    uint32_t use_pure_compute_composite,
+    uint32_t* out_rgba_pixels,
+    size_t rgba_pixel_capacity,
+    progpu_native_sparse_strip_counters* out_counters);
+
+/* Retained GPU/SIMD Slug curve glyph engine context lifecycle & rendering. */
+PROGPU_NATIVE_API progpu_native_status
+progpu_native_slug_context_create(
+    void* device,
+    void* queue,
+    uint32_t preference,
+    progpu_native_slug_context** out_context);
+
+PROGPU_NATIVE_API void
+progpu_native_slug_context_destroy(
+    progpu_native_slug_context* context);
+
+PROGPU_NATIVE_API progpu_native_status
+progpu_native_slug_context_get_execution_path(
+    const progpu_native_slug_context* context,
+    uint32_t* out_execution_path);
+
+/* Compiles and caches a resolution-independent glyph (lines/quadratics/cubics)
+ * into horizontal and vertical spatial bands once; subsequent zoom/pan/3D frames
+ * reuse the cached GPU curves with zero re-upload. */
+PROGPU_NATIVE_API progpu_native_status
+progpu_native_slug_context_add_glyph(
+    progpu_native_slug_context* context,
+    const progpu_native_slug_curve* curves,
+    uint32_t curve_count,
+    uint32_t fill_rule,
+    uint32_t* out_glyph_index);
+
+PROGPU_NATIVE_API progpu_native_status
+progpu_native_slug_context_render_rgba(
+    progpu_native_slug_context* context,
+    const progpu_native_slug_instance_desc* instances,
+    uint32_t instance_count,
+    const float view_projection[16],
+    uint32_t width,
+    uint32_t height,
+    float dpi_scale,
+    const float clear_color[4],
+    uint32_t* out_rgba_pixels,
+    size_t rgba_pixel_capacity,
+    progpu_native_slug_glyph_counters* out_counters);
+
 #ifdef __cplusplus
 }
 #endif

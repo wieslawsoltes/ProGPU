@@ -312,6 +312,11 @@ public struct CompositorMetrics
     public ulong AdvancedBlendTextureBytes;
     public ulong RasterPresentationTextureBytes;
     public ulong WavefrontTextureBytes;
+    public int SparseStripBatchCount;
+    public int SparseStripPathCount;
+    public int SlugGlyphInstanceCount;
+    public int SlugGlyphCachedCount;
+    public ulong SlugGlyphLastFrameUploadedBytes;
     public ulong MsaaTextureBytes;
     public ulong TrackedIntermediateTextureBytes;
     public bool SceneCacheHit;
@@ -446,7 +451,8 @@ public unsafe partial class Compositor : IDisposable
     public enum VectorRenderingEngine
     {
         Atlas,
-        Wavefront
+        Wavefront,
+        SparseStrip
     }
 
     private VectorRenderingEngine _vectorEngine;
@@ -1773,7 +1779,9 @@ public unsafe partial class Compositor : IDisposable
         ChartLine,
         ChartScatter,
         Extension,
-        HintedGlyphPaint
+        HintedGlyphPaint,
+        SparseStripBatch,
+        SlugGlyph
     }
 
     public struct CompositorDrawCall
@@ -1960,7 +1968,9 @@ public unsafe partial class Compositor : IDisposable
         Vector,
         SolidRect,
         SolidRounded,
-        Text
+        Text,
+        SparseStrip,
+        SlugGlyph
     }
 
     private const int SolidRoundedSpecializationThreshold = 32;
@@ -2344,6 +2354,7 @@ public unsafe partial class Compositor : IDisposable
         _context = context;
         _imageSamplingPath = context.ImageSamplingPath;
         Options = options;
+        _useSlugCurveGlyphs = options.EnableSlugCurveGlyphs;
         RenderFormat = renderFormat ?? _context.SwapChainFormat;
         _pipelineCache = new RenderPipelineCache(_context);
         _compute = new ComputeAccelerator(_context);
@@ -3623,6 +3634,8 @@ public unsafe partial class Compositor : IDisposable
             (_wavefrontEngine ??= new WavefrontVectorEngine(_context)).BeginFrame();
         }
 
+        BeginSparseStripAndSlugFrame();
+
         _currentWidth = width;
         _currentHeight = height;
         _currentDpiScale = _explicitDpiScale ?? 1.0f;
@@ -3662,7 +3675,7 @@ public unsafe partial class Compositor : IDisposable
         );
         _currentProjection = projection;
 
-        bool reuseCompiledScene = !wavefrontEnabled && CanReuseCompiledScene(
+        bool reuseCompiledScene = !wavefrontEnabled && !_sparseStripFrameEnabled && !_slugGlyphFrameEnabled && CanReuseCompiledScene(
             root,
             width,
             height,
@@ -4363,6 +4376,9 @@ SceneStateUploadComplete:
         // Run mask render passes first!
         ExecuteMaskRenderPasses(encoder);
 
+        // Encode GPU-driven sparse-strip compute passes and Slug glyph uploads before the render pass.
+        EncodeSparseStripAndSlugPrePass(encoder, renderWidth, renderHeight, in projection);
+
         bool loadForChangedArea = changedAreaPlan.Mode == ChangedAreaMode.Partial;
         keepPrimaryMsaa = (_retainPrimaryMsaaTarget || changedAreaPlan.TrackHistory) &&
             Options.PrimarySampleCount > 1 &&
@@ -4684,6 +4700,26 @@ SceneStateUploadComplete:
                     }
                 }
                 }
+                else if (dc.Type == DrawCallType.SparseStripBatch)
+                {
+                    ExecuteSparseStripDrawCall(pass, in dc);
+                    currentType = DrawCallType.SparseStripBatch;
+                    currentBlendMode = null;
+                    currentMaskBindGroup = null;
+                    currentPipelineHasMask = null;
+                    currentVectorPipelineKind = null;
+                    currentTexturePipeline = null;
+                }
+                else if (dc.Type == DrawCallType.SlugGlyph)
+                {
+                    ExecuteSlugGlyphDrawCall(pass, in dc);
+                    currentType = DrawCallType.SlugGlyph;
+                    currentBlendMode = null;
+                    currentMaskBindGroup = null;
+                    currentPipelineHasMask = null;
+                    currentVectorPipelineKind = null;
+                    currentTexturePipeline = null;
+                }
             }
         }
 
@@ -4897,6 +4933,11 @@ SceneStateUploadComplete:
             AdvancedBlendTextureBytes = GetAdvancedBlendTextureBytes(),
             RasterPresentationTextureBytes = GetTextureBytes(_rasterPresentationTexture),
             WavefrontTextureBytes = GetTextureBytes(_wavefrontColorTexture),
+            SparseStripBatchCount = _sparseStripActiveBatchCount,
+            SparseStripPathCount = _sparseStripFramePathCount,
+            SlugGlyphInstanceCount = _slugGlyphEngine?.FrameInstanceCount ?? 0,
+            SlugGlyphCachedCount = _slugGlyphEngine?.CachedGlyphCount ?? 0,
+            SlugGlyphLastFrameUploadedBytes = _slugGlyphEngine?.LastFrameUploadedCacheBytes ?? 0ul,
             MsaaTextureBytes = GetMsaaTextureBytes(),
             TrackedIntermediateTextureBytes = GetTrackedIntermediateTextureBytes(),
             RetainedCompositionPictureCount =
@@ -5117,6 +5158,7 @@ SceneStateUploadComplete:
             DamageRect.HasValue ? "Damage rect active" :
             _compiledSceneContainsDrawingVisual ? "Drawing visuals active" :
             _maskRenderPasses.Count != 0 ? "Mask render passes active" :
+            HasSparseStripOrSlugFrameWork() ? "SparseStrip/Slug GPU frame active" :
             string.Empty;
         _compiledSceneReusable = _compiledSceneCacheStateReason.Length == 0;
 
@@ -8838,11 +8880,11 @@ SceneStateUploadComplete:
         float rasterScale = 0f,
         GlyphCoverageTransfer glyphCoverageTransfer = default)
     {
-        SwitchBatch(BatchType.Vector);
         if (cmd.Path == null) return;
 
         if (_wavefrontFrameEnabled)
         {
+            SwitchBatch(BatchType.Vector);
             var activeTransform = cmd.Transform == default ? transform : cmd.Transform * transform;
             if (glyphCoverageTransfer != default || !CanCompileWavefrontPath(cmd, activeTransform))
             {
@@ -8863,6 +8905,37 @@ SceneStateUploadComplete:
                 cmd.Brush!);
             return;
         }
+
+        if (_sparseStripFrameEnabled && cmd.Brush != null)
+        {
+            var sparseTransform = cmd.Transform == default ? transform : cmd.Transform * transform;
+            if (TryCompileSparseStripPathFill(cmd, sparseTransform, glyphCoverageTransfer))
+            {
+                if (Options.EnableGpuHitTesting && !_suspendHitTestCacheWrites)
+                {
+                    EnsurePathHitTestCompilation(cmd.Path);
+                }
+
+                if (!IsRenderableStroke(cmd.Pen))
+                {
+                    return;
+                }
+
+                var strokeOnlyCmd = cmd;
+                strokeOnlyCmd.Brush = null;
+                strokeOnlyCmd.Transform = default;
+                CompilePathCommand(
+                    strokeOnlyCmd,
+                    sparseTransform,
+                    subpixelPhaseGrid,
+                    quantizeScale,
+                    rasterScale,
+                    glyphCoverageTransfer);
+                return;
+            }
+        }
+
+        SwitchBatch(BatchType.Vector);
 
         int startIndex = _vectorVerticesList.Count;
 
@@ -14808,6 +14881,24 @@ CompilePathStroke:
             var hasBitmapGlyph = glyphFont.HasBitmapGlyphs &&
                 glyphFont.TryGetBitmapGlyph(glyphIdx, rasterFontSize, out _);
 
+            if (_slugGlyphFrameEnabled &&
+                !hasBitmapGlyph &&
+                TryCompileSlugGlyph(
+                    glyphFont,
+                    glyphIdx,
+                    cmd,
+                    runGlyph.Position + cmd.Position,
+                    glyphItalicSkew,
+                    fontScaleX,
+                    textPathCoverageGamma,
+                    effectiveColor,
+                    activeTransform,
+                    passCount,
+                    boldOffset))
+            {
+                continue;
+            }
+
             if (!hasBitmapGlyph &&
                 (cmd.UseVectorGlyphRendering || glyphFont.HasCffOutlines || atlasUpscale > 1.0001f))
             {
@@ -15070,6 +15161,23 @@ CompilePathStroke:
 
             var hasBitmapGlyph = font.HasBitmapGlyphs &&
                 font.TryGetBitmapGlyph(glyphIdx, rasterFontSize, out _);
+            if (_slugGlyphFrameEnabled &&
+                !hasBitmapGlyph &&
+                TryCompileSlugGlyph(
+                    font,
+                    glyphIdx,
+                    cmd,
+                    position + cmd.Position,
+                    glyphItalicSkew,
+                    fontScaleX,
+                    textPathCoverageGamma,
+                    effectiveColor,
+                    activeTransform,
+                    passCount,
+                    boldOffset))
+            {
+                continue;
+            }
             if (!hasBitmapGlyph &&
                 (cmd.UseVectorGlyphRendering ||
                  (!cmd.PreferGlyphAtlas &&
@@ -16322,6 +16430,14 @@ CompilePathStroke:
         {
             CommitPendingTextDrawCall();
         }
+        else if (_currentBatchType == BatchType.SparseStrip)
+        {
+            CommitPendingSparseStripDrawCall();
+        }
+        else if (_currentBatchType == BatchType.SlugGlyph)
+        {
+            CommitPendingSlugGlyphDrawCall();
+        }
 
         _currentBatchType = nextType;
     }
@@ -16344,10 +16460,20 @@ CompilePathStroke:
         {
             CommitPendingTextDrawCall();
         }
+        else if (_currentBatchType == BatchType.SparseStrip)
+        {
+            CommitPendingSparseStripDrawCall();
+        }
+        else if (_currentBatchType == BatchType.SlugGlyph)
+        {
+            CommitPendingSlugGlyphDrawCall();
+        }
         else
         {
             CommitPendingVectorDrawCall();
             CommitPendingTextDrawCall();
+            CommitPendingSparseStripDrawCall();
+            CommitPendingSlugGlyphDrawCall();
         }
         _currentBatchType = BatchType.None;
     }
@@ -16553,6 +16679,7 @@ CompilePathStroke:
             ReleaseCompiledRenderBundle();
             _wavefrontEngine?.Dispose();
             _wavefrontEngine = null;
+            DisposeSparseStripAndSlugResources();
             _wavefrontColorTexture?.Dispose();
             _wavefrontColorTexture = null;
             _wavefrontQuadVertexBuffer?.Dispose();

@@ -215,4 +215,25 @@ public static class Shaders
             ShaderResource.Load(typeof(Shaders), "NativeLayerEffectMaterialNoise.wgsl"));
     }
 
+    // Canonical GPU-driven Sparse-Strip vector & Slug curve-glyph shaders shared verbatim across C#, C++, and Rust.
+    // Loaded lazily via owned static holders so default Atlas startup pays zero decoding cost.
+    public static string SlugGlyphShader => SparseStripAndSlugShaders.SlugGlyph;
+    public static string SparseStripComputeShader => SparseStripAndSlugShaders.SparseStripCompute;
+    public static string SparseStripCompositeShader => SparseStripAndSlugShaders.SparseStripComposite;
+
+    private static class SparseStripAndSlugShaders
+    {
+        static SparseStripAndSlugShaders() { }
+
+        internal static readonly string SlugGlyph = string.Concat(
+            ShaderResource.Load(typeof(Shaders), "GlyphCoverageTransfer.wgsl"), "\n",
+            ShaderResource.Load(typeof(Shaders), "SlugGlyph.wgsl"));
+
+        internal static readonly string SparseStripCompute =
+            ShaderResource.Load(typeof(Shaders), "SparseStripCompute.wgsl");
+
+        internal static readonly string SparseStripComposite =
+            ShaderResource.Load(typeof(Shaders), "SparseStripComposite.wgsl");
+    }
+
 }

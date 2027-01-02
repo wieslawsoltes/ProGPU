@@ -370,7 +370,17 @@ pub const MODULES: &[(&str, &str)] = &[
     ("path_operation", PATH_OPERATION),
     ("path_operation_finalizer", PATH_OPERATION_FINALIZER),
     ("ray_tracing_compute_bvh", RAY_TRACING_COMPUTE_BVH),
+    ("slug_glyph", SLUG_GLYPH),
+    ("sparse_strip_compute", SPARSE_STRIP_COMPUTE),
+    ("sparse_strip_composite", SPARSE_STRIP_COMPOSITE),
 ];
+
+/// Band-accelerated GPU quadratic/cubic curve glyph shader (Slug architecture).
+pub const SLUG_GLYPH: &str = concat!(shader!("GlyphCoverageTransfer"), "\n", shader!("SlugGlyph"));
+/// Compute-driven Vello-style sparse-strip vector flattening, binning, sorting, strip compaction, and compute composite shader.
+pub const SPARSE_STRIP_COMPUTE: &str = shader!("SparseStripCompute");
+/// Hardware-blended instanced fine rasterization shader for sparse strips.
+pub const SPARSE_STRIP_COMPOSITE: &str = shader!("SparseStripComposite");
 
 /// Hardware ray tracing WGSL extension modules that require optional WebGPU device features
 /// (`EXPERIMENTAL_RAY_QUERY`, `EXPERIMENTAL_RAY_HIT_VERTEX_RETURN`,

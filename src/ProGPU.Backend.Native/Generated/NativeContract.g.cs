@@ -713,6 +713,168 @@ public partial struct NativeGpuMemorySnapshot
     public ulong InventoryStorageBytes;
 }
 
+// Native source: progpu_native_sparse_strip_path_desc.
+[StructLayout(LayoutKind.Sequential)]
+public partial struct NativeSparseStripPathDesc
+{
+    public float Transform0;
+    public float Transform1;
+    public float Transform2;
+    public float Transform3;
+    public float Transform4;
+    public float Transform5;
+    public float Transform6;
+    public float Transform7;
+    public float Transform8;
+    public float Transform9;
+    public float Transform10;
+    public float Transform11;
+    public float Transform12;
+    public float Transform13;
+    public float Transform14;
+    public float Transform15;
+    public float Color0;
+    public float Color1;
+    public float Color2;
+    public float Color3;
+    public float ClipRect0;
+    public float ClipRect1;
+    public float ClipRect2;
+    public float ClipRect3;
+    public float PaintParams00;
+    public float PaintParams01;
+    public float PaintParams02;
+    public float PaintParams03;
+    public float PaintParams10;
+    public float PaintParams11;
+    public float PaintParams12;
+    public float PaintParams13;
+    public uint FillRule;
+    public uint PaintType;
+    public uint StopOffset;
+    public uint StopCount;
+}
+
+// Native source: progpu_native_sparse_strip_segment.
+[StructLayout(LayoutKind.Sequential)]
+public partial struct NativeSparseStripSegment
+{
+    public float P00;
+    public float P01;
+    public float P10;
+    public float P11;
+    public float P20;
+    public float P21;
+    public float P30;
+    public float P31;
+    public uint SegmentType;
+    public uint PathIndex;
+    public uint Flags;
+    public uint Pad0;
+}
+
+// Native source: progpu_native_sparse_strip_gradient_stop.
+[StructLayout(LayoutKind.Sequential)]
+public partial struct NativeSparseStripGradientStop
+{
+    public float Color0;
+    public float Color1;
+    public float Color2;
+    public float Color3;
+    public float Offset;
+    public float Pad0;
+    public float Pad1;
+    public float Pad2;
+}
+
+// Native source: progpu_native_sparse_strip_counters.
+[StructLayout(LayoutKind.Sequential)]
+public partial struct NativeSparseStripCounters
+{
+    public uint StructSize;
+    public uint ResolvedExecutionPath;
+    public uint FlatLineCount;
+    public uint TileSegCount;
+    public uint ActiveTileCount;
+    public uint ActiveRowCount;
+    public uint StripCount;
+    public uint AlphaColCount;
+    public uint OverflowFlags;
+    public uint Reserved;
+}
+
+// Native source: progpu_native_slug_curve.
+[StructLayout(LayoutKind.Sequential)]
+public partial struct NativeSlugCurve
+{
+    public float P00;
+    public float P01;
+    public float P10;
+    public float P11;
+    public float P20;
+    public float P21;
+    public float P30;
+    public float P31;
+    public float MinBounds0;
+    public float MinBounds1;
+    public float MaxBounds0;
+    public float MaxBounds1;
+    public uint CurveKind;
+    public uint Pad0;
+    public uint Pad1;
+    public uint Pad2;
+}
+
+// Native source: progpu_native_slug_instance_desc.
+[StructLayout(LayoutKind.Sequential)]
+public partial struct NativeSlugInstanceDesc
+{
+    public float Transform0;
+    public float Transform1;
+    public float Transform2;
+    public float Transform3;
+    public float Transform4;
+    public float Transform5;
+    public float Transform6;
+    public float Transform7;
+    public float Transform8;
+    public float Transform9;
+    public float Transform10;
+    public float Transform11;
+    public float Transform12;
+    public float Transform13;
+    public float Transform14;
+    public float Transform15;
+    public float Color0;
+    public float Color1;
+    public float Color2;
+    public float Color3;
+    public float ClipRect0;
+    public float ClipRect1;
+    public float ClipRect2;
+    public float ClipRect3;
+    public uint GlyphIndex;
+    public uint SampleMode;
+    public uint Flags;
+    public uint ClipEnabled;
+    public float Extra0;
+    public float Extra1;
+    public float Extra2;
+    public float Extra3;
+}
+
+// Native source: progpu_native_slug_glyph_counters.
+[StructLayout(LayoutKind.Sequential)]
+public partial struct NativeSlugGlyphCounters
+{
+    public uint StructSize;
+    public uint ResolvedExecutionPath;
+    public uint CachedGlyphCount;
+    public uint InstanceCount;
+    public ulong LastFrameUploadedCacheBytes;
+    public ulong TotalUploadedCacheBytes;
+}
+
 internal static unsafe partial class NativeMethods
 {
     // Native source: progpu_native_scene_header.

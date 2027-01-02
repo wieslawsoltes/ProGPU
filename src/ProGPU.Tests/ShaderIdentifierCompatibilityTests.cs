@@ -10,6 +10,9 @@ public sealed class ShaderIdentifierCompatibilityTests
     [InlineData("ProGPU.Backend/Shaders/PathSignedWindingCoverage.wgsl")]
     [InlineData("ProGPU.Compute/Shaders/ShadowBlurVertical.wgsl")]
     [InlineData("ProGPU.Native/Shaders/HitTestReadback.wgsl")]
+    [InlineData("ProGPU.Backend/Shaders/SlugGlyph.wgsl")]
+    [InlineData("ProGPU.Backend/Shaders/SparseStripCompute.wgsl")]
+    [InlineData("ProGPU.Backend/Shaders/SparseStripComposite.wgsl")]
     public void SharedPackingShadersAvoidGlslPackedIdentifier(string relativePath)
     {
         DirectoryInfo? root = new(AppContext.BaseDirectory);

@@ -171,6 +171,23 @@ public sealed record CompositorOptions
 
     public uint PrimarySampleCount { get; init; } = 4;
 
+    /// <summary>
+    /// Routes outline text rendering through GPU-evaluated Slug quadratic/cubic
+    /// curve bands instead of rasterizing glyphs into <see cref="GlyphAtlas"/> or
+    /// <see cref="PathAtlas"/>. Automatically active when
+    /// <see cref="Compositor.VectorEngine"/> is set to
+    /// <see cref="Compositor.VectorRenderingEngine.SparseStrip"/>, and can also be
+    /// enabled independently with the default vector engine.
+    /// </summary>
+    public bool EnableSlugCurveGlyphs { get; init; }
+
+    /// <summary>
+    /// Execution policy preference for <see cref="ProGPU.Compute.SparseStripVectorEngine"/>
+    /// and <see cref="ProGPU.Compute.SlugGlyphEngine"/> when active.
+    /// </summary>
+    public ProGPU.Backend.GpuComputeExecutionPreference SparseStripExecutionPreference { get; init; } =
+        ProGPU.Backend.GpuComputeExecutionPreference.Fastest;
+
     internal void Validate()
     {
         if (GlyphAtlasSize == 0)
