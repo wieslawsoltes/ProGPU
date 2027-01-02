@@ -3241,12 +3241,7 @@ impl CompilerScratch {
                     wire::DrawBrushes::WIRE_SIZE + i * 4..wire::DrawBrushes::WIRE_SIZE + i * 4 + 4,
                 ) {
                 let local_b = u32::from_le_bytes([b_slice[0], b_slice[1], b_slice[2], b_slice[3]]);
-                Some(self.resolve_brush(
-                    stream,
-                    db.brush_resource_index,
-                    local_b,
-                    state.opacity,
-                )?)
+                Some(self.resolve_brush(stream, db.brush_resource_index, local_b, state.opacity)?)
             } else {
                 None
             };
@@ -3277,11 +3272,9 @@ impl CompilerScratch {
                                     .ok_or(Error::InvalidInput)?,
                             );
                         }
-                        let (pc, _) = crate::native_scene::semantic::stroke::layout(
-                            &all_strokes,
-                            aux.len(),
-                        )
-                        .ok_or(Error::InvalidInput)?;
+                        let (pc, _) =
+                            crate::native_scene::semantic::stroke::layout(&all_strokes, aux.len())
+                                .ok_or(Error::InvalidInput)?;
                         let split = pc
                             .checked_mul(wire::Point::WIRE_SIZE)
                             .ok_or(Error::Capacity)?;

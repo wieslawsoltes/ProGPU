@@ -914,8 +914,7 @@ impl PathAtlas {
         // into 8192x8192 (64 MiB). Static/mostly-cached UI frames keep all cached tiles.
         let atlas_area = u64::from(self.size) * u64::from(self.size);
         let used_rows = self.shelf_y.saturating_add(self.row_height);
-        let remaining_area =
-            u64::from(self.size) * u64::from(self.size.saturating_sub(used_rows));
+        let remaining_area = u64::from(self.size) * u64::from(self.size.saturating_sub(used_rows));
         if self.size >= 4096
             && self.frame_new_area > 0
             && self.frame_new_area > self.frame_hit_area
@@ -1327,13 +1326,16 @@ impl PathAtlas {
             for &(k, _, _, _) in &dispatches {
                 match k {
                     0 if pipe_linear.is_none() => {
-                        pipe_linear = Some(pipelines.get_compute(PipelineKey::PathTiledLinear, counters));
+                        pipe_linear =
+                            Some(pipelines.get_compute(PipelineKey::PathTiledLinear, counters));
                     }
                     1 if pipe_cubic.is_none() => {
-                        pipe_cubic = Some(pipelines.get_compute(PipelineKey::PathTiledCubic, counters));
+                        pipe_cubic =
+                            Some(pipelines.get_compute(PipelineKey::PathTiledCubic, counters));
                     }
                     2 if pipe_single.is_none() => {
-                        pipe_single = Some(pipelines.get_compute(PipelineKey::PathTiledSingle, counters));
+                        pipe_single =
+                            Some(pipelines.get_compute(PipelineKey::PathTiledSingle, counters));
                     }
                     _ => {}
                 }
