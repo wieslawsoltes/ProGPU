@@ -527,9 +527,12 @@ public static class OpenTypeTextShaper
 
     private sealed class ThreadDesignUnitShapingCache
     {
-        private const int GenerationLimit = 2048;
-        private Dictionary<DesignUnitShapingCacheKey, ShapingGlyph[]> _cur = new(256);
-        private Dictionary<DesignUnitShapingCacheKey, ShapingGlyph[]> _prev = new(256);
+        private const int GenerationLimit = 8192;
+        private const int LargeSlotCount = 4;
+        private Dictionary<DesignUnitShapingCacheKey, ShapingGlyph[]> _cur = new(512);
+        private Dictionary<DesignUnitShapingCacheKey, ShapingGlyph[]> _prev = new(512);
+        private readonly (DesignUnitShapingCacheKey Key, ShapingGlyph[]? Glyphs)[] _large = new (DesignUnitShapingCacheKey, ShapingGlyph[]?)[LargeSlotCount];
+        private int _largeNextSlot;
 
         public bool TryGet(in DesignUnitShapingCacheKey key, out ShapingGlyph[] glyphs)
         {
@@ -558,6 +561,58 @@ public static class OpenTypeTextShaper
             _cur[key] = glyphs;
         }
 
+        public bool TryGetLarge(in DesignUnitShapingCacheKey key, out ShapingGlyph[] glyphs)
+        {
+            for (int i = 0; i < _large.Length; i++)
+            {
+                ShapingGlyph[]? entry = _large[i].Glyphs;
+                if (entry is not null && _large[i].Key.Equals(key))
+                {
+                    glyphs = entry;
+                    return true;
+                }
+            }
+
+            glyphs = null!;
+            return false;
+        }
+
+        public void InsertLarge(in DesignUnitShapingCacheKey key, ShapingGlyph[] glyphs)
+        {
+            int slot = _largeNextSlot;
+            _largeNextSlot = (slot + 1) % _large.Length;
+            _large[slot] = (key, glyphs);
+        }
+
+        private readonly (string? Text, TtfFont? Font, ShapingGlyph[]? Glyphs)[] _prefixSlices = new (string?, TtfFont?, ShapingGlyph[]?)[LargeSlotCount];
+        private int _prefixNextSlot;
+
+        public bool TryGetSlice(ReadOnlySpan<char> slice, TtfFont font, out ShapingGlyph[] glyphs)
+        {
+            for (int i = 0; i < _prefixSlices.Length; i++)
+            {
+                string? keyText = _prefixSlices[i].Text;
+                if (keyText is not null
+                    && ReferenceEquals(_prefixSlices[i].Font, font)
+                    && keyText.Length == slice.Length
+                    && keyText.AsSpan().SequenceEqual(slice))
+                {
+                    glyphs = _prefixSlices[i].Glyphs!;
+                    return true;
+                }
+            }
+
+            glyphs = null!;
+            return false;
+        }
+
+        public void InsertSlice(string keyText, TtfFont font, ShapingGlyph[] glyphs)
+        {
+            int slot = _prefixNextSlot;
+            _prefixNextSlot = (slot + 1) % _prefixSlices.Length;
+            _prefixSlices[slot] = (keyText, font, glyphs);
+        }
+
         private void Rotate()
         {
             Dictionary<DesignUnitShapingCacheKey, ShapingGlyph[]> old = _prev;
@@ -569,6 +624,172 @@ public static class OpenTypeTextShaper
 
     [ThreadStatic]
     private static ThreadDesignUnitShapingCache? t_designUnitShapingCache;
+
+    [ThreadStatic]
+    private static ShapingBuffer? t_cachedShapingScratch;
+
+    private static readonly TextShapingOptions s_defaultLtrOptions = new()
+    {
+        Direction = ShapingDirection.LeftToRight
+    };
+
+    /// <summary>
+    /// Returns a cached design-unit <see cref="ShapingGlyph"/> array for the specified
+    /// <paramref name="text"/> and <paramref name="font"/> (including large paragraphs up to
+    /// 65,536 chars via a bounded 4-slot LRU) without allocating a caller-side buffer on hits.
+    /// Callers must treat the returned array as immutable.
+    /// </summary>
+    public static ShapingGlyph[] ShapeDesignUnitsCached(
+        string text,
+        TtfFont font,
+        TextShapingOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        ArgumentNullException.ThrowIfNull(font);
+        if (text.Length == 0)
+        {
+            return [];
+        }
+
+        TextShapingOptions effectiveOptions = options ?? s_defaultLtrOptions;
+        bool canCacheSmall = text.Length <= 512
+            && !font.HasActiveFontVariations
+            && ReferenceEquals(effectiveOptions.Features, TextShapingOptions.DefaultFeatures)
+            && effectiveOptions.RangedFeatures.IsEmpty
+            && effectiveOptions.BaseFeatures is null
+            && (effectiveOptions.ExplicitFeatureTags is null || effectiveOptions.ExplicitFeatureTags.Count == 0);
+        bool canCacheLarge = !canCacheSmall
+            && text.Length <= 65536
+            && !font.HasActiveFontVariations
+            && ReferenceEquals(effectiveOptions.Features, TextShapingOptions.DefaultFeatures)
+            && effectiveOptions.RangedFeatures.IsEmpty
+            && effectiveOptions.BaseFeatures is null
+            && (effectiveOptions.ExplicitFeatureTags is null || effectiveOptions.ExplicitFeatureTags.Count == 0);
+
+        if (canCacheSmall || canCacheLarge)
+        {
+            ThreadDesignUnitShapingCache cache = t_designUnitShapingCache ??= new ThreadDesignUnitShapingCache();
+            var key = new DesignUnitShapingCacheKey(text, font, effectiveOptions);
+            if (canCacheSmall ? cache.TryGet(in key, out ShapingGlyph[] cached) : cache.TryGetLarge(in key, out cached))
+            {
+                return cached;
+            }
+
+            ShapingBuffer scratch = t_cachedShapingScratch ??= new ShapingBuffer();
+            scratch.Clear();
+            if (!PlainAsciiFastShaper.TryShape(text.AsSpan(), font, effectiveOptions, scratch))
+            {
+                ShapeDesignUnitsCore(text, font, effectiveOptions, scratch);
+            }
+
+            ShapingGlyph[] copy = scratch.Count == 0 ? [] : scratch.Glyphs.ToArray();
+            if (canCacheSmall)
+            {
+                cache.Insert(in key, copy);
+            }
+            else
+            {
+                cache.InsertLarge(in key, copy);
+            }
+
+            return copy;
+        }
+
+        ShapingBuffer fallback = t_cachedShapingScratch ??= new ShapingBuffer();
+        fallback.Clear();
+        if (!PlainAsciiFastShaper.TryShape(text.AsSpan(), font, effectiveOptions, fallback))
+        {
+            ShapeDesignUnitsCore(text, font, effectiveOptions, fallback);
+        }
+
+        return fallback.Count == 0 ? [] : fallback.Glyphs.ToArray();
+    }
+
+    /// <summary>
+    /// Zero-copy transient variant of <see cref="ShapeDesignUnitsCached"/> for synchronous callers:
+    /// hits the small/large caches with zero allocation, and for uncached large strings returns the
+    /// thread-local scratch span directly without allocating a new <see cref="ShapingGlyph"/> array.
+    /// </summary>
+    public static ReadOnlySpan<ShapingGlyph> ShapeDesignUnitsTransient(
+        string text,
+        TtfFont font,
+        TextShapingOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        ArgumentNullException.ThrowIfNull(font);
+        if (text.Length == 0)
+        {
+            return [];
+        }
+
+        if (text.Length <= 512)
+        {
+            return ShapeDesignUnitsCached(text, font, options);
+        }
+
+        TextShapingOptions effectiveOptions = options ?? s_defaultLtrOptions;
+        bool canCacheLarge = text.Length <= 65536
+            && !font.HasActiveFontVariations
+            && ReferenceEquals(effectiveOptions.Features, TextShapingOptions.DefaultFeatures)
+            && effectiveOptions.RangedFeatures.IsEmpty
+            && effectiveOptions.BaseFeatures is null
+            && (effectiveOptions.ExplicitFeatureTags is null || effectiveOptions.ExplicitFeatureTags.Count == 0);
+        if (canCacheLarge)
+        {
+            ThreadDesignUnitShapingCache cache = t_designUnitShapingCache ??= new ThreadDesignUnitShapingCache();
+            var key = new DesignUnitShapingCacheKey(text, font, effectiveOptions);
+            if (cache.TryGetLarge(in key, out ShapingGlyph[] cached))
+            {
+                return cached;
+            }
+        }
+
+        ShapingBuffer scratch = t_cachedShapingScratch ??= new ShapingBuffer();
+        scratch.Clear();
+        if (!PlainAsciiFastShaper.TryShape(text.AsSpan(), font, effectiveOptions, scratch))
+        {
+            ShapeDesignUnitsCore(text, font, effectiveOptions, scratch);
+        }
+
+        return scratch.Glyphs;
+    }
+
+    /// <summary>
+    /// Shapes and caches a prefix slice of a large string keyed by span equality (zero substring
+    /// allocation on cache hits when edits happen past the visible prefix).
+    /// </summary>
+    public static ReadOnlySpan<ShapingGlyph> ShapeDesignUnitsSliceCached(
+        ReadOnlySpan<char> slice,
+        TtfFont font)
+    {
+        ArgumentNullException.ThrowIfNull(font);
+        if (slice.IsEmpty)
+        {
+            return [];
+        }
+
+        ThreadDesignUnitShapingCache cache = t_designUnitShapingCache ??= new ThreadDesignUnitShapingCache();
+        if (!font.HasActiveFontVariations && cache.TryGetSlice(slice, font, out ShapingGlyph[] cached))
+        {
+            return cached;
+        }
+
+        string owned = slice.ToString();
+        ShapingBuffer scratch = t_cachedShapingScratch ??= new ShapingBuffer();
+        scratch.Clear();
+        if (!PlainAsciiFastShaper.TryShape(slice, font, s_defaultLtrOptions, scratch))
+        {
+            ShapeDesignUnitsCore(owned, font, s_defaultLtrOptions, scratch);
+        }
+
+        ShapingGlyph[] copy = scratch.Count == 0 ? [] : scratch.Glyphs.ToArray();
+        if (!font.HasActiveFontVariations)
+        {
+            cache.InsertSlice(owned, font, copy);
+        }
+
+        return copy;
+    }
 
     internal static void ShapeDesignUnits(
         string text,
@@ -591,15 +812,14 @@ public static class OpenTypeTextShaper
             return;
         }
 
-        bool canCache = preContext.IsEmpty
+        bool canCacheBase = preContext.IsEmpty
             && postContext.IsEmpty
-            && text.Length <= 512
             && !font.HasActiveFontVariations
             && ReferenceEquals(options.Features, TextShapingOptions.DefaultFeatures)
             && options.RangedFeatures.IsEmpty
             && options.BaseFeatures is null
             && (options.ExplicitFeatureTags is null || options.ExplicitFeatureTags.Count == 0);
-        if (canCache)
+        if (canCacheBase && text.Length <= 512)
         {
             ThreadDesignUnitShapingCache cache = t_designUnitShapingCache ??= new ThreadDesignUnitShapingCache();
             var key = new DesignUnitShapingCacheKey(text, font, options);
@@ -612,6 +832,22 @@ public static class OpenTypeTextShaper
             ShapeDesignUnitsCore(text, font, options, destination, preContext, postContext);
             ShapingGlyph[] copy = destination.Count == 0 ? [] : destination.Glyphs.ToArray();
             cache.Insert(in key, copy);
+            return;
+        }
+
+        if (canCacheBase && text.Length <= 65536)
+        {
+            ThreadDesignUnitShapingCache cache = t_designUnitShapingCache ??= new ThreadDesignUnitShapingCache();
+            var key = new DesignUnitShapingCacheKey(text, font, options);
+            if (cache.TryGetLarge(in key, out ShapingGlyph[] cached))
+            {
+                destination.Append(cached);
+                return;
+            }
+
+            ShapeDesignUnitsCore(text, font, options, destination, preContext, postContext);
+            ShapingGlyph[] copy = destination.Count == 0 ? [] : destination.Glyphs.ToArray();
+            cache.InsertLarge(in key, copy);
             return;
         }
 
@@ -5110,7 +5346,7 @@ public static class OpenTypeTextShaper
 
     private sealed class GlyphSubstitutionBuffer : IGlyphIndexList, IDisposable
     {
-        private const int MaximumPooledGlyphRecords = 4096;
+        private const int MaximumPooledGlyphRecords = 131072;
         private const int MaximumPooledGlyphListsPerThread = 4;
 
         [ThreadStatic]

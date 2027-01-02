@@ -25441,6 +25441,18 @@
       "file": "src/ProGPU.Text/OpenTypeTextShaper.cs",
       "pattern": "private readonly struct DesignUnitShapingCacheKey",
       "law": "ProGpuLean.Src.ProGPUText.Root.open_type_design_unit_cache_admissibility_and_bound"
+    },
+    {
+      "id": "src.pro_gpu_text.open_type_slice_cache_and_pool_cap",
+      "file": "src/ProGPU.Text/OpenTypeTextShaper.cs",
+      "pattern": "public static ReadOnlySpan<ShapingGlyph> ShapeDesignUnitsSliceCached\\(",
+      "law": "ProGpuLean.Src.ProGPUText.Root.open_type_large_slice_cache_and_ascii_wrap_sound"
+    },
+    {
+      "id": "src.pro_gpu_text.single_pass_ascii_word_wrap",
+      "file": "src/ProGPU.Text/TextLayout.cs",
+      "pattern": "private bool TryGenerateSingleLineAsciiLayout\\(\\)",
+      "law": "ProGpuLean.Src.ProGPUText.Root.open_type_large_slice_cache_and_ascii_wrap_sound"
     }
   ]
 }
