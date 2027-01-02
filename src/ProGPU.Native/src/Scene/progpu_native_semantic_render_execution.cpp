@@ -8266,13 +8266,6 @@ progpu_native_status render_scene(
                 reusable_level_grid.reset(
                     layer ? engine->semantic_layer_slots[active_target_layer].width : frame->width,
                     layer ? engine->semantic_layer_slots[active_target_layer].height : frame->height);
-                span_levels.resize(span_draws.size());
-                for (std::size_t index = 0U; index < span_draws.size(); ++index) {
-                    auto& draw = span_draws[index];
-                    const auto* bounds = draw.bounded ? &draw.bounds : nullptr;
-                    span_levels[index] = reusable_level_grid.level_of(bounds, draw.key);
-                    reusable_level_grid.add(bounds, span_levels[index], draw.key);
-                }
                 const bool can_ui_batch = recording_span &&
                     compiled.batched_ui_batch_buffer != nullptr &&
                     !compiled.solid_box_instances.empty() &&
@@ -8331,6 +8324,21 @@ progpu_native_status render_scene(
                     }
                     return false;
                 };
+                // The boxes of the UI batch go with the glyphs of their level, before the
+                // other boxes of it, though both have one batch key. So they get a level
+                // key of their own: where they touch, the later one is a level above.
+                constexpr std::uint32_t ui_batch_level_key = 0x10000000U;
+                span_levels.resize(span_draws.size());
+                for (std::size_t index = 0U; index < span_draws.size(); ++index) {
+                    const auto& draw = span_draws[index];
+                    const auto* bounds = draw.bounded ? &draw.bounds : nullptr;
+                    const bool ui_box = can_ui_batch && draw.kind == pending_draw_kind::solid_box &&
+                        run_at(draw.state).mask_resource_index == PROGPU_NATIVE_SCENE_NO_INDEX &&
+                        ui_batch_eligible(draw);
+                    const std::uint32_t level_key = ui_box ? (draw.key | ui_batch_level_key) : draw.key;
+                    span_levels[index] = reusable_level_grid.level_of(bounds, level_key);
+                    reusable_level_grid.add(bounds, span_levels[index], level_key);
+                }
                 // Batches of one level touch no common pixel, so they may go in any
                 // order: by level, then the 9 primary families, then draws that bind
                 // their own resources (images, painted runs), each in drawing order.

@@ -101,9 +101,21 @@ fn glyph(shape: u32, scale: f32, phase: f32, x: f32, y: f32) -> Glyph {
 /// A scene of glyph runs, one glyph resource for each run: with `keyed` the resources are key
 /// tables, without it they carry the outlines and their segments.
 unsafe fn scene(scene_id: u64, generation: u64, runs: &[Vec<Glyph>], keyed: bool) -> Vec<u8> {
+    scene_over(scene_id, generation, runs, keyed, |_| {})
+}
+
+/// The scene of `scene` with the runs over what `below` adds first.
+unsafe fn scene_over(
+    scene_id: u64,
+    generation: u64,
+    runs: &[Vec<Glyph>],
+    keyed: bool,
+    below: impl FnOnce(*mut progpu_native_scene_builder),
+) -> Vec<u8> {
     let builder = progpu_native_scene_builder_create(scene_id, generation);
     assert!(!builder.is_null());
     assert_eq!(1, progpu_native_scene_builder_clear_target(builder, progpu_native_color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }));
+    below(builder);
     let all_segments = segments();
     for (run_index, run) in runs.iter().enumerate() {
         let mut resource = 0u32;
@@ -391,5 +403,51 @@ fn a_frame_draws_only_keys_the_engine_holds() {
         let (status, _, inline) = render(&gpu, 41, 4);
         assert_eq!(PROGPU_NATIVE_STATUS_SUCCESS, status);
         assert!(inline == pixels, "the outlines in the frame draw what the keys drew");
+    }
+}
+
+/// A box of one color under a scale about the origin, drawn from its own brush.
+unsafe fn add_box(builder: *mut progpu_native_scene_builder, place: [f32; 4], corner_radius: f32, scale: f32, color: progpu_native_color) {
+    let mut primitive: progpu_native_analytic_primitive = std::mem::zeroed();
+    primitive.kind = if corner_radius > 0.0 { PROGPU_NATIVE_PRIMITIVE_ROUNDED_RECTANGLE } else { PROGPU_NATIVE_PRIMITIVE_RECTANGLE } as u32;
+    [primitive.x, primitive.y, primitive.width, primitive.height] = place;
+    primitive.corner_radius = corner_radius;
+    primitive.color = progpu_native_color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 };
+    primitive.transform.m11 = scale;
+    primitive.transform.m22 = scale;
+    let mut brush = 0u32;
+    assert_eq!(1, progpu_native_scene_builder_add_solid_brush(builder, color, 1.0, &mut brush));
+    let bounds = progpu_native_image_rect { x: place[0] * scale, y: place[1] * scale, width: place[2] * scale, height: place[3] * scale };
+    assert_eq!(
+        1,
+        progpu_native_scene_builder_draw_analytic(builder, &primitive, 1, &brush, 1, bounds, PROGPU_NATIVE_SCENE_NO_INDEX as u32),
+        "draw_analytic: error {}",
+        progpu_native_scene_builder_last_error(builder)
+    );
+}
+
+/// The plain boxes of a scaled scene go with its glyphs in one batch and the rounded ones do not:
+/// a plain box over a rounded one stays over it.
+#[test]
+fn boxes_keep_their_order_in_a_scaled_scene_with_text() {
+    let Some(gpu) = common::Gpu::new() else { return };
+    let (red, white) = (progpu_native_color { r: 1.0, g: 0.0, b: 0.0, a: 1.0 }, progpu_native_color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 });
+    // SAFETY: the calls of the C ABIs with the handles of the device.
+    unsafe {
+        for (generation, scale) in (1..).zip([1.0f32, 0.96, 1.25]) {
+            let stream = scene_over(51, generation, &[vec![glyph(0, 1.0, 0.0, 70.0, 20.0)]], false, |builder| {
+                add_box(builder, [4.0, 4.0, 40.0, 36.0], 8.0, scale, red);
+                add_box(builder, [12.0, 12.0, 24.0, 20.0], 0.0, scale, white);
+            });
+            assert_eq!(PROGPU_NATIVE_STATUS_SUCCESS, update(&gpu, &stream));
+            let (status, _, pixels) = render(&gpu, 51, generation);
+            assert_eq!(PROGPU_NATIVE_STATUS_SUCCESS, status);
+            let at = |x: f32, y: f32| {
+                let index = (((y * scale) as u32 * WIDTH + (x * scale) as u32) * 4) as usize;
+                [pixels[index], pixels[index + 1], pixels[index + 2]]
+            };
+            assert_eq!([255, 0, 0], at(8.0, 22.0), "the rounded box at {scale}");
+            assert_eq!([255, 255, 255], at(24.0, 22.0), "the box over the rounded one at {scale}");
+        }
     }
 }
