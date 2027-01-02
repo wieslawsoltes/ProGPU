@@ -58,6 +58,40 @@ public sealed class FerroSceneWriter : IDisposable
     }
 
     /// <summary>
+    /// Returns a read-only view of the encoded command body bytes (excluding the 16-byte <c>'FHS1'</c> header)
+    /// for zero-parse caching and splicing into another <see cref="FerroSceneWriter"/> via <see cref="AppendRawCommands"/>.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ReadOnlySpan<byte> GetCommandBodySpan()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return _buffer.AsSpan(HeaderSize, _position - HeaderSize);
+    }
+
+    /// <summary>
+    /// Splices pre-encoded, 4-byte-aligned <c>'FHS1'</c> command body bytes directly into this writer
+    /// with a single bulk copy and zero re-encoding.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void AppendRawCommands(ReadOnlySpan<byte> rawCommands, uint commandCount)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (rawCommands.IsEmpty || commandCount == 0u)
+        {
+            return;
+        }
+        if ((rawCommands.Length & 3) != 0)
+        {
+            throw new ArgumentException("Raw FHS1 command bytes must be 4-byte aligned.", nameof(rawCommands));
+        }
+
+        EnsureCapacity(rawCommands.Length);
+        rawCommands.CopyTo(_buffer.AsSpan(_position, rawCommands.Length));
+        _position += rawCommands.Length;
+        _opCount += commandCount;
+    }
+
+    /// <summary>
     /// Submits all encoded commands to <paramref name="target"/> in a single native call, then resets the writer.
     /// </summary>
     public unsafe void Flush(FerroCompositor compositor, FerroRenderTarget target)
@@ -406,6 +440,211 @@ public sealed class FerroSceneWriter : IDisposable
     public void ClearClipGeometry(uint visualId)
         => SetClipGeometry(visualId, FerroHostConstants.HandleNull);
 
+    /// <summary>
+    /// Encodes a batched visual property update (<see cref="FerroHostSceneOp.VisualUpdateBatch"/>, <c>0x15</c>),
+    /// collapsing multiple property setters into a single 4-byte command header and single compositor lookup.
+    /// </summary>
+    public void UpdateVisualBatch(
+        uint visualId,
+        FerroHostVisualUpdateMask mask,
+        float x = 0f, float y = 0f, float width = 0f, float height = 0f,
+        float m11 = 1f, float m12 = 0f, float m21 = 0f, float m22 = 1f, float m31 = 0f, float m32 = 0f,
+        float opacity = 1f,
+        bool visible = true,
+        bool hasClipRect = false, float clipX = 0f, float clipY = 0f, float clipW = 0f, float clipH = 0f, float clipRx = 0f, float clipRy = 0f,
+        uint solidRgba8 = 0u,
+        ulong userTag = 0UL,
+        bool hitTestVisible = true,
+        ulong clipGeometryHandle = 0UL,
+        float blurRadius = 0f,
+        float shadowDx = 0f, float shadowDy = 0f, float shadowBlur = 0f, uint shadowRgba8 = 0u,
+        ulong displayListHandle = 0UL)
+    {
+        if (mask == FerroHostVisualUpdateMask.None)
+        {
+            return;
+        }
+
+        int payloadLen = 8;
+        if ((mask & FerroHostVisualUpdateMask.Bounds) != 0) payloadLen += 16;
+        if ((mask & FerroHostVisualUpdateMask.Transform) != 0) payloadLen += 24;
+        if ((mask & FerroHostVisualUpdateMask.Opacity) != 0) payloadLen += 4;
+        if ((mask & FerroHostVisualUpdateMask.Visible) != 0) payloadLen += 4;
+        if ((mask & FerroHostVisualUpdateMask.ClipRect) != 0) payloadLen += 28;
+        if ((mask & FerroHostVisualUpdateMask.SolidColor) != 0) payloadLen += 4;
+        if ((mask & FerroHostVisualUpdateMask.Tag) != 0) payloadLen += 8;
+        if ((mask & FerroHostVisualUpdateMask.HitTestVisible) != 0) payloadLen += 4;
+        if ((mask & FerroHostVisualUpdateMask.ClipGeometry) != 0) payloadLen += 8;
+        if ((mask & FerroHostVisualUpdateMask.BlurEffect) != 0) payloadLen += 4;
+        if ((mask & FerroHostVisualUpdateMask.DropShadow) != 0) payloadLen += 16;
+        if ((mask & FerroHostVisualUpdateMask.DisplayList) != 0) payloadLen += 8;
+
+        int p = BeginFixedCommand(FerroHostSceneOp.VisualUpdateBatch, payloadLen);
+        WriteU32(p, visualId);
+        WriteU32(p + 4, (uint)mask);
+        int cursor = p + 8;
+
+        if ((mask & FerroHostVisualUpdateMask.Bounds) != 0)
+        {
+            WriteF32(cursor, x);
+            WriteF32(cursor + 4, y);
+            WriteF32(cursor + 8, width);
+            WriteF32(cursor + 12, height);
+            cursor += 16;
+        }
+        if ((mask & FerroHostVisualUpdateMask.Transform) != 0)
+        {
+            WriteF32(cursor, m11);
+            WriteF32(cursor + 4, m12);
+            WriteF32(cursor + 8, m21);
+            WriteF32(cursor + 12, m22);
+            WriteF32(cursor + 16, m31);
+            WriteF32(cursor + 20, m32);
+            cursor += 24;
+        }
+        if ((mask & FerroHostVisualUpdateMask.Opacity) != 0)
+        {
+            WriteF32(cursor, opacity);
+            cursor += 4;
+        }
+        if ((mask & FerroHostVisualUpdateMask.Visible) != 0)
+        {
+            WriteU32(cursor, visible ? 1u : 0u);
+            cursor += 4;
+        }
+        if ((mask & FerroHostVisualUpdateMask.ClipRect) != 0)
+        {
+            WriteU32(cursor, hasClipRect ? 1u : 0u);
+            WriteF32(cursor + 4, clipX);
+            WriteF32(cursor + 8, clipY);
+            WriteF32(cursor + 12, clipW);
+            WriteF32(cursor + 16, clipH);
+            WriteF32(cursor + 20, clipRx);
+            WriteF32(cursor + 24, clipRy);
+            cursor += 28;
+        }
+        if ((mask & FerroHostVisualUpdateMask.SolidColor) != 0)
+        {
+            WriteU32(cursor, solidRgba8);
+            cursor += 4;
+        }
+        if ((mask & FerroHostVisualUpdateMask.Tag) != 0)
+        {
+            WriteU64(cursor, userTag);
+            cursor += 8;
+        }
+        if ((mask & FerroHostVisualUpdateMask.HitTestVisible) != 0)
+        {
+            WriteU32(cursor, hitTestVisible ? 1u : 0u);
+            cursor += 4;
+        }
+        if ((mask & FerroHostVisualUpdateMask.ClipGeometry) != 0)
+        {
+            WriteU64(cursor, clipGeometryHandle);
+            cursor += 8;
+        }
+        if ((mask & FerroHostVisualUpdateMask.BlurEffect) != 0)
+        {
+            WriteF32(cursor, blurRadius);
+            cursor += 4;
+        }
+        if ((mask & FerroHostVisualUpdateMask.DropShadow) != 0)
+        {
+            WriteF32(cursor, shadowDx);
+            WriteF32(cursor + 4, shadowDy);
+            WriteF32(cursor + 8, shadowBlur);
+            WriteU32(cursor + 12, shadowRgba8);
+            cursor += 16;
+        }
+        if ((mask & FerroHostVisualUpdateMask.DisplayList) != 0)
+        {
+            WriteU64(cursor, displayListHandle);
+        }
+    }
+
+    /// <summary>
+    /// Replaces a parent visual's entire child list in a single atomic command (<see cref="FerroHostSceneOp.VisualSetChildren"/>, <c>0x17</c>).
+    /// </summary>
+    public void SetChildren(uint parentId, ReadOnlySpan<FerroHostChildOrder> children)
+    {
+        int rawBytes = checked(children.Length * 8);
+        int payloadLen = checked(8 + rawBytes);
+        int p = BeginVariableCommand(FerroHostSceneOp.VisualSetChildren, payloadLen, out _);
+        WriteU32(p, parentId);
+        WriteU32(p + 4, (uint)children.Length);
+        if (children.IsEmpty)
+        {
+            return;
+        }
+        if (BitConverter.IsLittleEndian)
+        {
+            MemoryMarshal.AsBytes(children).CopyTo(_buffer.AsSpan(p + 8, rawBytes));
+        }
+        else
+        {
+            int cursor = p + 8;
+            for (int i = 0; i < children.Length; i++)
+            {
+                WriteU32(cursor, children[i].ChildId);
+                WriteI32(cursor + 4, children[i].ZIndex);
+                cursor += 8;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Replaces a parent visual's child list using sequential z-indices <c>0..childIds.Length-1</c>.
+    /// </summary>
+    public void SetChildren(uint parentId, ReadOnlySpan<uint> childIds)
+    {
+        int payloadLen = checked(8 + childIds.Length * 8);
+        int p = BeginVariableCommand(FerroHostSceneOp.VisualSetChildren, payloadLen, out _);
+        WriteU32(p, parentId);
+        WriteU32(p + 4, (uint)childIds.Length);
+        int cursor = p + 8;
+        for (int i = 0; i < childIds.Length; i++)
+        {
+            WriteU32(cursor, childIds[i]);
+            WriteI32(cursor + 4, i);
+            cursor += 8;
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void SetDisplayList(uint visualId, ulong displayListHandle)
+    {
+        int p = BeginFixedCommand(FerroHostSceneOp.VisualSetDisplayList, 12);
+        WriteU32(p, visualId);
+        WriteU64(p + 4, displayListHandle);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void SetDisplayList(uint visualId, FerroDisplayList? displayList)
+        => SetDisplayList(visualId, displayList?.Handle ?? FerroHostConstants.HandleNull);
+
+    /// <summary>
+    /// Hints a hardware pixel-blit scroll shift for a clipped viewport visual (<see cref="FerroHostSceneOp.VisualScrollOffset"/>, <c>0x19</c>).
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void ScrollOffset(
+        uint visualId,
+        float dx,
+        float dy,
+        float clipX,
+        float clipY,
+        float clipWidth,
+        float clipHeight)
+    {
+        int p = BeginFixedCommand(FerroHostSceneOp.VisualScrollOffset, 28);
+        WriteU32(p, visualId);
+        WriteF32(p + 4, dx);
+        WriteF32(p + 8, dy);
+        WriteF32(p + 12, clipX);
+        WriteF32(p + 16, clipY);
+        WriteF32(p + 20, clipWidth);
+        WriteF32(p + 24, clipHeight);
+    }
+
     // ========================================================================
     // Immediate / Draw-List 2D Ops (0x30..0x45)
     // ========================================================================
@@ -543,7 +782,7 @@ public sealed class FerroSceneWriter : IDisposable
 
     /// <summary>
     /// Encodes UTF-16 <paramref name="text"/> and optional <paramref name="family"/> directly as UTF-8
-    /// into the command ring with zero heap allocations.
+    /// into the command ring with zero heap allocations (single-pass for compact strings).
     /// </summary>
     public void DrawText(
         float x,
@@ -556,35 +795,75 @@ public sealed class FerroSceneWriter : IDisposable
         uint weight = 400u,
         uint slant = 0u)
     {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (family.Length + text.Length <= 20_000)
+        {
+            int maxFam = family.IsEmpty ? 0 : Encoding.UTF8.GetMaxByteCount(family.Length);
+            int maxTxt = text.IsEmpty ? 0 : Encoding.UTF8.GetMaxByteCount(text.Length);
+            int worstTotal = 4 + 36 + maxFam + maxTxt + 4;
+            EnsureCapacity(worstTotal);
+
+            int start = _position;
+            int p = start + 4;
+            int cursor = p + 36;
+            int famBytes = family.IsEmpty ? 0 : Encoding.UTF8.GetBytes(family, _buffer.AsSpan(cursor, maxFam));
+            cursor += famBytes;
+            int txtBytes = text.IsEmpty ? 0 : Encoding.UTF8.GetBytes(text, _buffer.AsSpan(cursor, maxTxt));
+            cursor += txtBytes;
+
+            int payloadLen = 36 + famBytes + txtBytes;
+            int paddedPayload = (payloadLen + 3) & ~3;
+            int padBytes = paddedPayload - payloadLen;
+            if (padBytes > 0)
+            {
+                _buffer.AsSpan(cursor, padBytes).Clear();
+            }
+
+            int totalBytes = 4 + paddedPayload;
+            WriteU32(start, (uint)FerroHostSceneOp.DrawTextUtf8 | ((uint)(totalBytes >> 2) << 16));
+            WriteF32(p, x);
+            WriteF32(p + 4, y);
+            WriteF32(p + 8, maxWidth);
+            WriteF32(p + 12, fontSize);
+            WriteU32(p + 16, rgba8);
+            WriteU32(p + 20, weight);
+            WriteU32(p + 24, slant);
+            WriteU32(p + 28, (uint)famBytes);
+            WriteU32(p + 32, (uint)txtBytes);
+            _position = start + totalBytes;
+            _opCount++;
+            return;
+        }
+
         int familyBytes = family.IsEmpty ? 0 : Encoding.UTF8.GetByteCount(family);
         int textBytes = text.IsEmpty ? 0 : Encoding.UTF8.GetByteCount(text);
-        int payloadLen = checked(36 + familyBytes + textBytes);
-        int p = BeginVariableCommand(FerroHostSceneOp.DrawTextUtf8, payloadLen, out int padBytes);
+        int extPayloadLen = checked(36 + familyBytes + textBytes);
+        int ep = BeginVariableCommand(FerroHostSceneOp.DrawTextUtf8, extPayloadLen, out int extPadBytes);
 
-        WriteF32(p, x);
-        WriteF32(p + 4, y);
-        WriteF32(p + 8, maxWidth);
-        WriteF32(p + 12, fontSize);
-        WriteU32(p + 16, rgba8);
-        WriteU32(p + 20, weight);
-        WriteU32(p + 24, slant);
-        WriteU32(p + 28, (uint)familyBytes);
-        WriteU32(p + 32, (uint)textBytes);
+        WriteF32(ep, x);
+        WriteF32(ep + 4, y);
+        WriteF32(ep + 8, maxWidth);
+        WriteF32(ep + 12, fontSize);
+        WriteU32(ep + 16, rgba8);
+        WriteU32(ep + 20, weight);
+        WriteU32(ep + 24, slant);
+        WriteU32(ep + 28, (uint)familyBytes);
+        WriteU32(ep + 32, (uint)textBytes);
 
-        int cursor = p + 36;
+        int eCursor = ep + 36;
         if (familyBytes > 0)
         {
-            Encoding.UTF8.GetBytes(family, _buffer.AsSpan(cursor, familyBytes));
-            cursor += familyBytes;
+            Encoding.UTF8.GetBytes(family, _buffer.AsSpan(eCursor, familyBytes));
+            eCursor += familyBytes;
         }
         if (textBytes > 0)
         {
-            Encoding.UTF8.GetBytes(text, _buffer.AsSpan(cursor, textBytes));
-            cursor += textBytes;
+            Encoding.UTF8.GetBytes(text, _buffer.AsSpan(eCursor, textBytes));
+            eCursor += textBytes;
         }
-        if (padBytes > 0)
+        if (extPadBytes > 0)
         {
-            _buffer.AsSpan(cursor, padBytes).Clear();
+            _buffer.AsSpan(eCursor, extPadBytes).Clear();
         }
     }
 
@@ -677,14 +956,7 @@ public sealed class FerroSceneWriter : IDisposable
         WriteF32(p + 32, x1);
         WriteF32(p + 36, y1);
         WriteU32(p + 40, (uint)stops.Length);
-
-        int cursor = p + 44;
-        for (int i = 0; i < stops.Length; i++)
-        {
-            WriteF32(cursor, stops[i].Offset);
-            WriteU32(cursor + 4, stops[i].Rgba8);
-            cursor += 8;
-        }
+        WriteGradientStops(p + 44, stops);
     }
 
     /// <summary>
@@ -894,19 +1166,108 @@ public sealed class FerroSceneWriter : IDisposable
         WriteU32(p + 12, (uint)pointCount);
 
         ReadOnlySpan<float> coords = pointsXy[..coordCount];
-        if (BitConverter.IsLittleEndian)
+        WriteFloats(p + 16, coords);
+    }
+
+    /// <summary>
+    /// Encodes an inline vector path (fill and/or stroke) directly into the ring (<see cref="FerroHostSceneOp.DrawPathInline"/>, <c>0x5D</c>)
+    /// without allocating a synchronous native <see cref="FerroGeometry"/> handle.
+    /// </summary>
+    public void DrawPathInline(
+        ReadOnlySpan<FerroHostPathVerb> verbs,
+        ReadOnlySpan<float> coords,
+        uint fillRgba8 = 0u,
+        uint strokeRgba8 = 0u,
+        float strokeWidth = 0f,
+        FerroHostFillRule fillRule = FerroHostFillRule.NonZero,
+        FerroHostLineCap cap = FerroHostLineCap.Flat,
+        FerroHostLineJoin join = FerroHostLineJoin.Miter,
+        float miterLimit = 10f)
+    {
+        if (verbs.IsEmpty || (fillRgba8 == 0u && (strokeRgba8 == 0u || strokeWidth <= 0f)))
         {
-            MemoryMarshal.AsBytes(coords).CopyTo(_buffer.AsSpan(p + 16, coordBytes));
+            return;
         }
-        else
+
+        uint flags = (fillRule == FerroHostFillRule.NonZero ? 1u : 0u)
+            | (((uint)cap & 3u) << 1)
+            | (((uint)join & 3u) << 3);
+        EncodePathInlineCore(verbs, coords, fillRgba8, strokeRgba8, strokeWidth, flags, miterLimit);
+    }
+
+    /// <summary>
+    /// Encodes an inline path geometry clip directly into the ring (<see cref="FerroHostSceneOp.DrawPathInline"/>, <c>0x5D</c>
+    /// with clip bit 5 set), avoiding synchronous <c>CreatePathGeometry</c> P/Invokes for arbitrary clip regions.
+    /// Pair with <see cref="Pop"/>.
+    /// </summary>
+    public void PushClipPathInline(
+        ReadOnlySpan<FerroHostPathVerb> verbs,
+        ReadOnlySpan<float> coords,
+        FerroHostFillRule fillRule = FerroHostFillRule.NonZero)
+    {
+        if (verbs.IsEmpty)
         {
-            int cursor = p + 16;
-            for (int i = 0; i < coordCount; i++)
-            {
-                WriteF32(cursor, coords[i]);
-                cursor += 4;
-            }
+            return;
         }
+
+        uint flags = (fillRule == FerroHostFillRule.NonZero ? 1u : 0u) | 32u;
+        EncodePathInlineCore(verbs, coords, 0u, 0u, 0f, flags, 10f);
+    }
+
+    private void EncodePathInlineCore(
+        ReadOnlySpan<FerroHostPathVerb> verbs,
+        ReadOnlySpan<float> coords,
+        uint fillRgba8,
+        uint strokeRgba8,
+        float strokeWidth,
+        uint flags,
+        float miterLimit)
+    {
+        int verbBytes = verbs.Length;
+        int verbPadded = (verbBytes + 3) & ~3;
+        int coordBytes = checked(coords.Length * 4);
+        int payloadLen = checked(28 + verbPadded + coordBytes);
+        int p = BeginVariableCommand(FerroHostSceneOp.DrawPathInline, payloadLen, out _);
+
+        WriteU32(p, fillRgba8);
+        WriteU32(p + 4, strokeRgba8);
+        WriteF32(p + 8, strokeWidth);
+        WriteU32(p + 12, flags);
+        WriteF32(p + 16, miterLimit);
+        WriteU32(p + 20, (uint)verbBytes);
+        WriteU32(p + 24, (uint)coords.Length);
+
+        int cursor = p + 28;
+        MemoryMarshal.AsBytes(verbs).CopyTo(_buffer.AsSpan(cursor, verbBytes));
+        cursor += verbBytes;
+        int pad = verbPadded - verbBytes;
+        if (pad > 0)
+        {
+            _buffer.AsSpan(cursor, pad).Clear();
+            cursor += pad;
+        }
+        WriteFloats(cursor, coords);
+    }
+
+    /// <summary>
+    /// Draws a compiled immutable <see cref="FerroDisplayList"/> inside the current draw list
+    /// (<see cref="FerroHostSceneOp.DrawDisplayList"/>, <c>0x5E</c>).
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void DrawDisplayList(ulong displayListHandle, float tx = 0f, float ty = 0f, float opacity = 1f)
+    {
+        int p = BeginFixedCommand(FerroHostSceneOp.DrawDisplayList, 20);
+        WriteU64(p, displayListHandle);
+        WriteF32(p + 8, tx);
+        WriteF32(p + 12, ty);
+        WriteF32(p + 16, opacity);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void DrawDisplayList(FerroDisplayList displayList, float tx = 0f, float ty = 0f, float opacity = 1f)
+    {
+        ArgumentNullException.ThrowIfNull(displayList);
+        DrawDisplayList(displayList.Handle, tx, ty, opacity);
     }
 
     public void DrawRadialGradientRect(
@@ -942,14 +1303,7 @@ public sealed class FerroSceneWriter : IDisposable
         WriteF32(p + 44, radiusY);
         WriteU32(p + 48, (uint)spread);
         WriteU32(p + 52, (uint)stops.Length);
-
-        int cursor = p + 56;
-        for (int i = 0; i < stops.Length; i++)
-        {
-            WriteF32(cursor, stops[i].Offset);
-            WriteU32(cursor + 4, stops[i].Rgba8);
-            cursor += 8;
-        }
+        WriteGradientStops(p + 56, stops);
     }
 
     public void DrawLinearGradientGeometry(
@@ -974,14 +1328,7 @@ public sealed class FerroSceneWriter : IDisposable
         WriteF32(p + 32, 0f);
         WriteF32(p + 36, 0f);
         WriteU32(p + 40, (uint)stops.Length);
-
-        int cursor = p + 44;
-        for (int i = 0; i < stops.Length; i++)
-        {
-            WriteF32(cursor, stops[i].Offset);
-            WriteU32(cursor + 4, stops[i].Rgba8);
-            cursor += 8;
-        }
+        WriteGradientStops(p + 44, stops);
     }
 
     public void DrawRadialGradientGeometry(
@@ -1008,14 +1355,7 @@ public sealed class FerroSceneWriter : IDisposable
         WriteF32(p + 32, radiusX);
         WriteF32(p + 36, radiusY);
         WriteU32(p + 40, (uint)stops.Length);
-
-        int cursor = p + 44;
-        for (int i = 0; i < stops.Length; i++)
-        {
-            WriteF32(cursor, stops[i].Offset);
-            WriteU32(cursor + 4, stops[i].Rgba8);
-            cursor += 8;
-        }
+        WriteGradientStops(p + 44, stops);
     }
 
     public void DrawStrokeGeometryExt(
@@ -1039,13 +1379,7 @@ public sealed class FerroSceneWriter : IDisposable
         WriteF32(p + 24, miterLimit);
         WriteF32(p + 28, dashOffset);
         WriteU32(p + 32, (uint)dashes.Length);
-
-        int cursor = p + 36;
-        for (int i = 0; i < dashes.Length; i++)
-        {
-            WriteF32(cursor, dashes[i]);
-            cursor += 4;
-        }
+        WriteFloats(p + 36, dashes);
     }
 
     public void DrawRoundedRectExt(
@@ -1085,13 +1419,7 @@ public sealed class FerroSceneWriter : IDisposable
         WriteF32(p + 52, miterLimit);
         WriteF32(p + 56, dashOffset);
         WriteU32(p + 60, (uint)dashes.Length);
-
-        int cursor = p + 64;
-        for (int i = 0; i < dashes.Length; i++)
-        {
-            WriteF32(cursor, dashes[i]);
-            cursor += 4;
-        }
+        WriteFloats(p + 64, dashes);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1178,14 +1506,7 @@ public sealed class FerroSceneWriter : IDisposable
         WriteF32(p + 28, y1);
         WriteU32(p + 32, (uint)spread);
         WriteU32(p + 36, (uint)stops.Length);
-
-        int cursor = p + 40;
-        for (int i = 0; i < stops.Length; i++)
-        {
-            WriteF32(cursor, stops[i].Offset);
-            WriteU32(cursor + 4, stops[i].Rgba8);
-            cursor += 8;
-        }
+        WriteGradientStops(p + 40, stops);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1364,6 +1685,51 @@ public sealed class FerroSceneWriter : IDisposable
         else
         {
             BinaryPrimitives.WriteSingleLittleEndian(_buffer.AsSpan(offset, 4), value);
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void WriteGradientStops(int offset, ReadOnlySpan<FerroHostGradientStop> stops)
+    {
+        if (stops.IsEmpty)
+        {
+            return;
+        }
+        if (BitConverter.IsLittleEndian)
+        {
+            MemoryMarshal.AsBytes(stops).CopyTo(_buffer.AsSpan(offset, stops.Length * 8));
+        }
+        else
+        {
+            int cursor = offset;
+            for (int i = 0; i < stops.Length; i++)
+            {
+                WriteF32(cursor, stops[i].Offset);
+                WriteU32(cursor + 4, stops[i].Rgba8);
+                cursor += 8;
+            }
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void WriteFloats(int offset, ReadOnlySpan<float> values)
+    {
+        if (values.IsEmpty)
+        {
+            return;
+        }
+        if (BitConverter.IsLittleEndian)
+        {
+            MemoryMarshal.AsBytes(values).CopyTo(_buffer.AsSpan(offset, values.Length * 4));
+        }
+        else
+        {
+            int cursor = offset;
+            for (int i = 0; i < values.Length; i++)
+            {
+                WriteF32(cursor, values[i]);
+                cursor += 4;
+            }
         }
     }
 

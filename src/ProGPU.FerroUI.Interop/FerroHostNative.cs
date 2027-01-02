@@ -95,6 +95,10 @@ public enum FerroHostCapabilities : ulong
     AsyncDialogs = 1UL << 24,
     DragDrop = 1UL << 25,
     RawSurfaceRebind = 1UL << 26,
+    BitmapUpdate = 1UL << 27,
+    DisplayLists = 1UL << 28,
+    InlinePathBatch = 1UL << 29,
+    ScrollBlit = 1UL << 30,
 }
 
 public enum FerroHostWindowBackend : uint
@@ -314,6 +318,10 @@ public enum FerroHostSceneOp : byte
     VisualSetDropShadow = 0x12,
     TargetSetClearColor = 0x13,
     VisualSetClipGeometry = 0x14,
+    VisualUpdateBatch = 0x15,
+    VisualSetChildren = 0x17,
+    VisualSetDisplayList = 0x18,
+    VisualScrollOffset = 0x19,
 
     // Immediate / draw-list 2D ops (0x30..0x5F)
     DrawClear = 0x30,
@@ -332,6 +340,8 @@ public enum FerroHostSceneOp : byte
     DrawRoundedRectExt = 0x3D,
     DrawPositionedGlyphs = 0x5B,
     DrawPolyline = 0x5C,
+    DrawPathInline = 0x5D,
+    DrawDisplayList = 0x5E,
 
     PushClipRect = 0x40,
     PushClipGeometry = 0x41,
@@ -344,6 +354,39 @@ public enum FerroHostSceneOp : byte
 
     // Frame commit op (0x70)
     CommitAndRender = 0x70,
+}
+
+/// <summary>Bitmask flags for <see cref="FerroHostSceneOp.VisualUpdateBatch"/> (<c>0x15</c>).</summary>
+[Flags]
+public enum FerroHostVisualUpdateMask : uint
+{
+    None = 0,
+    Bounds = 1u << 0,
+    Transform = 1u << 1,
+    Opacity = 1u << 2,
+    Visible = 1u << 3,
+    ClipRect = 1u << 4,
+    SolidColor = 1u << 5,
+    Tag = 1u << 6,
+    HitTestVisible = 1u << 7,
+    ClipGeometry = 1u << 8,
+    BlurEffect = 1u << 9,
+    DropShadow = 1u << 10,
+    DisplayList = 1u << 11,
+}
+
+/// <summary>8-byte child entry encoded in <see cref="FerroHostSceneOp.VisualSetChildren"/> (<c>0x17</c>).</summary>
+[StructLayout(LayoutKind.Sequential)]
+public struct FerroHostChildOrder
+{
+    public uint ChildId;
+    public int ZIndex;
+
+    public FerroHostChildOrder(uint childId, int zIndex = 0)
+    {
+        ChildId = childId;
+        ZIndex = zIndex;
+    }
 }
 
 public enum FerroHostPathVerb : byte
@@ -972,6 +1015,10 @@ public unsafe struct FerroHostApi
     public delegate* unmanaged[Cdecl]<ulong, uint, uint, int> WindowHapticFeedback;
     public delegate* unmanaged[Cdecl]<ulong, ulong, FerroHostFileDialogDesc*, ulong*, int> PlatformOpenFileDialogAsync;
     public delegate* unmanaged[Cdecl]<ulong, ulong, byte*, uint, uint*, int> AsyncResultRead;
+
+    // 75..76: Additive In-Place Bitmap Update & Retained DisplayList Extensions (v1.4)
+    public delegate* unmanaged[Cdecl]<ulong, ulong, uint, uint, uint, uint, uint, byte*, uint, int> BitmapUpdateRgba;
+    public delegate* unmanaged[Cdecl]<ulong, byte*, uint, ulong*, int> DisplayListCreateFromRing;
 }
 
 /// <summary>
@@ -1086,6 +1133,8 @@ public static unsafe partial class FerroHostNative
         internal static extern int Sig_ILLL(ulong a0, ulong a1, ulong a2);
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "ferro_host_geometry_combine")]
         internal static extern int Sig_ILLLII(ulong a0, ulong a1, ulong a2, uint a3, ulong* a4);
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "ferro_host_bitmap_update_rgba")]
+        internal static extern int Sig_ILLIIIIIII(ulong a0, ulong a1, uint a2, uint a3, uint a4, uint a5, uint a6, byte* a7, uint a8);
 #pragma warning restore SYSLIB1054
     }
 }

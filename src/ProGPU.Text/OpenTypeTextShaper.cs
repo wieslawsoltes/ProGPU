@@ -478,6 +478,98 @@ public static class OpenTypeTextShaper
         return result;
     }
 
+    private readonly struct DesignUnitShapingCacheKey : IEquatable<DesignUnitShapingCacheKey>
+    {
+        public readonly string Text;
+        public readonly TtfFont Font;
+        public readonly string? Script;
+        public readonly string? Language;
+        public readonly ShapingDirection Direction;
+        public readonly ShapingClusterLevel ClusterLevel;
+        public readonly ShapingBufferFlags BufferFlags;
+        private readonly int _hash;
+
+        public DesignUnitShapingCacheKey(
+            string text,
+            TtfFont font,
+            TextShapingOptions options)
+        {
+            Text = text;
+            Font = font;
+            Script = options.Script;
+            Language = options.Language;
+            Direction = options.Direction;
+            ClusterLevel = options.ClusterLevel;
+            BufferFlags = options.BufferFlags;
+
+            HashCode hc = new();
+            hc.Add(text, StringComparer.Ordinal);
+            hc.Add(RuntimeHelpers.GetHashCode(font));
+            hc.Add(Script, StringComparer.Ordinal);
+            hc.Add(Language, StringComparer.Ordinal);
+            hc.Add(((int)Direction << 16) | ((int)ClusterLevel << 8) | (int)BufferFlags);
+            _hash = hc.ToHashCode();
+        }
+
+        public bool Equals(DesignUnitShapingCacheKey other)
+            => _hash == other._hash
+                && Direction == other.Direction
+                && ClusterLevel == other.ClusterLevel
+                && BufferFlags == other.BufferFlags
+                && ReferenceEquals(Font, other.Font)
+                && string.Equals(Script, other.Script, StringComparison.Ordinal)
+                && string.Equals(Language, other.Language, StringComparison.Ordinal)
+                && string.Equals(Text, other.Text, StringComparison.Ordinal);
+
+        public override bool Equals(object? obj) => obj is DesignUnitShapingCacheKey other && Equals(other);
+        public override int GetHashCode() => _hash;
+    }
+
+    private sealed class ThreadDesignUnitShapingCache
+    {
+        private const int GenerationLimit = 2048;
+        private Dictionary<DesignUnitShapingCacheKey, ShapingGlyph[]> _cur = new(256);
+        private Dictionary<DesignUnitShapingCacheKey, ShapingGlyph[]> _prev = new(256);
+
+        public bool TryGet(in DesignUnitShapingCacheKey key, out ShapingGlyph[] glyphs)
+        {
+            if (_cur.TryGetValue(key, out glyphs!))
+            {
+                return true;
+            }
+            if (_prev.TryGetValue(key, out glyphs!))
+            {
+                if (_cur.Count >= GenerationLimit)
+                {
+                    Rotate();
+                }
+                _cur[key] = glyphs;
+                return true;
+            }
+            return false;
+        }
+
+        public void Insert(in DesignUnitShapingCacheKey key, ShapingGlyph[] glyphs)
+        {
+            if (_cur.Count >= GenerationLimit)
+            {
+                Rotate();
+            }
+            _cur[key] = glyphs;
+        }
+
+        private void Rotate()
+        {
+            Dictionary<DesignUnitShapingCacheKey, ShapingGlyph[]> old = _prev;
+            old.Clear();
+            _prev = _cur;
+            _cur = old;
+        }
+    }
+
+    [ThreadStatic]
+    private static ThreadDesignUnitShapingCache? t_designUnitShapingCache;
+
     internal static void ShapeDesignUnits(
         string text,
         TtfFont font,
@@ -496,6 +588,30 @@ public static class OpenTypeTextShaper
         if (preContext.IsEmpty && postContext.IsEmpty &&
             PlainAsciiFastShaper.TryShape(text.AsSpan(), font, options, destination))
         {
+            return;
+        }
+
+        bool canCache = preContext.IsEmpty
+            && postContext.IsEmpty
+            && text.Length <= 512
+            && !font.HasActiveFontVariations
+            && ReferenceEquals(options.Features, TextShapingOptions.DefaultFeatures)
+            && options.RangedFeatures.IsEmpty
+            && options.BaseFeatures is null
+            && (options.ExplicitFeatureTags is null || options.ExplicitFeatureTags.Count == 0);
+        if (canCache)
+        {
+            ThreadDesignUnitShapingCache cache = t_designUnitShapingCache ??= new ThreadDesignUnitShapingCache();
+            var key = new DesignUnitShapingCacheKey(text, font, options);
+            if (cache.TryGet(in key, out ShapingGlyph[] cached))
+            {
+                destination.Append(cached);
+                return;
+            }
+
+            ShapeDesignUnitsCore(text, font, options, destination, preContext, postContext);
+            ShapingGlyph[] copy = destination.Count == 0 ? [] : destination.Glyphs.ToArray();
+            cache.Insert(in key, copy);
             return;
         }
 

@@ -888,7 +888,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: wieslawsoltes/FerroUI
-          ref: d58c44f311285a674aa3acda20966910704cd133
+          ref: c0fee0e7e8378ce2af4c0e5fdfee737949857ba5
           path: ferroui-src
           submodules: recursive
 
