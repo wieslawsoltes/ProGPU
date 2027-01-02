@@ -24,6 +24,16 @@ typedef enum progpu_native_cad_visualization_mode {
     PROGPU_NATIVE_CAD_VIZ_HIDDEN_LINE = 10
 } progpu_native_cad_visualization_mode;
 
+/* Synchronized scientific colormap palettes across WGSL, C#, Rust, and C++. */
+typedef enum progpu_native_cad_colormap {
+    PROGPU_NATIVE_CAD_COLORMAP_VIRIDIS = 0,
+    PROGPU_NATIVE_CAD_COLORMAP_PLASMA = 1,
+    PROGPU_NATIVE_CAD_COLORMAP_TURBO = 2,
+    PROGPU_NATIVE_CAD_COLORMAP_COOLWARM = 3,
+    PROGPU_NATIVE_CAD_COLORMAP_GRAYSCALE = 4,
+    PROGPU_NATIVE_CAD_COLORMAP_INFERNO = 5
+} progpu_native_cad_colormap;
+
 /* Synchronized GPU compute culling bitmask. */
 typedef enum progpu_native_cad_culling_flags {
     PROGPU_NATIVE_CAD_CULL_NONE = 0,
@@ -48,6 +58,49 @@ typedef struct progpu_native_cad_clipping_plane {
     float cap_color[4];
     float hatch_params[4];
 } progpu_native_cad_clipping_plane;
+
+/* 80-byte CAD light entry matching CadLight (WGSL). */
+typedef struct progpu_native_cad_light {
+    float metadata[4];
+    float color[4];
+    float position_range[4];
+    float direction_inner_cos[4];
+    float attenuation_outer_cos[4];
+} progpu_native_cad_light;
+
+/* 1024-byte CAD viewport uniform block matching CadViewportUniforms (WGSL/C#/Rust). */
+typedef struct progpu_native_cad_viewport_uniforms {
+    float projection[16];
+    float view[16];
+    float view_projection[16];
+    float inverse_view_projection[16];
+    float camera_position_near[4];
+    float camera_forward_far[4];
+    float viewport_params[4];
+    float hiz_params[4];
+    uint32_t cull_instance_count;
+    uint32_t cull_batch_count;
+    uint32_t cull_flags;
+    uint32_t active_clip_plane_count;
+    uint32_t visualization_mode;
+    uint32_t colormap;
+    uint32_t light_count;
+    uint32_t render_flags;
+    float ambient_and_env[4];
+    float ground_and_exposure[4];
+    float wireframe_color[4];
+    float wireframe_params[4];
+    float edge_visible_color[4];
+    float edge_occluded_color[4];
+    float edge_options0[4];
+    float edge_options1[4];
+    float scientific_params[4];
+    float draft_pull_direction[4];
+    float frustum_planes[24];
+    progpu_native_cad_clipping_plane clip_planes[8];
+    float section_cap_params[4];
+    float section_cap_origin[4];
+} progpu_native_cad_viewport_uniforms;
 
 /* 192-byte bindless glTF 2.0 PBR material entry matching CadPbrMaterial (WGSL). */
 typedef struct progpu_native_cad_pbr_material {

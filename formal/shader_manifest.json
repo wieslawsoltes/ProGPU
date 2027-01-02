@@ -2590,6 +2590,220 @@
       "primaryLaw": "ProGpuLean.Src.ProGPUScene.Shaders.backdrop_material_13tap_weights_unity"
     },
     {
+      "path": "src/ProGPU.Scene/Shaders/CadCullCompute.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "scene3d_rt_effects",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ],
+        [
+          0,
+          4
+        ],
+        [
+          0,
+          5
+        ],
+        [
+          0,
+          6
+        ],
+        [
+          0,
+          7
+        ],
+        [
+          0,
+          8
+        ]
+      ],
+      "maxWorkgroupInvocations": 64,
+      "entryPoints": 2,
+      "primaryLaw": "ProGpuLean.Src.ProGPUScene.ShadersCad3D.cad_cull_compute_dispatch_and_capacity_clamp"
+    },
+    {
+      "path": "src/ProGPU.Scene/Shaders/CadEdgeHighlight.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "scene3d_rt_effects",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ],
+        [
+          1,
+          0
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 5,
+      "primaryLaw": "ProGpuLean.Src.ProGPUScene.ShadersCad3D.cad_edge_highlight_near_clip_positive_w"
+    },
+    {
+      "path": "src/ProGPU.Scene/Shaders/CadHiZBuild.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "scene3d_rt_effects",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          0
+        ],
+        [
+          1,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ],
+      "maxWorkgroupInvocations": 64,
+      "entryPoints": 3,
+      "primaryLaw": "ProGpuLean.Src.ProGPUScene.ShadersCad3D.cad_hiz_build_footprint_nonempty_and_contiguous"
+    },
+    {
+      "path": "src/ProGPU.Scene/Shaders/CadOitComposite.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "scene3d_rt_effects",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 3,
+      "primaryLaw": "ProGpuLean.Src.ProGPUScene.ShadersCad3D.cad_oit_composite_coverage_and_denom_safe"
+    },
+    {
+      "path": "src/ProGPU.Scene/Shaders/CadPbrSurface.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "scene3d_rt_effects",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ],
+        [
+          0,
+          4
+        ],
+        [
+          1,
+          0
+        ],
+        [
+          1,
+          1
+        ],
+        [
+          2,
+          0
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 7,
+      "primaryLaw": "ProGpuLean.Src.ProGPUScene.ShadersCad3D.cad_pbr_surface_clip_lights_and_colormaps"
+    },
+    {
+      "path": "src/ProGPU.Scene/Shaders/CadWireframe.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "scene3d_rt_effects",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ],
+        [
+          0,
+          4
+        ],
+        [
+          1,
+          0
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 2,
+      "primaryLaw": "ProGpuLean.Src.ProGPUScene.ShadersCad3D.cad_wireframe_min_barycentric_bounded"
+    },
+    {
       "path": "src/ProGPU.Scene/Shaders/CustomGrid.wgsl",
       "kind": "file",
       "language": "wgsl",

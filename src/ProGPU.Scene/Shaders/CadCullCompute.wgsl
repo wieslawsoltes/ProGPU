@@ -310,5 +310,7 @@ fn cs_cull_instances(@builtin(global_invocation_id) gid: vec3<u32>) {
         } else {
             atomicAdd(&cullStats.visibleOpaque, 1u);
         }
+    } else {
+        atomicMin(&indexedIndirectDraws[batchIdx].instanceCount, batch.instanceCapacity);
     }
 }

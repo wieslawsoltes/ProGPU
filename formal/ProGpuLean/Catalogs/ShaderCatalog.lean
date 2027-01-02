@@ -103,8 +103,8 @@ private theorem chunk6_props :
     countFamily .scene3dRtEffects shaderChunk6 = 3 := by decide
 
 private theorem chunk7_props :
-    shaderChunk7.length = 15 ∧
-    (shaderChunk7.filter (fun s => !s.isInline)).length = 15 ∧
+    shaderChunk7.length = 21 ∧
+    (shaderChunk7.filter (fun s => !s.isInline)).length = 21 ∧
     (shaderChunk7.filter (fun s => s.isInline)).length = 0 ∧
     shaderChunk7.all ShaderCatalogEntry.satisfiesWgpuLimits = true ∧
     strictlySorted (shaderChunk7.map (·.path)) = true ∧
@@ -113,7 +113,7 @@ private theorem chunk7_props :
     countFamily .vectorPath shaderChunk7 = 2 ∧
     countFamily .textGlyph shaderChunk7 = 1 ∧
     countFamily .textureMediaCharts shaderChunk7 = 2 ∧
-    countFamily .scene3dRtEffects shaderChunk7 = 9 := by decide
+    countFamily .scene3dRtEffects shaderChunk7 = 15 := by decide
 
 private theorem chunk8_props :
     shaderChunk8.length = 15 ∧
@@ -134,17 +134,17 @@ private theorem chunk2_3_bridge : strLt "src/ProGPU.Backend/Shaders/TextureImage
 private theorem chunk3_4_bridge : strLt "src/ProGPU.Compute/Shaders/ImageLighting.wgsl" "src/ProGPU.Compute/Shaders/Magnifier.wgsl" = true := by decide
 private theorem chunk4_5_bridge : strLt "src/ProGPU.DirectX/Shaders/LinePixel.wgsl" "src/ProGPU.DirectX/Shaders/LineVertex.wgsl" = true := by decide
 private theorem chunk5_6_bridge : strLt "src/ProGPU.Native/Shaders/NativeLayerEffectMaterialNoise.wgsl" "src/ProGPU.Native/Shaders/NativeMonotoneArea.wgsl" = true := by decide
-private theorem chunk6_7_bridge : strLt "src/ProGPU.Scene/Shaders/BackdropMaterial.wgsl" "src/ProGPU.Scene/Shaders/CustomGrid.wgsl" = true := by decide
+private theorem chunk6_7_bridge : strLt "src/ProGPU.Scene/Shaders/BackdropMaterial.wgsl" "src/ProGPU.Scene/Shaders/CadCullCompute.wgsl" = true := by decide
 private theorem chunk7_8_bridge : strLt "src/ProGPU.Scene/Shaders/WpfBytecodeAffineEffect.wgsl" "src/ProGPU.Scene/Shaders/WpfBytecodeEffect.wgsl" = true := by decide
 
 private theorem count_family_append (f : ShaderFamily) (xs ys : List ShaderCatalogEntry) :
     countFamily f (xs ++ ys) = countFamily f xs + countFamily f ys := by
   simp [countFamily, List.filter_append, List.length_append]
 
-/-- **100% ProGPU Shader Catalog Cardinality**: 142 shader files + 2 inline generators = 144 shaders. -/
+/-- **100% ProGPU Shader Catalog Cardinality**: 148 shader files + 2 inline generators = 150 shaders. -/
 theorem progpu_shader_catalog_count :
-    allProGpuShaders.length = 144 ∧
-    (allProGpuShaders.filter (fun s => !s.isInline)).length = 142 ∧
+    allProGpuShaders.length = 150 ∧
+    (allProGpuShaders.filter (fun s => !s.isInline)).length = 148 ∧
     (allProGpuShaders.filter (fun s => s.isInline)).length = 2 := by
   simp only [allProGpuShaders, List.filter_append, List.length_append,
     chunk0_props.1, chunk1_props.1, chunk2_props.1, chunk3_props.1, chunk4_props.1,
@@ -155,7 +155,7 @@ theorem progpu_shader_catalog_count :
     chunk5_props.2.2.1, chunk6_props.2.2.1, chunk7_props.2.2.1, chunk8_props.2.2.1]
   decide
 
-/-- **WebGPU Limit & Proof-Mapping Soundness**: All 142 shaders obey `group < 4`,
+/-- **WebGPU Limit & Proof-Mapping Soundness**: All 150 shaders obey `group < 4`,
     `workgroupInvocations ≤ 256`, and map to a non-empty kernel-audited theorem. -/
 theorem progpu_shader_catalog_wgpu_limits :
     allProGpuShaders.all ShaderCatalogEntry.satisfiesWgpuLimits = true := by
@@ -164,14 +164,14 @@ theorem progpu_shader_catalog_wgpu_limits :
     chunk4_props.2.2.2.1, chunk5_props.2.2.2.1, chunk6_props.2.2.2.1, chunk7_props.2.2.2.1,
     chunk8_props.2.2.2.1, Bool.and_self]
 
-/-- **Complete 6-Family Partition**: Exact shader counts per proof family sum to 144. -/
+/-- **Complete 6-Family Partition**: Exact shader counts per proof family sum to 150. -/
 theorem progpu_shader_catalog_family_partition :
     countFamily .blendColor allProGpuShaders = 15 ∧
     countFamily .effectsFilters allProGpuShaders = 23 ∧
     countFamily .vectorPath allProGpuShaders = 30 ∧
     countFamily .textGlyph allProGpuShaders = 14 ∧
     countFamily .textureMediaCharts allProGpuShaders = 30 ∧
-    countFamily .scene3dRtEffects allProGpuShaders = 32 := by
+    countFamily .scene3dRtEffects allProGpuShaders = 38 := by
   simp only [allProGpuShaders, count_family_append,
     chunk0_props.2.2.2.2.2.1, chunk1_props.2.2.2.2.2.1, chunk2_props.2.2.2.2.2.1,
     chunk3_props.2.2.2.2.2.1, chunk4_props.2.2.2.2.2.1, chunk5_props.2.2.2.2.2.1,
@@ -207,7 +207,7 @@ private theorem chunk5_head : (shaderChunk5.map (·.path)).head? = some "src/Pro
 private theorem chunk5_last : (shaderChunk5.map (·.path)).getLast? = some "src/ProGPU.Native/Shaders/NativeLayerEffectMaterialNoise.wgsl" := rfl
 private theorem chunk6_head : (shaderChunk6.map (·.path)).head? = some "src/ProGPU.Native/Shaders/NativeMonotoneArea.wgsl" := rfl
 private theorem chunk6_last : (shaderChunk6.map (·.path)).getLast? = some "src/ProGPU.Scene/Shaders/BackdropMaterial.wgsl" := rfl
-private theorem chunk7_head : (shaderChunk7.map (·.path)).head? = some "src/ProGPU.Scene/Shaders/CustomGrid.wgsl" := rfl
+private theorem chunk7_head : (shaderChunk7.map (·.path)).head? = some "src/ProGPU.Scene/Shaders/CadCullCompute.wgsl" := rfl
 private theorem chunk7_last : (shaderChunk7.map (·.path)).getLast? = some "src/ProGPU.Scene/Shaders/WpfBytecodeAffineEffect.wgsl" := rfl
 private theorem chunk8_head : (shaderChunk8.map (·.path)).head? = some "src/ProGPU.Scene/Shaders/WpfBytecodeEffect.wgsl" := rfl
 private theorem chunk8_last : (shaderChunk8.map (·.path)).getLast? = some "src/ProGPU.Vector/Shaders/GpuHitTesting.wgsl" := rfl

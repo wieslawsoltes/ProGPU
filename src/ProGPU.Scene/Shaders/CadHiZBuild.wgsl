@@ -36,15 +36,15 @@ fn cs_hiz_copy_depth(@builtin(global_invocation_id) gid: vec3<u32>) {
     let x1 = max(x0, i32((((gid.x + 1u) * srcSize.x) + dstSize.x - 1u) / max(dstSize.x, 1u)) - 1);
     let y1 = max(y0, i32((((gid.y + 1u) * srcSize.y) + dstSize.y - 1u) / max(dstSize.y, 1u)) - 1);
 
+    let xEnd = min(x1, x0 + 3);
+    let yEnd = min(y1, y0 + 3);
     var maxDepth = 0.0;
-    let c00 = clampCoord(vec2<i32>(x0, y0), srcSize);
-    let c10 = clampCoord(vec2<i32>(x1, y0), srcSize);
-    let c01 = clampCoord(vec2<i32>(x0, y1), srcSize);
-    let c11 = clampCoord(vec2<i32>(x1, y1), srcSize);
-    maxDepth = max(maxDepth, textureLoad(srcDepth2D, c00, 0));
-    maxDepth = max(maxDepth, textureLoad(srcDepth2D, c10, 0));
-    maxDepth = max(maxDepth, textureLoad(srcDepth2D, c01, 0));
-    maxDepth = max(maxDepth, textureLoad(srcDepth2D, c11, 0));
+    for (var sy = y0; sy <= yEnd; sy++) {
+        for (var sx = x0; sx <= xEnd; sx++) {
+            let c = clampCoord(vec2<i32>(sx, sy), srcSize);
+            maxDepth = max(maxDepth, textureLoad(srcDepth2D, c, 0));
+        }
+    }
 
     textureStore(dstHiZMip, dst, vec4<f32>(maxDepth, 0.0, 0.0, 1.0));
 }
@@ -62,19 +62,18 @@ fn cs_hiz_copy_depth_msaa(@builtin(global_invocation_id) gid: vec3<u32>) {
     let x1 = max(x0, i32((((gid.x + 1u) * srcSize.x) + dstSize.x - 1u) / max(dstSize.x, 1u)) - 1);
     let y1 = max(y0, i32((((gid.y + 1u) * srcSize.y) + dstSize.y - 1u) / max(dstSize.y, 1u)) - 1);
 
+    let xEnd = min(x1, x0 + 3);
+    let yEnd = min(y1, y0 + 3);
     let samples = max(levelParams.sampleCount, 1u);
     var maxDepth = 0.0;
-    let c00 = clampCoord(vec2<i32>(x0, y0), srcSize);
-    let c10 = clampCoord(vec2<i32>(x1, y0), srcSize);
-    let c01 = clampCoord(vec2<i32>(x0, y1), srcSize);
-    let c11 = clampCoord(vec2<i32>(x1, y1), srcSize);
-    for (var s = 0u; s < 4u; s++) {
-        if (s < samples) {
-            let si = i32(s);
-            maxDepth = max(maxDepth, textureLoad(srcDepthMsaa, c00, si));
-            maxDepth = max(maxDepth, textureLoad(srcDepthMsaa, c10, si));
-            maxDepth = max(maxDepth, textureLoad(srcDepthMsaa, c01, si));
-            maxDepth = max(maxDepth, textureLoad(srcDepthMsaa, c11, si));
+    for (var sy = y0; sy <= yEnd; sy++) {
+        for (var sx = x0; sx <= xEnd; sx++) {
+            let c = clampCoord(vec2<i32>(sx, sy), srcSize);
+            for (var s = 0u; s < 4u; s++) {
+                if (s < samples) {
+                    maxDepth = max(maxDepth, textureLoad(srcDepthMsaa, c, i32(s)));
+                }
+            }
         }
     }
 

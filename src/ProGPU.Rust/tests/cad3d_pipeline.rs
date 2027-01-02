@@ -239,6 +239,141 @@ fn gltf_and_glb_loader_parses_pbr_materials_and_instanced_nodes() {
     assert!((scene.instances[1].model[3][0] - 2.0).abs() < 1e-4);
 }
 
+#[test]
+fn gltf_supports_ext_mesh_gpu_instancing_transmission_sparse_strip_fan_and_external_file() {
+    use progpu::cad3d::gltf::load_gltf_file;
+
+    // 1. Test EXT_mesh_gpu_instancing + KHR_materials_transmission + sparse POSITION accessor +
+    //    TriangleStrip (mode 5) + root-only traversal when `scenes` is omitted.
+    let mut bin = Vec::<u8>::new();
+    // Base positions: 4 vertices of a quad (will override vertex 3 via sparse accessor!)
+    let base_pos: [[f32; 3]; 4] = [
+        [0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0], // overwritten to [1.0, 1.0, 0.0] by sparse accessor
+    ];
+    for v in &base_pos {
+        for c in v {
+            bin.extend_from_slice(&c.to_le_bytes());
+        }
+    }
+    let sparse_idx_off = bin.len(); // 48
+    bin.extend_from_slice(&3u16.to_le_bytes());
+    while !bin.len().is_multiple_of(4) {
+        bin.push(0);
+    }
+    let sparse_val_off = bin.len(); // 52
+    for c in [1.0f32, 1.0, 0.0] {
+        bin.extend_from_slice(&c.to_le_bytes());
+    }
+    let inst_trans_off = bin.len(); // 64
+    let inst_translations: [[f32; 3]; 3] = [[1.0, 0.0, 0.0], [3.0, 0.0, 0.0], [5.0, 0.0, 0.0]];
+    for t in &inst_translations {
+        for c in t {
+            bin.extend_from_slice(&c.to_le_bytes());
+        }
+    }
+    let inst_ids_off = bin.len(); // 100
+    for id in [101u32, 202, 303] {
+        bin.extend_from_slice(&id.to_le_bytes());
+    }
+
+    let tmp_dir = std::env::temp_dir().join(format!("progpu_cad3d_gltf_{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&tmp_dir);
+    let bin_path = tmp_dir.join("mesh.bin");
+    let gltf_path = tmp_dir.join("assembly.gltf");
+    std::fs::write(&bin_path, &bin).unwrap();
+
+    // Note: `scenes` intentionally omitted; node 0 is parent of node 1 so child must NOT duplicate!
+    let json = format!(
+        r#"{{
+  "asset": {{ "version": "2.0" }},
+  "nodes": [
+    {{ "translation": [10.0, 0.0, 0.0], "children": [1] }},
+    {{
+      "mesh": 0,
+      "extensions": {{
+        "EXT_mesh_gpu_instancing": {{
+          "attributes": {{
+            "TRANSLATION": 1,
+            "_ID": 2
+          }}
+        }}
+      }}
+    }}
+  ],
+  "materials": [{{
+    "name": "OpticalGlass",
+    "extensions": {{
+      "KHR_materials_transmission": {{ "transmissionFactor": 0.85 }},
+      "KHR_materials_ior": {{ "ior": 1.52 }}
+    }}
+  }}],
+  "meshes": [{{
+    "primitives": [{{
+      "mode": 5,
+      "attributes": {{ "POSITION": 0 }},
+      "material": 0
+    }}]
+  }}],
+  "buffers": [{{ "uri": "mesh.bin", "byteLength": {} }}],
+  "bufferViews": [
+    {{ "buffer": 0, "byteOffset": 0, "byteLength": 48 }},
+    {{ "buffer": 0, "byteOffset": {}, "byteLength": 2 }},
+    {{ "buffer": 0, "byteOffset": {}, "byteLength": 12 }},
+    {{ "buffer": 0, "byteOffset": {}, "byteLength": 36 }},
+    {{ "buffer": 0, "byteOffset": {}, "byteLength": 12 }}
+  ],
+  "accessors": [
+    {{
+      "bufferView": 0,
+      "componentType": 5126,
+      "count": 4,
+      "type": "VEC3",
+      "sparse": {{
+        "count": 1,
+        "indices": {{ "bufferView": 1, "componentType": 5123 }},
+        "values": {{ "bufferView": 2 }}
+      }}
+    }},
+    {{ "bufferView": 3, "componentType": 5126, "count": 3, "type": "VEC3" }},
+    {{ "bufferView": 4, "componentType": 5125, "count": 3, "type": "SCALAR" }}
+  ]
+}}"#,
+        bin.len(),
+        sparse_idx_off,
+        sparse_val_off,
+        inst_trans_off,
+        inst_ids_off
+    );
+    std::fs::write(&gltf_path, &json).unwrap();
+
+    let scene = load_gltf_file(&gltf_path).expect("external .gltf + .bin must load cleanly");
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+
+    assert_eq!(scene.meshes.len(), 1);
+    // TriangleStrip of 4 vertices => 2 triangles => 6 indices
+    assert_eq!(scene.meshes[0].indices.len(), 6);
+    // Sparse override applied to vertex 3 => (1, 1, 0)
+    assert!((scene.meshes[0].vertices[3].position_scalar[0] - 1.0).abs() < 1e-4);
+    assert!((scene.meshes[0].vertices[3].position_scalar[1] - 1.0).abs() < 1e-4);
+    // KHR_materials_transmission + glTF 2.0 default metallic=1.0, roughness=1.0
+    assert!((scene.materials[0].transmission_factor - 0.85).abs() < 1e-4);
+    assert_eq!(scene.materials[0].alpha_mode, CadAlphaMode::Blend);
+    assert!(scene.materials[0].is_transparent());
+    assert!((scene.materials[0].metallic_factor - 1.0).abs() < 1e-4);
+    assert!((scene.materials[0].roughness_factor - 1.0).abs() < 1e-4);
+    // Root-only traversal (no duplicate child!) + 3 GPU instances shifted by parent +10 in X
+    assert_eq!(scene.instances.len(), 3);
+    assert_eq!(scene.instances[0].object_id, 101);
+    assert_eq!(scene.instances[1].object_id, 202);
+    assert_eq!(scene.instances[2].object_id, 303);
+    assert!((scene.instances[0].model[3][0] - 11.0).abs() < 1e-4);
+    assert!((scene.instances[1].model[3][0] - 13.0).abs() < 1e-4);
+    assert!((scene.instances[2].model[3][0] - 15.0).abs() < 1e-4);
+}
+
 #[cfg(feature = "gpu")]
 mod gpu_tests {
     use super::*;
@@ -248,7 +383,9 @@ mod gpu_tests {
         CadTransparencyMode, CadViewport3DEngine, CadViewportScene, CadVisualizationMode,
         CadWireframeStyle, create_sphere_mesh, mat4_identity,
     };
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex};
+
+    static GPU_TEST_LOCK: Mutex<()> = Mutex::new(());
 
     fn create_headless_device() -> Option<(Arc<wgpu::Device>, Arc<wgpu::Queue>)> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
@@ -283,7 +420,9 @@ mod gpu_tests {
     }
 
     #[test]
+    #[ignore = "requires a live WebGPU adapter"]
     fn live_gpu_indirect_instancing_frustum_and_section_culling() {
+        let _guard = GPU_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let Some((device, queue)) = create_headless_device() else {
             return;
         };
@@ -350,7 +489,9 @@ mod gpu_tests {
     }
 
     #[test]
+    #[ignore = "requires a live WebGPU adapter"]
     fn live_gpu_hiz_single_frame_occlusion_culling() {
+        let _guard = GPU_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let Some((device, queue)) = create_headless_device() else {
             return;
         };
@@ -421,7 +562,9 @@ mod gpu_tests {
     }
 
     #[test]
+    #[ignore = "requires a live WebGPU adapter"]
     fn live_gpu_analytic_clipping_and_stencil_section_cap() {
+        let _guard = GPU_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let Some((device, queue)) = create_headless_device() else {
             return;
         };
@@ -473,7 +616,9 @@ mod gpu_tests {
     }
 
     #[test]
+    #[ignore = "requires a live WebGPU adapter"]
     fn live_gpu_weighted_blended_oit_is_order_independent() {
+        let _guard = GPU_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let Some((device, queue)) = create_headless_device() else {
             return;
         };
@@ -541,7 +686,9 @@ mod gpu_tests {
     }
 
     #[test]
+    #[ignore = "requires a live WebGPU adapter"]
     fn live_gpu_wireframe_edges_and_scientific_visualization_modes() {
+        let _guard = GPU_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let Some((device, queue)) = create_headless_device() else {
             return;
         };
@@ -549,6 +696,7 @@ mod gpu_tests {
 
         let render_mode = |engine: &mut CadViewport3DEngine,
                            mode: CadVisualizationMode,
+                           colormap: CadColormap,
                            wire: bool,
                            edges: bool| {
             let mut scene = CadViewportScene {
@@ -573,7 +721,7 @@ mod gpu_tests {
                 },
                 ..Default::default()
             };
-            scene.scientific_options.colormap = CadColormap::Viridis;
+            scene.scientific_options.colormap = colormap;
             scene.meshes.push(create_sphere_mesh(1.3, 24, 16));
             scene.materials.push(CadPbrMaterial::default());
             let mut inst = CadInstanceData::new(0, 0, mat4_identity());
@@ -585,33 +733,194 @@ mod gpu_tests {
         let pbr = render_mode(
             &mut engine,
             CadVisualizationMode::PbrRealistic,
+            CadColormap::Viridis,
+            false,
+            false,
+        );
+        let cad_shaded = render_mode(
+            &mut engine,
+            CadVisualizationMode::CadShaded,
+            CadColormap::Viridis,
             false,
             false,
         );
         let zebra = render_mode(
             &mut engine,
             CadVisualizationMode::ZebraStripes,
+            CadColormap::Viridis,
             false,
             false,
         );
-        let scalar = render_mode(
+        let viridis = render_mode(
             &mut engine,
             CadVisualizationMode::ScalarColormap,
+            CadColormap::Viridis,
+            false,
+            false,
+        );
+        let inferno = render_mode(
+            &mut engine,
+            CadVisualizationMode::ScalarColormap,
+            CadColormap::Inferno,
             false,
             false,
         );
         let draft = render_mode(
             &mut engine,
             CadVisualizationMode::DraftAngleAnalysis,
+            CadColormap::Viridis,
             false,
             false,
         );
-        let wire_edge = render_mode(&mut engine, CadVisualizationMode::CadShaded, true, true);
+        let wire_edge = render_mode(
+            &mut engine,
+            CadVisualizationMode::CadShaded,
+            CadColormap::Viridis,
+            true,
+            true,
+        );
 
+        assert_ne!(
+            pbr.rgba, cad_shaded.rgba,
+            "CadShaded must be distinct from PbrRealistic"
+        );
         assert_ne!(pbr.rgba, zebra.rgba);
-        assert_ne!(zebra.rgba, scalar.rgba);
-        assert_ne!(scalar.rgba, draft.rgba);
-        assert_ne!(pbr.rgba, wire_edge.rgba);
+        assert_ne!(zebra.rgba, viridis.rgba);
+        assert_ne!(
+            viridis.rgba, inferno.rgba,
+            "Inferno colormap must differ from Viridis"
+        );
+        assert_ne!(viridis.rgba, draft.rgba);
+        assert_ne!(cad_shaded.rgba, wire_edge.rgba);
         assert!(count_non_background(&wire_edge, [14, 16, 19]) > 1000);
+    }
+
+    #[test]
+    #[ignore = "requires a live WebGPU adapter"]
+    fn live_gpu_msaa_4x_wboit_sorted_alpha_and_render_into_view() {
+        let _guard = GPU_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let Some((device, queue)) = create_headless_device() else {
+            return;
+        };
+        let mut engine = CadViewport3DEngine::new(device.clone(), queue).unwrap();
+
+        // 1. 4x MSAA + WBOIT + Hi-Z + feature edges
+        let mut msaa_scene = CadViewportScene {
+            width: 96,
+            height: 96,
+            sample_count: 4,
+            view: mat4_look_at([0.0, 0.0, 6.0], [0.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+            projection: mat4_perspective_rh(45.0_f32.to_radians(), 1.0, 0.2, 50.0),
+            culling_mode: CadCullingMode::FRUSTUM | CadCullingMode::HIZ_OCCLUSION,
+            transparency_mode: CadTransparencyMode::WeightedBlendedOit,
+            edge_highlight_style: CadEdgeHighlightStyle {
+                display: CadEdgeDisplayFlags::CAD_DEFAULT,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        msaa_scene.meshes.push(create_box_mesh(1.8, 1.8, 0.2));
+        msaa_scene.materials.push(CadPbrMaterial {
+            base_color_factor: [0.2, 0.8, 0.4, 1.0],
+            ..Default::default()
+        });
+        msaa_scene.materials.push(CadPbrMaterial {
+            base_color_factor: [0.95, 0.2, 0.15, 0.45],
+            alpha_mode: CadAlphaMode::Blend,
+            double_sided: true,
+            unlit: true,
+            ..Default::default()
+        });
+        msaa_scene
+            .instances
+            .push(CadInstanceData::new(0, 0, mat4_translation(0.0, 0.0, -0.6)));
+        msaa_scene
+            .instances
+            .push(CadInstanceData::new(0, 1, mat4_translation(0.0, 0.0, 0.6)));
+
+        let out_msaa = engine.render(&msaa_scene).unwrap();
+        assert!(out_msaa.used_oit);
+        assert!(count_non_background(&out_msaa, [14, 16, 19]) > 600);
+
+        // 2. render_into_view onto Bgra8Unorm swapchain-style target (zero readback)
+        let bgra_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("CAD Bgra8 Test Surface"),
+            size: wgpu::Extent3d {
+                width: 96,
+                height: 96,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Bgra8Unorm,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let bgra_view = bgra_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let report = engine
+            .render_into_view(&msaa_scene, &bgra_view, wgpu::TextureFormat::Bgra8Unorm)
+            .unwrap();
+        assert_eq!(report.sample_count, 4);
+        assert!(report.used_oit);
+
+        // 3. SortedAlpha must produce consistent front-over-back blending regardless of input order
+        let make_sorted = |near_first: bool| {
+            let mut s = CadViewportScene {
+                width: 64,
+                height: 64,
+                view: mat4_look_at([0.0, 0.0, 6.0], [0.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+                projection: mat4_perspective_rh(45.0_f32.to_radians(), 1.0, 0.2, 50.0),
+                culling_mode: CadCullingMode::FRUSTUM,
+                transparency_mode: CadTransparencyMode::SortedAlpha,
+                clear_color: [0.0, 0.0, 0.0, 1.0],
+                ..Default::default()
+            };
+            s.meshes.push(create_box_mesh(2.0, 2.0, 0.1));
+            s.materials.push(CadPbrMaterial {
+                base_color_factor: [1.0, 0.0, 0.0, 0.5],
+                alpha_mode: CadAlphaMode::Blend,
+                double_sided: true,
+                unlit: true,
+                ..Default::default()
+            });
+            s.materials.push(CadPbrMaterial {
+                base_color_factor: [0.0, 0.0, 1.0, 0.5],
+                alpha_mode: CadAlphaMode::Blend,
+                double_sided: true,
+                unlit: true,
+                ..Default::default()
+            });
+            let near_red = CadInstanceData::new(0, 0, mat4_translation(0.0, 0.0, 1.0));
+            let far_blue = CadInstanceData::new(0, 1, mat4_translation(0.0, 0.0, -1.0));
+            if near_first {
+                s.instances.push(near_red);
+                s.instances.push(far_blue);
+            } else {
+                s.instances.push(far_blue);
+                s.instances.push(near_red);
+            }
+            s
+        };
+
+        let s_ab = engine.render(&make_sorted(true)).unwrap();
+        let s_ba = engine.render(&make_sorted(false)).unwrap();
+        let p_ab = s_ab.pixel(32, 32);
+        let p_ba = s_ba.pixel(32, 32);
+        // Near red (alpha=0.5) over far blue (alpha=0.5) => Red channel strictly dominates Blue!
+        assert!(
+            p_ab[0] > p_ab[2].saturating_add(20),
+            "SortedAlpha must composite near red over far blue: {:?}",
+            p_ab
+        );
+        for c in 0..4 {
+            assert!(
+                (p_ab[c] as i32 - p_ba[c] as i32).abs() <= 2,
+                "SortedAlpha depth sorting must match across input orders: AB={:?}, BA={:?}",
+                p_ab,
+                p_ba
+            );
+        }
     }
 }

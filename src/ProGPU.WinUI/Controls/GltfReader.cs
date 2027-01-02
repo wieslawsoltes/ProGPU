@@ -31,6 +31,7 @@ namespace Microsoft.UI.Xaml.Media.Media3D
     /// <summary>
     /// Zero-dependency glTF 2.0 (<c>.gltf</c> JSON + data/external URI and <c>.glb</c> binary)
     /// reader supporting Metallic-Roughness PBR materials, normal/occlusion/emissive maps,
+    /// sparse accessors, <c>EXT_mesh_gpu_instancing</c>, <c>KHR_materials_transmission</c>,
     /// <c>KHR_materials_clearcoat</c>, <c>KHR_materials_ior</c>,
     /// <c>KHR_materials_emissive_strength</c>, <c>KHR_materials_unlit</c>,
     /// <c>KHR_texture_transform</c>, dual UVs, vertex colors, MikkTSpace tangent completion,
@@ -127,13 +128,22 @@ namespace Microsoft.UI.Xaml.Media.Media3D
 
         private readonly record struct BufferViewInfo(int BufferIndex, int ByteOffset, int ByteLength, int ByteStride);
 
+        private readonly record struct SparseAccessorInfo(
+            int Count,
+            int IndicesBufferView,
+            int IndicesByteOffset,
+            int IndicesComponentType,
+            int ValuesBufferView,
+            int ValuesByteOffset);
+
         private readonly record struct AccessorInfo(
             int BufferViewIndex,
             int ByteOffset,
             int ComponentType,
             int Count,
             string Type,
-            bool Normalized);
+            bool Normalized,
+            SparseAccessorInfo? Sparse);
 
         private readonly record struct PrimitiveEntry(
             MeshGeometry3D Geometry,
@@ -190,7 +200,7 @@ namespace Microsoft.UI.Xaml.Media.Media3D
                 }
             }
 
-            // 3. Parse accessors
+            // 3. Parse accessors (including optional glTF 2.0 sparse overrides)
             var accessors = new List<AccessorInfo>();
             if (root.TryGetProperty("accessors", out JsonElement accElem) && accElem.ValueKind == JsonValueKind.Array)
             {
@@ -202,11 +212,27 @@ namespace Microsoft.UI.Xaml.Media.Media3D
                     int count = acc.GetProperty("count").GetInt32();
                     string type = acc.GetProperty("type").GetString() ?? "SCALAR";
                     bool normalized = acc.TryGetProperty("normalized", out JsonElement norm) && norm.GetBoolean();
-                    accessors.Add(new AccessorInfo(bvIndex, byteOffset, componentType, count, type, normalized));
+
+                    SparseAccessorInfo? sparse = null;
+                    if (acc.TryGetProperty("sparse", out JsonElement sparseEl) && sparseEl.ValueKind == JsonValueKind.Object)
+                    {
+                        int sCount = sparseEl.GetProperty("count").GetInt32();
+                        JsonElement sIdxEl = sparseEl.GetProperty("indices");
+                        JsonElement sValEl = sparseEl.GetProperty("values");
+                        sparse = new SparseAccessorInfo(
+                            Count: sCount,
+                            IndicesBufferView: sIdxEl.GetProperty("bufferView").GetInt32(),
+                            IndicesByteOffset: sIdxEl.TryGetProperty("byteOffset", out JsonElement ibo) ? ibo.GetInt32() : 0,
+                            IndicesComponentType: sIdxEl.GetProperty("componentType").GetInt32(),
+                            ValuesBufferView: sValEl.GetProperty("bufferView").GetInt32(),
+                            ValuesByteOffset: sValEl.TryGetProperty("byteOffset", out JsonElement vbo) ? vbo.GetInt32() : 0);
+                    }
+
+                    accessors.Add(new AccessorInfo(bvIndex, byteOffset, componentType, count, type, normalized, sparse));
                 }
             }
 
-            // 4. Decode images
+            // 4. Decode images (missing external image URIs degrade gracefully to null texture)
             var images = new List<(byte[] Rgba, uint Width, uint Height)?>();
             if (root.TryGetProperty("images", out JsonElement imagesElem) && imagesElem.ValueKind == JsonValueKind.Array)
             {
@@ -215,7 +241,7 @@ namespace Microsoft.UI.Xaml.Media.Media3D
                     byte[]? encoded = null;
                     if (img.TryGetProperty("uri", out JsonElement uriEl) && uriEl.ValueKind == JsonValueKind.String)
                     {
-                        encoded = ResolveUriBytes(uriEl.GetString()!, baseDirectory);
+                        encoded = TryResolveUriBytes(uriEl.GetString()!, baseDirectory);
                     }
                     else if (img.TryGetProperty("bufferView", out JsonElement bvEl))
                     {
@@ -302,7 +328,7 @@ namespace Microsoft.UI.Xaml.Media.Media3D
                 };
             }
 
-            // 6. Parse PBR materials
+            // 6. Parse PBR materials (following glTF 2.0 default metallicFactor=1, roughnessFactor=1)
             var defaultMaterial = new PbrMaterial3D { Name = "glTF Default" };
             if (root.TryGetProperty("materials", out JsonElement matElem) && matElem.ValueKind == JsonValueKind.Array)
             {
@@ -312,6 +338,8 @@ namespace Microsoft.UI.Xaml.Media.Media3D
                     var pbr = new PbrMaterial3D
                     {
                         Name = m.TryGetProperty("name", out JsonElement nm) ? (nm.GetString() ?? $"Material_{matIdx}") : $"Material_{matIdx}",
+                        MetallicFactor = 1.0f,
+                        RoughnessFactor = 1.0f,
                         DoubleSided = m.TryGetProperty("doubleSided", out JsonElement ds) && ds.GetBoolean(),
                         AlphaCutoff = m.TryGetProperty("alphaCutoff", out JsonElement ac) ? ac.GetSingle() : 0.5f,
                     };
@@ -332,8 +360,14 @@ namespace Microsoft.UI.Xaml.Media.Media3D
                         {
                             pbr.BaseColorFactor = ReadVec4(bcf, Vector4.One);
                         }
-                        pbr.MetallicFactor = mr.TryGetProperty("metallicFactor", out JsonElement mf) ? mf.GetSingle() : 1.0f;
-                        pbr.RoughnessFactor = mr.TryGetProperty("roughnessFactor", out JsonElement rf) ? rf.GetSingle() : 1.0f;
+                        if (mr.TryGetProperty("metallicFactor", out JsonElement mf))
+                        {
+                            pbr.MetallicFactor = mf.GetSingle();
+                        }
+                        if (mr.TryGetProperty("roughnessFactor", out JsonElement rf))
+                        {
+                            pbr.RoughnessFactor = rf.GetSingle();
+                        }
 
                         if (mr.TryGetProperty("baseColorTexture", out JsonElement bct))
                         {
@@ -407,6 +441,13 @@ namespace Microsoft.UI.Xaml.Media.Media3D
                             if (emExt.TryGetProperty("emissiveStrength", out JsonElement emVal))
                             {
                                 pbr.EmissiveStrength = emVal.GetSingle();
+                            }
+                        }
+                        if (ext.TryGetProperty("KHR_materials_transmission", out JsonElement transExt) && transExt.ValueKind == JsonValueKind.Object)
+                        {
+                            if (transExt.TryGetProperty("transmissionFactor", out JsonElement tfVal))
+                            {
+                                pbr.TransmissionFactor = Math.Clamp(tfVal.GetSingle(), 0.0f, 1.0f);
                             }
                         }
                         if (ext.TryGetProperty("KHR_materials_unlit", out _))
@@ -516,40 +557,120 @@ namespace Microsoft.UI.Xaml.Media.Media3D
             }
             asset.TotalNodeCount = nodesList.Count;
 
-            void TraverseNode(int nodeIdx, Matrix4x4 parentWorld)
+            void AddNodeInstances(int nodeIdx, JsonElement node, int meshIdxRef, Matrix4x4 world)
             {
-                if (nodeIdx < 0 || nodeIdx >= nodesList.Count)
+                if (meshIdxRef < 0 || meshIdxRef >= meshPrimitives.Count)
                 {
                     return;
                 }
-                JsonElement node = nodesList[nodeIdx];
-                Matrix4x4 local = ReadNodeTransform(node);
-                Matrix4x4 world = local * parentWorld;
 
-                if (node.TryGetProperty("mesh", out JsonElement meshRef))
+                // Support EXT_mesh_gpu_instancing (TRANSLATION, ROTATION, SCALE, optional _ID / _FEATURE_ID_0)
+                if (node.TryGetProperty("extensions", out JsonElement nodeExt) &&
+                    nodeExt.ValueKind == JsonValueKind.Object &&
+                    nodeExt.TryGetProperty("EXT_mesh_gpu_instancing", out JsonElement gpuInst) &&
+                    gpuInst.ValueKind == JsonValueKind.Object &&
+                    gpuInst.TryGetProperty("attributes", out JsonElement instAttrs) &&
+                    instAttrs.ValueKind == JsonValueKind.Object)
                 {
-                    int mIdx = meshRef.GetInt32();
-                    if (mIdx >= 0 && mIdx < meshPrimitives.Count)
+                    Vector3[]? translations = instAttrs.TryGetProperty("TRANSLATION", out JsonElement tAccEl)
+                        ? ReadVec3Array(accessors[tAccEl.GetInt32()], bufferViews, buffers)
+                        : null;
+                    Vector4[]? rotations = instAttrs.TryGetProperty("ROTATION", out JsonElement rAccEl)
+                        ? ReadVec4Array(accessors[rAccEl.GetInt32()], bufferViews, buffers)
+                        : null;
+                    Vector3[]? scales = instAttrs.TryGetProperty("SCALE", out JsonElement sAccEl)
+                        ? ReadVec3Array(accessors[sAccEl.GetInt32()], bufferViews, buffers)
+                        : null;
+                    uint[]? ids = null;
+                    if (instAttrs.TryGetProperty("_ID", out JsonElement idAccEl))
                     {
-                        foreach (PrimitiveEntry prim in meshPrimitives[mIdx])
+                        ids = ReadUIntScalarArray(accessors[idAccEl.GetInt32()], bufferViews, buffers);
+                    }
+                    else if (instAttrs.TryGetProperty("_FEATURE_ID_0", out JsonElement fidAccEl))
+                    {
+                        ids = ReadUIntScalarArray(accessors[fidAccEl.GetInt32()], bufferViews, buffers);
+                    }
+
+                    int instCount = translations?.Length ?? rotations?.Length ?? scales?.Length ?? ids?.Length ?? 0;
+                    if (instCount > 0)
+                    {
+                        for (int k = 0; k < instCount; k++)
                         {
-                            var key = (prim.MeshIndex, prim.PrimitiveIndex);
-                            if (!instanceGroups.TryGetValue(key, out var group))
+                            Vector3 t = translations != null && k < translations.Length ? translations[k] : Vector3.Zero;
+                            Vector3 s = scales != null && k < scales.Length ? scales[k] : Vector3.One;
+                            Quaternion q = Quaternion.Identity;
+                            if (rotations != null && k < rotations.Length)
                             {
-                                group = (prim, new List<(Matrix4x4, uint)>());
-                                instanceGroups[key] = group;
+                                Vector4 rv = rotations[k];
+                                q = new Quaternion(rv.X, rv.Y, rv.Z, rv.W);
+                                q = q.LengthSquared() > 1e-12f ? Quaternion.Normalize(q) : Quaternion.Identity;
                             }
-                            group.Occurrences.Add((world, (uint)(nodeIdx + 1)));
+                            Matrix4x4 instWorld =
+                                Matrix4x4.CreateScale(s) *
+                                Matrix4x4.CreateFromQuaternion(q) *
+                                Matrix4x4.CreateTranslation(t) *
+                                world;
+                            uint objId = ids != null && k < ids.Length && ids[k] != 0
+                                ? ids[k]
+                                : (uint)(nodeIdx * 1024 + k + 1);
+
+                            foreach (PrimitiveEntry prim in meshPrimitives[meshIdxRef])
+                            {
+                                var key = (prim.MeshIndex, prim.PrimitiveIndex);
+                                if (!instanceGroups.TryGetValue(key, out var group))
+                                {
+                                    group = (prim, new List<(Matrix4x4, uint)>());
+                                    instanceGroups[key] = group;
+                                }
+                                group.Occurrences.Add((instWorld, objId));
+                            }
                         }
+                        return;
                     }
                 }
 
-                if (node.TryGetProperty("children", out JsonElement childrenEl) && childrenEl.ValueKind == JsonValueKind.Array)
+                foreach (PrimitiveEntry prim in meshPrimitives[meshIdxRef])
                 {
-                    foreach (JsonElement childIdxEl in childrenEl.EnumerateArray())
+                    var key = (prim.MeshIndex, prim.PrimitiveIndex);
+                    if (!instanceGroups.TryGetValue(key, out var group))
                     {
-                        TraverseNode(childIdxEl.GetInt32(), world);
+                        group = (prim, new List<(Matrix4x4, uint)>());
+                        instanceGroups[key] = group;
                     }
+                    group.Occurrences.Add((world, (uint)(nodeIdx + 1)));
+                }
+            }
+
+            var activePath = new HashSet<int>();
+
+            void TraverseNode(int nodeIdx, Matrix4x4 parentWorld)
+            {
+                if (nodeIdx < 0 || nodeIdx >= nodesList.Count || !activePath.Add(nodeIdx))
+                {
+                    return;
+                }
+                try
+                {
+                    JsonElement node = nodesList[nodeIdx];
+                    Matrix4x4 local = ReadNodeTransform(node);
+                    Matrix4x4 world = local * parentWorld;
+
+                    if (node.TryGetProperty("mesh", out JsonElement meshRef))
+                    {
+                        AddNodeInstances(nodeIdx, node, meshRef.GetInt32(), world);
+                    }
+
+                    if (node.TryGetProperty("children", out JsonElement childrenEl) && childrenEl.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (JsonElement childIdxEl in childrenEl.EnumerateArray())
+                        {
+                            TraverseNode(childIdxEl.GetInt32(), world);
+                        }
+                    }
+                }
+                finally
+                {
+                    activePath.Remove(nodeIdx);
                 }
             }
 
@@ -571,11 +692,37 @@ namespace Microsoft.UI.Xaml.Media.Media3D
                 }
             }
 
-            if (!traversedScene)
+            if (!traversedScene && nodesList.Count > 0)
             {
+                // Traverse only root nodes (nodes not referenced as a child of another node) to prevent duplicate child instancing.
+                var isChild = new bool[nodesList.Count];
                 for (int i = 0; i < nodesList.Count; i++)
                 {
-                    TraverseNode(i, Matrix4x4.Identity);
+                    if (nodesList[i].TryGetProperty("children", out JsonElement childrenEl) && childrenEl.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (JsonElement childIdxEl in childrenEl.EnumerateArray())
+                        {
+                            int cIdx = childIdxEl.GetInt32();
+                            if (cIdx >= 0 && cIdx < isChild.Length)
+                            {
+                                isChild[cIdx] = true;
+                            }
+                        }
+                    }
+                }
+
+                bool anyRoot = false;
+                for (int i = 0; i < nodesList.Count; i++)
+                {
+                    if (!isChild[i])
+                    {
+                        anyRoot = true;
+                        TraverseNode(i, Matrix4x4.Identity);
+                    }
+                }
+                if (!anyRoot)
+                {
+                    TraverseNode(0, Matrix4x4.Identity);
                 }
             }
 
@@ -631,6 +778,26 @@ namespace Microsoft.UI.Xaml.Media.Media3D
             }
 
             return asset;
+        }
+
+        private static byte[]? TryResolveUriBytes(string uri, string? baseDirectory)
+        {
+            try
+            {
+                return ResolveUriBytes(uri, baseDirectory);
+            }
+            catch (FileNotFoundException)
+            {
+                return null;
+            }
+            catch (InvalidDataException)
+            {
+                return null;
+            }
+            catch (FormatException)
+            {
+                return null;
+            }
         }
 
         private static byte[] ResolveUriBytes(string uri, string? baseDirectory)
@@ -810,17 +977,67 @@ namespace Microsoft.UI.Xaml.Media.Media3D
             return buf.AsSpan(start);
         }
 
+        private static bool TrySliceSparse(
+            SparseAccessorInfo sparse,
+            List<BufferViewInfo> bvs,
+            List<byte[]> bufs,
+            out ReadOnlySpan<byte> indicesSpan,
+            out int indexStride,
+            out ReadOnlySpan<byte> valuesSpan)
+        {
+            if (sparse.Count <= 0 ||
+                sparse.IndicesBufferView < 0 || sparse.IndicesBufferView >= bvs.Count ||
+                sparse.ValuesBufferView < 0 || sparse.ValuesBufferView >= bvs.Count)
+            {
+                indicesSpan = default;
+                indexStride = 0;
+                valuesSpan = default;
+                return false;
+            }
+            BufferViewInfo idxBv = bvs[sparse.IndicesBufferView];
+            BufferViewInfo valBv = bvs[sparse.ValuesBufferView];
+            if (idxBv.BufferIndex < 0 || idxBv.BufferIndex >= bufs.Count ||
+                valBv.BufferIndex < 0 || valBv.BufferIndex >= bufs.Count)
+            {
+                indicesSpan = default;
+                indexStride = 0;
+                valuesSpan = default;
+                return false;
+            }
+            indexStride = ComponentByteSize(sparse.IndicesComponentType);
+            indicesSpan = bufs[idxBv.BufferIndex].AsSpan(idxBv.ByteOffset + sparse.IndicesByteOffset);
+            valuesSpan = bufs[valBv.BufferIndex].AsSpan(valBv.ByteOffset + sparse.ValuesByteOffset);
+            return true;
+        }
+
         private static Vector2[] ReadVec2Array(AccessorInfo acc, List<BufferViewInfo> bvs, List<byte[]> bufs)
         {
             ReadOnlySpan<byte> src = SliceAccessor(acc, bvs, bufs, out int stride, out int compSize);
             var dst = new Vector2[acc.Count];
-            if (src.IsEmpty) return dst;
-            for (int i = 0; i < acc.Count; i++)
+            if (!src.IsEmpty)
             {
-                int o = i * stride;
-                dst[i] = new Vector2(
-                    ReadComponentFloat(src.Slice(o, compSize), acc.ComponentType, acc.Normalized),
-                    ReadComponentFloat(src.Slice(o + compSize, compSize), acc.ComponentType, acc.Normalized));
+                for (int i = 0; i < acc.Count; i++)
+                {
+                    int o = i * stride;
+                    dst[i] = new Vector2(
+                        ReadComponentFloat(src.Slice(o, compSize), acc.ComponentType, acc.Normalized),
+                        ReadComponentFloat(src.Slice(o + compSize, compSize), acc.ComponentType, acc.Normalized));
+                }
+            }
+            if (acc.Sparse is { } sp && TrySliceSparse(sp, bvs, bufs, out var idxSpan, out int idxSize, out var valSpan))
+            {
+                int valStride = compSize * 2;
+                for (int s = 0; s < sp.Count; s++)
+                {
+                    int target = ReadComponentInt(idxSpan.Slice(s * idxSize, idxSize), sp.IndicesComponentType);
+                    if ((uint)target < (uint)dst.Length)
+                    {
+                        int vo = s * valStride;
+                        dst[target] = new Vector2(
+                            ReadComponentFloat(valSpan.Slice(vo, compSize), acc.ComponentType, acc.Normalized),
+                            ReadComponentFloat(valSpan.Slice(vo + compSize, compSize), acc.ComponentType, acc.Normalized));
+                    }
+                }
             }
             return dst;
         }
@@ -829,14 +1046,32 @@ namespace Microsoft.UI.Xaml.Media.Media3D
         {
             ReadOnlySpan<byte> src = SliceAccessor(acc, bvs, bufs, out int stride, out int compSize);
             var dst = new Vector3[acc.Count];
-            if (src.IsEmpty) return dst;
-            for (int i = 0; i < acc.Count; i++)
+            if (!src.IsEmpty)
             {
-                int o = i * stride;
-                dst[i] = new Vector3(
-                    ReadComponentFloat(src.Slice(o, compSize), acc.ComponentType, acc.Normalized),
-                    ReadComponentFloat(src.Slice(o + compSize, compSize), acc.ComponentType, acc.Normalized),
-                    ReadComponentFloat(src.Slice(o + compSize * 2, compSize), acc.ComponentType, acc.Normalized));
+                for (int i = 0; i < acc.Count; i++)
+                {
+                    int o = i * stride;
+                    dst[i] = new Vector3(
+                        ReadComponentFloat(src.Slice(o, compSize), acc.ComponentType, acc.Normalized),
+                        ReadComponentFloat(src.Slice(o + compSize, compSize), acc.ComponentType, acc.Normalized),
+                        ReadComponentFloat(src.Slice(o + compSize * 2, compSize), acc.ComponentType, acc.Normalized));
+                }
+            }
+            if (acc.Sparse is { } sp && TrySliceSparse(sp, bvs, bufs, out var idxSpan, out int idxSize, out var valSpan))
+            {
+                int valStride = compSize * 3;
+                for (int s = 0; s < sp.Count; s++)
+                {
+                    int target = ReadComponentInt(idxSpan.Slice(s * idxSize, idxSize), sp.IndicesComponentType);
+                    if ((uint)target < (uint)dst.Length)
+                    {
+                        int vo = s * valStride;
+                        dst[target] = new Vector3(
+                            ReadComponentFloat(valSpan.Slice(vo, compSize), acc.ComponentType, acc.Normalized),
+                            ReadComponentFloat(valSpan.Slice(vo + compSize, compSize), acc.ComponentType, acc.Normalized),
+                            ReadComponentFloat(valSpan.Slice(vo + compSize * 2, compSize), acc.ComponentType, acc.Normalized));
+                    }
+                }
             }
             return dst;
         }
@@ -845,15 +1080,34 @@ namespace Microsoft.UI.Xaml.Media.Media3D
         {
             ReadOnlySpan<byte> src = SliceAccessor(acc, bvs, bufs, out int stride, out int compSize);
             var dst = new Vector4[acc.Count];
-            if (src.IsEmpty) return dst;
-            for (int i = 0; i < acc.Count; i++)
+            if (!src.IsEmpty)
             {
-                int o = i * stride;
-                dst[i] = new Vector4(
-                    ReadComponentFloat(src.Slice(o, compSize), acc.ComponentType, acc.Normalized),
-                    ReadComponentFloat(src.Slice(o + compSize, compSize), acc.ComponentType, acc.Normalized),
-                    ReadComponentFloat(src.Slice(o + compSize * 2, compSize), acc.ComponentType, acc.Normalized),
-                    ReadComponentFloat(src.Slice(o + compSize * 3, compSize), acc.ComponentType, acc.Normalized));
+                for (int i = 0; i < acc.Count; i++)
+                {
+                    int o = i * stride;
+                    dst[i] = new Vector4(
+                        ReadComponentFloat(src.Slice(o, compSize), acc.ComponentType, acc.Normalized),
+                        ReadComponentFloat(src.Slice(o + compSize, compSize), acc.ComponentType, acc.Normalized),
+                        ReadComponentFloat(src.Slice(o + compSize * 2, compSize), acc.ComponentType, acc.Normalized),
+                        ReadComponentFloat(src.Slice(o + compSize * 3, compSize), acc.ComponentType, acc.Normalized));
+                }
+            }
+            if (acc.Sparse is { } sp && TrySliceSparse(sp, bvs, bufs, out var idxSpan, out int idxSize, out var valSpan))
+            {
+                int valStride = compSize * 4;
+                for (int s = 0; s < sp.Count; s++)
+                {
+                    int target = ReadComponentInt(idxSpan.Slice(s * idxSize, idxSize), sp.IndicesComponentType);
+                    if ((uint)target < (uint)dst.Length)
+                    {
+                        int vo = s * valStride;
+                        dst[target] = new Vector4(
+                            ReadComponentFloat(valSpan.Slice(vo, compSize), acc.ComponentType, acc.Normalized),
+                            ReadComponentFloat(valSpan.Slice(vo + compSize, compSize), acc.ComponentType, acc.Normalized),
+                            ReadComponentFloat(valSpan.Slice(vo + compSize * 2, compSize), acc.ComponentType, acc.Normalized),
+                            ReadComponentFloat(valSpan.Slice(vo + compSize * 3, compSize), acc.ComponentType, acc.Normalized));
+                    }
+                }
             }
             return dst;
         }
@@ -877,10 +1131,54 @@ namespace Microsoft.UI.Xaml.Media.Media3D
         {
             ReadOnlySpan<byte> src = SliceAccessor(acc, bvs, bufs, out int stride, out int compSize);
             var dst = new int[acc.Count];
-            if (src.IsEmpty) return dst;
-            for (int i = 0; i < acc.Count; i++)
+            if (!src.IsEmpty)
             {
-                dst[i] = ReadComponentInt(src.Slice(i * stride, compSize), acc.ComponentType);
+                for (int i = 0; i < acc.Count; i++)
+                {
+                    dst[i] = ReadComponentInt(src.Slice(i * stride, compSize), acc.ComponentType);
+                }
+            }
+            if (acc.Sparse is { } sp && TrySliceSparse(sp, bvs, bufs, out var idxSpan, out int idxSize, out var valSpan))
+            {
+                for (int s = 0; s < sp.Count; s++)
+                {
+                    int target = ReadComponentInt(idxSpan.Slice(s * idxSize, idxSize), sp.IndicesComponentType);
+                    if ((uint)target < (uint)dst.Length)
+                    {
+                        dst[target] = ReadComponentInt(valSpan.Slice(s * compSize, compSize), acc.ComponentType);
+                    }
+                }
+            }
+            return dst;
+        }
+
+        private static uint[] ReadUIntScalarArray(AccessorInfo acc, List<BufferViewInfo> bvs, List<byte[]> bufs)
+        {
+            ReadOnlySpan<byte> src = SliceAccessor(acc, bvs, bufs, out int stride, out int compSize);
+            var dst = new uint[acc.Count];
+            if (!src.IsEmpty)
+            {
+                for (int i = 0; i < acc.Count; i++)
+                {
+                    ReadOnlySpan<byte> elem = src.Slice(i * stride, compSize);
+                    dst[i] = acc.ComponentType == 5126
+                        ? (uint)MathF.Max(0.0f, MathF.Round(BinaryPrimitives.ReadSingleLittleEndian(elem)))
+                        : (uint)Math.Max(0, ReadComponentInt(elem, acc.ComponentType));
+                }
+            }
+            if (acc.Sparse is { } sp && TrySliceSparse(sp, bvs, bufs, out var idxSpan, out int idxSize, out var valSpan))
+            {
+                for (int s = 0; s < sp.Count; s++)
+                {
+                    int target = ReadComponentInt(idxSpan.Slice(s * idxSize, idxSize), sp.IndicesComponentType);
+                    if ((uint)target < (uint)dst.Length)
+                    {
+                        ReadOnlySpan<byte> elem = valSpan.Slice(s * compSize, compSize);
+                        dst[target] = acc.ComponentType == 5126
+                            ? (uint)MathF.Max(0.0f, MathF.Round(BinaryPrimitives.ReadSingleLittleEndian(elem)))
+                            : (uint)Math.Max(0, ReadComponentInt(elem, acc.ComponentType));
+                    }
+                }
             }
             return dst;
         }

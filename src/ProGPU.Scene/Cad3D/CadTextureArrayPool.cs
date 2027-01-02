@@ -14,17 +14,23 @@ namespace ProGPU.Scene.Cad3D
     public sealed unsafe class CadTextureArrayPool : IDisposable
     {
         public const uint DefaultTileSize = 256;
-        public const uint MaxArrayLayers = 64;
+        public const uint MaxArrayLayers = 128;
 
         private readonly WgpuContext _context;
         private readonly uint _tileSize;
         private readonly uint _capacityLayers;
+        private readonly uint _mipLevelCount;
         private readonly Dictionary<TextureSlotKey, int> _residentSlots = new();
+        private readonly TextureSlotKey?[] _layerKeys;
+        private readonly ulong[] _layerLastUsedFrame;
         private readonly byte[] _scratchRgba;
+        private readonly byte[] _mipScratchA;
+        private readonly byte[] _mipScratchB;
         private GpuTexture? _arrayTexture;
         private TextureView* _arrayView;
         private Sampler* _sampler;
         private int _nextLayer;
+        private ulong _frameCounter = 1;
         private bool _disposed;
 
         private readonly record struct TextureSlotKey(object SourceKey, int Version, bool IsSrgb);
@@ -38,15 +44,43 @@ namespace ProGPU.Scene.Cad3D
             _context = context;
             _tileSize = Math.Clamp(tileSize, 16u, 1024u);
             _capacityLayers = Math.Clamp(capacityLayers, 4u, 256u);
+            _mipLevelCount = ComputeMipCount(_tileSize);
+            _layerKeys = new TextureSlotKey?[_capacityLayers];
+            _layerLastUsedFrame = new ulong[_capacityLayers];
             _scratchRgba = new byte[_tileSize * _tileSize * 4u];
+            uint halfSize = Math.Max(1u, _tileSize / 2u);
+            _mipScratchA = new byte[halfSize * halfSize * 4u];
+            _mipScratchB = new byte[Math.Max(1u, halfSize / 2u) * Math.Max(1u, halfSize / 2u) * 4u];
             InitializeResources();
         }
 
         public uint TileSize => _tileSize;
         public uint CapacityLayers => _capacityLayers;
+        public uint MipLevelCount => _mipLevelCount;
         public int AllocatedLayerCount => _nextLayer;
         public TextureView* ArrayViewPtr => _arrayView;
         public Sampler* SamplerPtr => _sampler;
+
+        /// <summary>
+        /// Advances the LRU frame clock so layers acquired during the current frame are
+        /// protected from eviction when the pool reaches capacity.
+        /// </summary>
+        public void BeginFrame()
+        {
+            _frameCounter++;
+        }
+
+        private static uint ComputeMipCount(uint size)
+        {
+            uint mips = 1u;
+            uint s = size;
+            while (s > 1u)
+            {
+                s >>= 1;
+                mips++;
+            }
+            return mips;
+        }
 
         private void InitializeResources()
         {
@@ -60,7 +94,7 @@ namespace ProGPU.Scene.Cad3D
                 sampleCount: 1,
                 alphaMode: GpuTextureAlphaMode.Straight,
                 depthOrArrayLayers: _capacityLayers,
-                mipLevelCount: 1,
+                mipLevelCount: _mipLevelCount,
                 dimension: GpuTextureDimension.Dimension2D);
 
             var viewDesc = new TextureViewDescriptor
@@ -68,7 +102,7 @@ namespace ProGPU.Scene.Cad3D
                 Format = TextureFormat.Rgba8Unorm,
                 Dimension = TextureViewDimension.Dimension2DArray,
                 BaseMipLevel = 0,
-                MipLevelCount = 1,
+                MipLevelCount = _mipLevelCount,
                 BaseArrayLayer = 0,
                 ArrayLayerCount = _capacityLayers,
                 Aspect = TextureAspect.All,
@@ -88,7 +122,7 @@ namespace ProGPU.Scene.Cad3D
                 MinFilter = FilterMode.Linear,
                 MipmapFilter = MipmapFilterMode.Linear,
                 LodMinClamp = 0.0f,
-                LodMaxClamp = 32.0f,
+                LodMaxClamp = _mipLevelCount > 0 ? _mipLevelCount - 1 : 0.0f,
                 Compare = CompareFunction.Undefined,
                 MaxAnisotropy = 1,
             };
@@ -102,6 +136,8 @@ namespace ProGPU.Scene.Cad3D
             FillSolidLayer(0, 255, 255, 255, 255);
             // Layer 1: flat tangent normal (128, 128, 255, 255)
             FillSolidLayer(1, 128, 128, 255, 255);
+            _layerLastUsedFrame[0] = ulong.MaxValue;
+            _layerLastUsedFrame[1] = ulong.MaxValue;
             _nextLayer = 2;
         }
 
@@ -114,7 +150,39 @@ namespace ProGPU.Scene.Cad3D
                 _scratchRgba[i + 2] = b;
                 _scratchRgba[i + 3] = a;
             }
-            WriteLayerPixels(layer, _scratchRgba);
+            WriteLayerWithMipmaps(layer, _scratchRgba);
+        }
+
+        private int AllocateOrEvictLayer(TextureSlotKey newKey)
+        {
+            if (_nextLayer < (int)_capacityLayers)
+            {
+                int slot = _nextLayer++;
+                _layerKeys[slot] = newKey;
+                _layerLastUsedFrame[slot] = _frameCounter;
+                return slot;
+            }
+
+            // Evict least-recently-used dynamic layer (layers 2..capacity-1), never overwriting
+            // pinned neutral layers 0..1 and preferring entries from older frames.
+            int victim = 2;
+            ulong oldestFrame = _layerLastUsedFrame[2];
+            for (int i = 3; i < (int)_capacityLayers; i++)
+            {
+                if (_layerLastUsedFrame[i] < oldestFrame)
+                {
+                    oldestFrame = _layerLastUsedFrame[i];
+                    victim = i;
+                }
+            }
+
+            if (_layerKeys[victim] is { } evictedKey)
+            {
+                _residentSlots.Remove(evictedKey);
+            }
+            _layerKeys[victim] = newKey;
+            _layerLastUsedFrame[victim] = _frameCounter;
+            return victim;
         }
 
         /// <summary>
@@ -152,55 +220,37 @@ namespace ProGPU.Scene.Cad3D
                 var slotKey = new TextureSlotKey(keyObj, version, input.IsSrgb);
                 if (_residentSlots.TryGetValue(slotKey, out int existingLayer))
                 {
+                    _layerLastUsedFrame[existingLayer] = _frameCounter;
                     return existingLayer;
                 }
 
-                if (_nextLayer >= (int)_capacityLayers)
-                {
-                    // Pool full: reset dynamic user layers (keeping neutral layers 0..1)
-                    _residentSlots.Clear();
-                    _nextLayer = 2;
-                }
-
-                int assignedLayer = _nextLayer++;
-
                 if (input.RgbaPixels != null && input.Width > 0 && input.Height > 0)
                 {
+                    int assignedLayer = AllocateOrEvictLayer(slotKey);
                     ResampleRgbaIntoScratch(input.RgbaPixels, input.Width, input.Height);
-                    WriteLayerPixels((uint)assignedLayer, _scratchRgba);
+                    WriteLayerWithMipmaps((uint)assignedLayer, _scratchRgba);
                     _residentSlots[slotKey] = assignedLayer;
                     return assignedLayer;
                 }
 
-                if (lease != null && lease.Texture.Format is TextureFormat.Rgba8Unorm or TextureFormat.Rgba8UnormSrgb or TextureFormat.Bgra8Unorm or TextureFormat.Bgra8UnormSrgb)
+                if (lease != null &&
+                    lease.Texture.Format is TextureFormat.Rgba8Unorm or TextureFormat.Rgba8UnormSrgb or TextureFormat.Bgra8Unorm or TextureFormat.Bgra8UnormSrgb &&
+                    lease.Texture.Usage.HasFlag(TextureUsage.CopySrc))
                 {
-                    // If source texture matches tile size and format, copy directly on GPU; otherwise read & resample.
                     GpuTexture src = lease.Texture;
-                    if (src.Width == _tileSize &&
-                        src.Height == _tileSize &&
-                        (src.Format == TextureFormat.Rgba8Unorm || src.Format == TextureFormat.Rgba8UnormSrgb) &&
-                        src.Usage.HasFlag(TextureUsage.CopySrc))
+                    int assignedLayer = AllocateOrEvictLayer(slotKey);
+                    byte[] pixels = src.ReadPixels();
+                    if (src.Format is TextureFormat.Bgra8Unorm or TextureFormat.Bgra8UnormSrgb)
                     {
-                        CopyTextureToLayer(src, (uint)assignedLayer);
-                        _residentSlots[slotKey] = assignedLayer;
-                        return assignedLayer;
-                    }
-
-                    if (src.Usage.HasFlag(TextureUsage.CopySrc))
-                    {
-                        byte[] pixels = src.ReadPixels();
-                        if (src.Format is TextureFormat.Bgra8Unorm or TextureFormat.Bgra8UnormSrgb)
+                        for (int i = 0; i + 3 < pixels.Length; i += 4)
                         {
-                            for (int i = 0; i + 3 < pixels.Length; i += 4)
-                            {
-                                (pixels[i], pixels[i + 2]) = (pixels[i + 2], pixels[i]);
-                            }
+                            (pixels[i], pixels[i + 2]) = (pixels[i + 2], pixels[i]);
                         }
-                        ResampleRgbaIntoScratch(pixels, src.Width, src.Height);
-                        WriteLayerPixels((uint)assignedLayer, _scratchRgba);
-                        _residentSlots[slotKey] = assignedLayer;
-                        return assignedLayer;
                     }
+                    ResampleRgbaIntoScratch(pixels, src.Width, src.Height);
+                    WriteLayerWithMipmaps((uint)assignedLayer, _scratchRgba);
+                    _residentSlots[slotKey] = assignedLayer;
+                    return assignedLayer;
                 }
 
                 return 0;
@@ -253,63 +303,83 @@ namespace ProGPU.Scene.Cad3D
             }
         }
 
-        private void WriteLayerPixels(uint layer, ReadOnlySpan<byte> rgba)
+        private void WriteLayerWithMipmaps(uint layer, byte[] level0Rgba)
+        {
+            WriteMipPixels(layer, 0u, _tileSize, _tileSize, level0Rgba.AsSpan(0, (int)(_tileSize * _tileSize * 4u)));
+
+            ReadOnlySpan<byte> prevSpan = level0Rgba;
+            uint prevW = _tileSize;
+            uint prevH = _tileSize;
+
+            for (uint mip = 1u; mip < _mipLevelCount; mip++)
+            {
+                uint dstW = Math.Max(1u, prevW >> 1);
+                uint dstH = Math.Max(1u, prevH >> 1);
+                byte[] dstBuf = (mip & 1u) != 0u ? _mipScratchA : _mipScratchB;
+                DownsampleBox2x2(prevSpan, prevW, prevH, dstBuf, dstW, dstH);
+                int byteCount = (int)(dstW * dstH * 4u);
+                WriteMipPixels(layer, mip, dstW, dstH, dstBuf.AsSpan(0, byteCount));
+                prevSpan = dstBuf.AsSpan(0, byteCount);
+                prevW = dstW;
+                prevH = dstH;
+            }
+        }
+
+        private static void DownsampleBox2x2(
+            ReadOnlySpan<byte> src,
+            uint srcW,
+            uint srcH,
+            byte[] dst,
+            uint dstW,
+            uint dstH)
+        {
+            for (uint y = 0; y < dstH; y++)
+            {
+                uint sy0 = Math.Min(y * 2u, srcH - 1u);
+                uint sy1 = Math.Min(sy0 + 1u, srcH - 1u);
+                for (uint x = 0; x < dstW; x++)
+                {
+                    uint sx0 = Math.Min(x * 2u, srcW - 1u);
+                    uint sx1 = Math.Min(sx0 + 1u, srcW - 1u);
+                    int i00 = (int)((sy0 * srcW + sx0) * 4u);
+                    int i10 = (int)((sy0 * srcW + sx1) * 4u);
+                    int i01 = (int)((sy1 * srcW + sx0) * 4u);
+                    int i11 = (int)((sy1 * srcW + sx1) * 4u);
+                    int o = (int)((y * dstW + x) * 4u);
+                    for (int c = 0; c < 4; c++)
+                    {
+                        int sum = src[i00 + c] + src[i10 + c] + src[i01 + c] + src[i11 + c] + 2;
+                        dst[o + c] = (byte)(sum >> 2);
+                    }
+                }
+            }
+        }
+
+        private void WriteMipPixels(uint layer, uint mipLevel, uint width, uint height, ReadOnlySpan<byte> rgba)
         {
             var dst = new ImageCopyTexture
             {
                 Texture = _arrayTexture!.TexturePtr,
-                MipLevel = 0,
+                MipLevel = mipLevel,
                 Origin = new Origin3D { X = 0, Y = 0, Z = layer },
                 Aspect = TextureAspect.All,
             };
             var layout = new TextureDataLayout
             {
                 Offset = 0,
-                BytesPerRow = _tileSize * 4u,
-                RowsPerImage = _tileSize,
+                BytesPerRow = width * 4u,
+                RowsPerImage = height,
             };
             var extent = new Extent3D
             {
-                Width = _tileSize,
-                Height = _tileSize,
+                Width = width,
+                Height = height,
                 DepthOrArrayLayers = 1,
             };
             fixed (byte* ptr = rgba)
             {
                 _context.Api.QueueWriteTexture(_context.Queue, &dst, ptr, (nuint)rgba.Length, &layout, &extent);
             }
-        }
-
-        private void CopyTextureToLayer(GpuTexture source, uint layer)
-        {
-            var encDesc = new CommandEncoderDescriptor();
-            CommandEncoder* encoder = _context.Api.DeviceCreateCommandEncoder(_context.Device, &encDesc);
-            var srcCopy = new ImageCopyTexture
-            {
-                Texture = source.TexturePtr,
-                MipLevel = 0,
-                Origin = new Origin3D { X = 0, Y = 0, Z = 0 },
-                Aspect = TextureAspect.All,
-            };
-            var dstCopy = new ImageCopyTexture
-            {
-                Texture = _arrayTexture!.TexturePtr,
-                MipLevel = 0,
-                Origin = new Origin3D { X = 0, Y = 0, Z = layer },
-                Aspect = TextureAspect.All,
-            };
-            var extent = new Extent3D
-            {
-                Width = _tileSize,
-                Height = _tileSize,
-                DepthOrArrayLayers = 1,
-            };
-            _context.Api.CommandEncoderCopyTextureToTexture(encoder, &srcCopy, &dstCopy, &extent);
-            var cbDesc = new CommandBufferDescriptor();
-            CommandBuffer* cb = _context.Api.CommandEncoderFinish(encoder, &cbDesc);
-            _context.Submit(1, &cb);
-            _context.Api.CommandBufferRelease(cb);
-            _context.Api.CommandEncoderRelease(encoder);
         }
 
         public void Dispose()

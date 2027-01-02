@@ -17,7 +17,7 @@ pub mod gltf;
 pub mod gpu;
 
 #[cfg(feature = "gpu")]
-pub use gpu::{CadRenderOutput, CadViewport3DEngine};
+pub use gpu::{CadFrameReport, CadRenderOutput, CadViewport3DEngine};
 
 /// Surface visualization mode for CAD, CAM, and scientific rendering.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -63,6 +63,8 @@ pub enum CadColormap {
     Coolwarm = 3,
     /// Linear luminance grayscale palette.
     Grayscale = 4,
+    /// Perceptually uniform Inferno palette for thermal/stress visualization.
+    Inferno = 5,
 }
 
 /// glTF 2.0 material alpha handling mode.
@@ -877,6 +879,8 @@ pub struct CadPbrMaterial {
     pub clearcoat_factor: f32,
     /// Clearcoat perceptual roughness.
     pub clearcoat_roughness: f32,
+    /// Dielectric optical transmission factor in `[0, 1]` (`KHR_materials_transmission`).
+    pub transmission_factor: f32,
     /// Unlit flag (`KHR_materials_unlit`).
     pub unlit: bool,
     /// Optional index into [`CadViewportScene::textures`] for base color map.
@@ -917,6 +921,7 @@ impl Default for CadPbrMaterial {
             ior: 1.5,
             clearcoat_factor: 0.0,
             clearcoat_roughness: 0.1,
+            transmission_factor: 0.0,
             unlit: false,
             base_color_texture: None,
             base_color_uv: CadTextureUvTransform::default(),
@@ -935,7 +940,9 @@ impl Default for CadPbrMaterial {
 impl CadPbrMaterial {
     /// Returns `true` when this material requires transparent / WBOIT rendering.
     pub fn is_transparent(&self) -> bool {
-        self.alpha_mode == CadAlphaMode::Blend || self.base_color_factor[3] < 0.999
+        self.alpha_mode == CadAlphaMode::Blend
+            || self.base_color_factor[3] < 0.999
+            || self.transmission_factor > 0.001
     }
 }
 
@@ -1075,6 +1082,8 @@ pub struct CadViewportScene {
     pub width: u32,
     /// Target height in pixels.
     pub height: u32,
+    /// MSAA sample count (`1` for single-sample or `4` for 4× MSAA with resolve).
+    pub sample_count: u32,
     /// Projection matrix (WebGPU `[0, 1]` depth, row-vector layout).
     pub projection: [[f32; 4]; 4],
     /// View matrix (row-vector layout).
@@ -1107,7 +1116,7 @@ pub struct CadViewportScene {
     pub textures: Vec<CadTextureImage>,
     /// Per-instance occurrences dispatched to GPU compute culling.
     pub instances: Vec<CadInstanceData>,
-    /// Scene lights (up to 8).
+    /// Scene lights (up to 16).
     pub lights: Vec<CadLightData>,
     /// Analytic clipping/section planes (up to 8).
     pub clipping_planes: Vec<CadClippingPlane>,
@@ -1118,6 +1127,7 @@ impl Default for CadViewportScene {
         Self {
             width: 256,
             height: 256,
+            sample_count: 1,
             projection: mat4_perspective_rh(45.0_f32.to_radians(), 1.0, 0.1, 1000.0),
             view: mat4_look_at([0.0, 0.0, 5.0], [0.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
             is_orthographic: false,

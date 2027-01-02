@@ -29,6 +29,7 @@ namespace ProGPU.Scene.Cad3D
         Turbo = 2,
         Coolwarm = 3,
         Grayscale = 4,
+        Inferno = 5,
     }
 
     public enum CadAlphaMode : int

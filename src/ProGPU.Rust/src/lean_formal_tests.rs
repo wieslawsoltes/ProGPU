@@ -267,7 +267,7 @@ fn differential_shader_invariants_against_lean_oracle() {
     }
 
     queries.push("shader_count".to_string());
-    expected.push("144".to_string());
+    expected.push("150".to_string());
 
     if let Some(lines) = query_lean_oracle(&queries) {
         for (exp, got) in expected.iter().zip(lines.iter()) {
@@ -418,7 +418,7 @@ fn differential_full_codebase_against_lean_oracle() {
 
     // 3. Cross-domain Phase 4-6 Lean oracle vectors across all 10 ProGPU domains.
     for &(q, exp) in &[
-        ("codebase_unit_count", "108"),
+        ("codebase_unit_count", "109"),
         ("effect_ping_pong 3 0", "3 0 1 1"),
         ("effect_ping_pong 1 1", "1 0 2 0"),
         ("buffer_capacity 512 900 256 1000", "1000"),

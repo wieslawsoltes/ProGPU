@@ -285,8 +285,11 @@ public static class Mesh3DViewerPage
 
     private static bool _useEngineeringCadPipeline = false;
     private static CadVisualizationMode _cadVisualizationMode = CadVisualizationMode.PbrRealistic;
+    private static CadColormap _cadColormap = CadColormap.Viridis;
+    private static CadTransparencyMode _cadTransparencyMode = CadTransparencyMode.WeightedBlendedOit;
     private static string _cadMaterialPreset = "Machined Aluminum";
     private static bool _sectionPlaneEnabled = false;
+    private static bool _sectionStencilCapEnabled = true;
     private static float _sectionPlaneY = 0.0f;
     private static bool _cadWireframeEnabled = false;
     private static bool _cadFeatureEdgesEnabled = true;
@@ -301,6 +304,7 @@ public static class Mesh3DViewerPage
     private static Run? _statsTrianglesRun;
     private static Run? _statsBoundsRun;
     private static Run? _statsMemoryRun;
+    private static Run? _cadTelemetryRun;
     private static string _customObjPath = "";
 
     private static RichTextBlock? _statsNameBlock;
@@ -308,6 +312,7 @@ public static class Mesh3DViewerPage
     private static RichTextBlock? _statsTrianglesBlock;
     private static RichTextBlock? _statsBoundsBlock;
     private static RichTextBlock? _statsMemoryBlock;
+    private static RichTextBlock? _cadTelemetryBlock;
 
     public static FrameworkElement Create()
     {
@@ -676,8 +681,60 @@ public static class Mesh3DViewerPage
         };
         cadStack.AddChild(cadMatCombo);
 
+        var cadColormapCombo = new ComboBox
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Margin = new Thickness(0, 0, 0, 8f)
+        };
+        cadColormapCombo.Items.Add(new ComboBoxItem { Text = "Colormap: Viridis" });
+        cadColormapCombo.Items.Add(new ComboBoxItem { Text = "Colormap: Plasma" });
+        cadColormapCombo.Items.Add(new ComboBoxItem { Text = "Colormap: Turbo" });
+        cadColormapCombo.Items.Add(new ComboBoxItem { Text = "Colormap: Coolwarm" });
+        cadColormapCombo.Items.Add(new ComboBoxItem { Text = "Colormap: Grayscale" });
+        cadColormapCombo.Items.Add(new ComboBoxItem { Text = "Colormap: Inferno" });
+        cadColormapCombo.SelectedItem = (ComboBoxItem)cadColormapCombo.Items[0];
+        cadColormapCombo.SelectionChanged += (s, e) =>
+        {
+            if (cadColormapCombo.SelectedItem is ComboBoxItem item)
+            {
+                _cadColormap = item.Text switch
+                {
+                    "Colormap: Plasma" => CadColormap.Plasma,
+                    "Colormap: Turbo" => CadColormap.Turbo,
+                    "Colormap: Coolwarm" => CadColormap.Coolwarm,
+                    "Colormap: Grayscale" => CadColormap.Grayscale,
+                    "Colormap: Inferno" => CadColormap.Inferno,
+                    _ => CadColormap.Viridis,
+                };
+                _useEngineeringCadPipeline = true;
+                cadEnableChk.IsChecked = true;
+                UpdateViewportModels();
+            }
+        };
+        cadStack.AddChild(cadColormapCombo);
+
+        var cadTransCombo = new ComboBox
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Margin = new Thickness(0, 0, 0, 8f)
+        };
+        cadTransCombo.Items.Add(new ComboBoxItem { Text = "Transparency: WBOIT (OIT)" });
+        cadTransCombo.Items.Add(new ComboBoxItem { Text = "Transparency: Sorted Alpha" });
+        cadTransCombo.SelectedItem = (ComboBoxItem)cadTransCombo.Items[0];
+        cadTransCombo.SelectionChanged += (s, e) =>
+        {
+            if (cadTransCombo.SelectedItem is ComboBoxItem item)
+            {
+                _cadTransparencyMode = item.Text == "Transparency: Sorted Alpha"
+                    ? CadTransparencyMode.SortedAlpha
+                    : CadTransparencyMode.WeightedBlendedOit;
+                UpdateViewportModels();
+            }
+        };
+        cadStack.AddChild(cadTransCombo);
+
         var sectionText = new RichTextBlock { Font = AppState.GetFont(), FontSize = 11.5f };
-        sectionText.Inlines.Add(new Run("Analytic Section Plane + Stencil Cap"));
+        sectionText.Inlines.Add(new Run("Analytic Section Plane"));
         var sectionChk = new CheckBox
         {
             Content = sectionText,
@@ -695,6 +752,24 @@ public static class Mesh3DViewerPage
             UpdateViewportModels();
         };
         cadStack.AddChild(sectionChk);
+
+        var stencilCapText = new RichTextBlock { Font = AppState.GetFont(), FontSize = 11.5f };
+        stencilCapText.Inlines.Add(new Run("Stencil Solid Section Cap"));
+        var stencilCapChk = new CheckBox
+        {
+            Content = stencilCapText,
+            IsChecked = _sectionStencilCapEnabled,
+            Margin = new Thickness(0, 0, 0, 4f)
+        };
+        stencilCapChk.CheckedChanged += (s, e) =>
+        {
+            _sectionStencilCapEnabled = stencilCapChk.IsChecked;
+            if (_sectionPlaneEnabled)
+            {
+                UpdateViewportModels();
+            }
+        };
+        cadStack.AddChild(stencilCapChk);
 
         var sectionSlider = new Microsoft.UI.Xaml.Controls.Slider
         {
@@ -734,7 +809,7 @@ public static class Mesh3DViewerPage
         {
             Content = edgeText,
             IsChecked = _cadFeatureEdgesEnabled,
-            Margin = new Thickness(0, 0, 0, 2f)
+            Margin = new Thickness(0, 0, 0, 6f)
         };
         edgeChk.CheckedChanged += (s, e) =>
         {
@@ -742,6 +817,17 @@ public static class Mesh3DViewerPage
             UpdateViewportModels();
         };
         cadStack.AddChild(edgeChk);
+
+        _cadTelemetryRun = new Run("Click Persp viewport to pick CAD part");
+        _cadTelemetryBlock = new RichTextBlock
+        {
+            Font = AppState.GetFont(),
+            FontSize = 10.5f,
+            Foreground = new ThemeResourceBrush("TextSecondary"),
+            Margin = new Thickness(0, 2f, 0, 0),
+        };
+        _cadTelemetryBlock.Inlines.Add(_cadTelemetryRun);
+        cadStack.AddChild(_cadTelemetryBlock);
 
         sidebarStack.AddChild(cadCard);
 
@@ -1112,6 +1198,36 @@ public static class Mesh3DViewerPage
         };
         _model4 = new ModelVisual3D();
         _viewport4.Children.Add(_model4);
+        _viewport4.PointerPressed += (s, e) =>
+        {
+            if (_viewport4 == null || !e.IsLeftButtonPressed)
+            {
+                return;
+            }
+            if (_viewport4.TryPickCadInstance(e.Position, out CadPickResult hit))
+            {
+                if (hit.Visual is InstancedMeshVisual3D instVis)
+                {
+                    for (int i = 0; i < instVis.Instances.Count; i++)
+                    {
+                        instVis.Instances[i].IsSelected = i == hit.InstanceIndex;
+                    }
+                    _viewport4.Invalidate();
+                }
+                if (_cadTelemetryRun != null)
+                {
+                    CadCullingStatistics cs = _viewport4.LastCadFrameMetrics.CullingStatistics;
+                    _cadTelemetryRun.Text = $"Picked ID #{hit.ObjectId} (tri {hit.TriangleIndex}) | Vis: {cs.VisibleOpaqueCount}O/{cs.VisibleTransparentCount}T Culled: {cs.FrustumCulledCount}F/{cs.OcclusionCulledCount}Z";
+                    _cadTelemetryBlock?.Invalidate();
+                }
+            }
+            else if (_cadTelemetryRun != null)
+            {
+                CadCullingStatistics cs = _viewport4.LastCadFrameMetrics.CullingStatistics;
+                _cadTelemetryRun.Text = $"No hit | Vis: {cs.VisibleOpaqueCount}O/{cs.VisibleTransparentCount}T Culled: {cs.FrustumCulledCount}F/{cs.OcclusionCulledCount}Z";
+                _cadTelemetryBlock?.Invalidate();
+            }
+        };
         viewportStack4.AddChild(_viewport4);
 
         var headerStack4 = new Microsoft.UI.Xaml.Controls.StackPanel
@@ -1392,8 +1508,10 @@ public static class Mesh3DViewerPage
             ? Viewport3DPipelineMode.EngineeringCad
             : Viewport3DPipelineMode.Auto;
         vp.VisualizationMode = _cadVisualizationMode;
+        vp.ScientificOptions = vp.ScientificOptions with { Colormap = _cadColormap };
         vp.CullingMode = CadCullingMode.All;
-        vp.TransparencyMode = CadTransparencyMode.WeightedBlendedOit;
+        vp.TransparencyMode = _cadTransparencyMode;
+        vp.EnableCullingReadback = _useEngineeringCadPipeline && ReferenceEquals(vp, _viewport4);
         vp.WireframeStyle = _cadWireframeEnabled ? CadWireframeStyle.CadDefault : CadWireframeStyle.Disabled;
         vp.EdgeHighlightStyle = _cadFeatureEdgesEnabled && _useEngineeringCadPipeline
             ? CadEdgeHighlightStyle.EngineeringDefault
@@ -1401,10 +1519,13 @@ public static class Mesh3DViewerPage
         vp.ClippingPlanes.Clear();
         if (_sectionPlaneEnabled)
         {
+            CadSectionPlaneFlags planeFlags = _sectionStencilCapEnabled
+                ? CadSectionPlaneFlags.Default | CadSectionPlaneFlags.StencilCap
+                : CadSectionPlaneFlags.Default;
             vp.AddSectionPlane(
                 new Vector3(0f, _sectionPlaneY, 0f),
                 -Vector3.UnitY,
-                flags: CadSectionPlaneFlags.Default | CadSectionPlaneFlags.StencilCap);
+                flags: planeFlags);
         }
     }
 

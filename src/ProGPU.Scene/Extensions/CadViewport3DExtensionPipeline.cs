@@ -293,12 +293,17 @@ namespace ProGPU.Scene.Extensions
         private PipelineLayout* _oitCompositeSinglePipelineLayout;
         private PipelineLayout* _oitCompositeMsaaPipelineLayout;
 
+        private TextureFormat _pipelineColorFormat = TextureFormat.Rgba8Unorm;
         private RenderPipeline* _opaqueBackCullSingle;
         private RenderPipeline* _opaqueBackCullMsaa;
         private RenderPipeline* _opaqueDoubleSidedSingle;
         private RenderPipeline* _opaqueDoubleSidedMsaa;
+        private RenderPipeline* _alphaBlendSingle;
+        private RenderPipeline* _alphaBlendMsaa;
         private RenderPipeline* _depthPrepassSingle;
         private RenderPipeline* _depthPrepassMsaa;
+        private RenderPipeline* _depthPrepassDoubleSidedSingle;
+        private RenderPipeline* _depthPrepassDoubleSidedMsaa;
         private RenderPipeline* _sectionStencilSingle;
         private RenderPipeline* _sectionStencilMsaa;
         private RenderPipeline* _sectionCapSingle;
@@ -324,6 +329,7 @@ namespace ProGPU.Scene.Extensions
         {
             _compileIndex = 0;
             _pendingReadbacks.Clear();
+            _textureArrayPool?.BeginFrame();
             if (_pendingCommandBuffers.Count > 0 && _context != null && !_context.IsDisposed)
             {
                 IWebGpuApi wgpu = _context.Api;
@@ -441,6 +447,7 @@ namespace ProGPU.Scene.Extensions
             EnsureComputePipelines(compositor, hizRequested, sampleCount);
             EnsureRenderPipelines(
                 compositor,
+                payload.ColorTexture.Format,
                 sampleCount,
                 hasOpaqueBatches,
                 hasTransparentBatches,
@@ -459,7 +466,7 @@ namespace ProGPU.Scene.Extensions
             int indirectDrawCalls = 0;
 
             // 10a. Optional single-frame occluder depth prepass + Hi-Z pyramid generation
-            if (useSingleFramePrepass)
+            if (useSingleFramePrepass && supportsIndirect)
             {
                 wgpu.CommandEncoderCopyBufferToBuffer(
                     encoder,
@@ -472,18 +479,25 @@ namespace ProGPU.Scene.Extensions
                 EncodeComputeCull(wgpu, encoder, state, batches.Count, payload.Instances.Count);
 
                 RenderPassEncoder* prepass = BeginDepthPrepass(wgpu, encoder, activeDepth);
-                RenderPipeline* prepassPipe = sampleCount == 4 ? _depthPrepassMsaa : _depthPrepassSingle;
-                wgpu.RenderPassEncoderSetPipeline(prepass, prepassPipe);
                 wgpu.RenderPassEncoderSetBindGroup(prepass, 0, state.SurfaceSceneBindGroup, 0, null);
                 wgpu.RenderPassEncoderSetBindGroup(prepass, 1, _textureArrayBindGroup, 0, null);
                 wgpu.RenderPassEncoderSetVertexBuffer(prepass, 0, state.VertexBuffer!.BufferPtr, 0, state.VertexBuffer.Size);
                 wgpu.RenderPassEncoderSetIndexBuffer(prepass, state.IndexBuffer!.BufferPtr, IndexFormat.Uint32, 0, state.IndexBuffer.Size);
 
+                RenderPipeline* activePrepassPipe = null;
                 for (int b = 0; b < batches.Count; b++)
                 {
                     if (!batches[b].HasOccluders || batches[b].TransparentOit)
                     {
                         continue;
+                    }
+                    RenderPipeline* reqPrepass = batches[b].DoubleSided
+                        ? (sampleCount == 4 ? _depthPrepassDoubleSidedMsaa : _depthPrepassDoubleSidedSingle)
+                        : (sampleCount == 4 ? _depthPrepassMsaa : _depthPrepassSingle);
+                    if (reqPrepass != activePrepassPipe)
+                    {
+                        wgpu.RenderPassEncoderSetPipeline(prepass, reqPrepass);
+                        activePrepassPipe = reqPrepass;
                     }
                     uint dynOffset = (uint)b * BatchUniformStride;
                     wgpu.RenderPassEncoderSetBindGroup(prepass, 2, state.BatchDrawBindGroup, 1, &dynOffset);
@@ -507,7 +521,10 @@ namespace ProGPU.Scene.Extensions
                 0,
                 UniformSlotBytes);
 
-            EncodeComputeCull(wgpu, encoder, state, batches.Count, payload.Instances.Count);
+            if (supportsIndirect)
+            {
+                EncodeComputeCull(wgpu, encoder, state, batches.Count, payload.Instances.Count);
+            }
 
             if (payload.EnableCullingReadback)
             {
@@ -523,8 +540,12 @@ namespace ProGPU.Scene.Extensions
             // 10c. Main Opaque PBR Pass (+ Section Caps + MSAA Wireframe/Edges when 4x MSAA)
             bool hasOverlayToDraw = hasAnyWireframe ||
                 (hasAnyEdges && payload.EdgeHighlightStyle.Display != CadEdgeDisplayFlags.None);
+            bool hasStencilCapWork = stencilCapPlanes.Count > 0 && hasOpaqueBatches;
             bool drawOverlayInMainPass = sampleCount == 4 || !useOit;
-            bool needPostCapOverlay = drawOverlayInMainPass && stencilCapPlanes.Count > 0 && hasOverlayToDraw;
+            bool needSortedAlpha = hasTransparentBatches && !useOit;
+            bool deferSortedAlphaAfterCaps = needSortedAlpha && hasStencilCapWork;
+            bool needPostCapOverlay = drawOverlayInMainPass && hasStencilCapWork && hasOverlayToDraw;
+            bool needPostCapPass = deferSortedAlphaAfterCaps || needPostCapOverlay;
             {
                 RenderPassEncoder* mainPass = BeginColorDepthPass(
                     wgpu,
@@ -535,7 +556,7 @@ namespace ProGPU.Scene.Extensions
                     clearColor: true,
                     payload.ClearColor,
                     clearDepth: true,
-                    storeMsaaColor: stencilCapPlanes.Count > 0);
+                    storeMsaaColor: hasStencilCapWork);
 
                 if (hasOpaqueBatches)
                 {
@@ -567,31 +588,19 @@ namespace ProGPU.Scene.Extensions
                     }
                 }
 
-                // If sorted-alpha transparency fallback (OIT disabled), draw transparent batches here
-                if (hasTransparentBatches && !useOit)
+                // Sorted-alpha transparency fallback (when WBOIT is disabled and no stencil caps precede it)
+                if (needSortedAlpha && !deferSortedAlphaAfterCaps)
                 {
-                    RenderPipeline* transPipe = sampleCount == 4 ? _opaqueDoubleSidedMsaa : _opaqueDoubleSidedSingle;
-                    wgpu.RenderPassEncoderSetPipeline(mainPass, transPipe);
-                    wgpu.RenderPassEncoderSetBindGroup(mainPass, 0, state.SurfaceSceneBindGroup, 0, null);
-                    wgpu.RenderPassEncoderSetBindGroup(mainPass, 1, _textureArrayBindGroup, 0, null);
-                    wgpu.RenderPassEncoderSetVertexBuffer(mainPass, 0, state.VertexBuffer!.BufferPtr, 0, state.VertexBuffer.Size);
-                    wgpu.RenderPassEncoderSetIndexBuffer(mainPass, state.IndexBuffer!.BufferPtr, IndexFormat.Uint32, 0, state.IndexBuffer.Size);
-
-                    for (int b = 0; b < batches.Count; b++)
-                    {
-                        CompiledBatchInfo batch = batches[b];
-                        if (!batch.TransparentOit)
-                        {
-                            continue;
-                        }
-                        uint dynOffset = (uint)b * BatchUniformStride;
-                        wgpu.RenderPassEncoderSetBindGroup(mainPass, 2, state.BatchDrawBindGroup, 1, &dynOffset);
-                        IssueIndexedDraw(wgpu, extendedApi, mainPass, state, batch, b);
-                        indirectDrawCalls++;
-                    }
+                    indirectDrawCalls += EncodeSortedAlphaPass(
+                        wgpu,
+                        extendedApi,
+                        mainPass,
+                        state,
+                        batches,
+                        sampleCount);
                 }
 
-                if (drawOverlayInMainPass && stencilCapPlanes.Count == 0 && hasOverlayToDraw)
+                if (drawOverlayInMainPass && !hasStencilCapWork && hasOverlayToDraw)
                 {
                     indirectDrawCalls += EncodeWireframeAndEdgePasses(
                         wgpu,
@@ -611,7 +620,7 @@ namespace ProGPU.Scene.Extensions
             }
 
             // 10d. Analytic Stencil Solid Section Cap Passes (exact per-plane stencil parity + cross-hatch cap)
-            if (stencilCapPlanes.Count > 0 && hasOpaqueBatches)
+            if (hasStencilCapWork)
             {
                 for (int pIdx = 0; pIdx < stencilCapPlanes.Count; pIdx++)
                 {
@@ -624,7 +633,7 @@ namespace ProGPU.Scene.Extensions
                         0,
                         UniformSlotBytes);
 
-                    bool keepMsaaAfterCap = (pIdx + 1 < stencilCapPlanes.Count) || needPostCapOverlay;
+                    bool keepMsaaAfterCap = (pIdx + 1 < stencilCapPlanes.Count) || needPostCapPass;
                     RenderPassEncoder* capPass = BeginColorDepthPass(
                         wgpu,
                         encoder,
@@ -681,9 +690,9 @@ namespace ProGPU.Scene.Extensions
                     0,
                     UniformSlotBytes);
 
-                if (needPostCapOverlay)
+                if (needPostCapPass)
                 {
-                    RenderPassEncoder* overlayPass = BeginColorDepthPass(
+                    RenderPassEncoder* postCapPass = BeginColorDepthPass(
                         wgpu,
                         encoder,
                         payload.ColorTexture,
@@ -693,19 +702,32 @@ namespace ProGPU.Scene.Extensions
                         payload.ClearColor,
                         clearDepth: false,
                         storeMsaaColor: false);
-                    indirectDrawCalls += EncodeWireframeAndEdgePasses(
-                        wgpu,
-                        extendedApi,
-                        overlayPass,
-                        state,
-                        batches,
-                        payload,
-                        sampleCount,
-                        hasAnyWireframe,
-                        hasAnyEdges,
-                        hasAnyHighlighted);
-                    wgpu.RenderPassEncoderEnd(overlayPass);
-                    wgpu.RenderPassEncoderRelease(overlayPass);
+                    if (deferSortedAlphaAfterCaps)
+                    {
+                        indirectDrawCalls += EncodeSortedAlphaPass(
+                            wgpu,
+                            extendedApi,
+                            postCapPass,
+                            state,
+                            batches,
+                            sampleCount);
+                    }
+                    if (needPostCapOverlay)
+                    {
+                        indirectDrawCalls += EncodeWireframeAndEdgePasses(
+                            wgpu,
+                            extendedApi,
+                            postCapPass,
+                            state,
+                            batches,
+                            payload,
+                            sampleCount,
+                            hasAnyWireframe,
+                            hasAnyEdges,
+                            hasAnyHighlighted);
+                    }
+                    wgpu.RenderPassEncoderEnd(postCapPass);
+                    wgpu.RenderPassEncoderRelease(postCapPass);
                 }
             }
 
@@ -802,7 +824,7 @@ namespace ProGPU.Scene.Extensions
                 wgpu.RenderPassEncoderRelease(resolvePass);
 
                 // For single-sample targets, render wireframe & CAD feature edges crisp on top of resolved OIT
-                if (!drawOverlayInMainPass && (hasAnyWireframe || hasAnyEdges))
+                if (!drawOverlayInMainPass && hasOverlayToDraw)
                 {
                     RenderPassEncoder* overlayPass = BeginColorDepthPass(
                         wgpu,
@@ -968,6 +990,37 @@ namespace ProGPU.Scene.Extensions
             {
                 _context.Api.BufferUnmap(state.CullStatsReadbackBuffer.BufferPtr);
             }
+        }
+
+        private int EncodeSortedAlphaPass(
+            IWebGpuApi wgpu,
+            IWebGpuRenderPassExtendedApi? extendedApi,
+            RenderPassEncoder* pass,
+            CadViewportGpuState state,
+            List<CompiledBatchInfo> batches,
+            uint sampleCount)
+        {
+            int draws = 0;
+            RenderPipeline* transPipe = sampleCount == 4 ? _alphaBlendMsaa : _alphaBlendSingle;
+            wgpu.RenderPassEncoderSetPipeline(pass, transPipe);
+            wgpu.RenderPassEncoderSetBindGroup(pass, 0, state.SurfaceSceneBindGroup, 0, null);
+            wgpu.RenderPassEncoderSetBindGroup(pass, 1, _textureArrayBindGroup, 0, null);
+            wgpu.RenderPassEncoderSetVertexBuffer(pass, 0, state.VertexBuffer!.BufferPtr, 0, state.VertexBuffer.Size);
+            wgpu.RenderPassEncoderSetIndexBuffer(pass, state.IndexBuffer!.BufferPtr, IndexFormat.Uint32, 0, state.IndexBuffer.Size);
+
+            for (int b = 0; b < batches.Count; b++)
+            {
+                CompiledBatchInfo batch = batches[b];
+                if (!batch.TransparentOit)
+                {
+                    continue;
+                }
+                uint dynOffset = (uint)b * BatchUniformStride;
+                wgpu.RenderPassEncoderSetBindGroup(pass, 2, state.BatchDrawBindGroup, 1, &dynOffset);
+                IssueIndexedDraw(wgpu, extendedApi, pass, state, batch, b);
+                draws++;
+            }
+            return draws;
         }
 
         private int EncodeWireframeAndEdgePasses(
@@ -1282,6 +1335,7 @@ namespace ProGPU.Scene.Extensions
                 depth.Width != width ||
                 depth.Height != height ||
                 depth.SampleCount != sampleCount ||
+                depth.Format != TextureFormat.Depth24PlusStencil8 ||
                 !depth.Usage.HasFlag(TextureUsage.TextureBinding))
             {
                 if (state.OwnedDepthTexture == null ||
@@ -1538,6 +1592,9 @@ namespace ProGPU.Scene.Extensions
                     if (m.DoubleSided) flags |= 1;
                     if (m.Unlit) flags |= 2;
                     if (m.BaseColorTexture?.IsSrgb == true) flags |= 4;
+                    float wrappedOccRot = MathF.IEEERemainder(m.OcclusionUvTransform.RotationRadians, 2.0f * MathF.PI);
+                    short packedOccRot = (short)Math.Clamp((int)MathF.Round(wrappedOccRot * (32767.0f / MathF.PI)), short.MinValue, short.MaxValue);
+                    flags |= ((int)packedOccRot) << 16;
 
                     int uvSets =
                         ((m.BaseColorUvTransform.TexCoordIndex & 1) << 0) |
@@ -1641,9 +1698,33 @@ namespace ProGPU.Scene.Extensions
             Vector3 sceneMin = new(float.PositiveInfinity);
             Vector3 sceneMax = new(float.NegativeInfinity);
 
+            // When SortedAlpha transparency is selected (WBOIT disabled), order instances back-to-front
+            // by camera view-space depth so standard SrcAlpha/OneMinusSrcAlpha blending composites accurately.
+            bool sortTransparent = payload.TransparencyMode == CadTransparencyMode.SortedAlpha;
+            int[] orderedIndices = new int[instanceCount];
             for (int i = 0; i < instanceCount; i++)
             {
-                CadInstanceData inst = payload.Instances[i];
+                orderedIndices[i] = i;
+            }
+            if (sortTransparent && instanceCount > 1)
+            {
+                float[] depths = new float[instanceCount];
+                for (int i = 0; i < instanceCount; i++)
+                {
+                    CadInstanceData inst = payload.Instances[i];
+                    int mIdx = Math.Clamp(inst.MeshIndex, 0, payload.Meshes.Count - 1);
+                    CadMeshData mesh = payload.Meshes[mIdx];
+                    Vector3 localCenter = (mesh.LocalBoundsMin + mesh.LocalBoundsMax) * 0.5f;
+                    Vector3 worldCenter = Vector3.Transform(localCenter, inst.ModelTransform);
+                    Vector3 viewPos = Vector3.Transform(worldCenter, payload.View);
+                    depths[i] = viewPos.Z; // right-handed view space: more negative Z is farther away
+                }
+                Array.Sort(orderedIndices, (a, b) => depths[a].CompareTo(depths[b]));
+            }
+
+            for (int outIdx = 0; outIdx < instanceCount; outIdx++)
+            {
+                CadInstanceData inst = payload.Instances[orderedIndices[outIdx]];
                 int meshIdx = Math.Clamp(inst.MeshIndex, 0, payload.Meshes.Count - 1);
                 int matIdx = payload.Materials.Count > 0
                     ? Math.Clamp(inst.MaterialIndex, 0, payload.Materials.Count - 1)
@@ -1658,16 +1739,17 @@ namespace ProGPU.Scene.Extensions
                     isTransparent ||
                     (anyBackfaceHatch && !inst.Flags.HasFlag(CadInstanceFlags.ClipExempt));
 
-                var key = new BatchKey(meshIdx, isDoubleSided, isTransparent);
-                if (!batchLookup.TryGetValue(key, out int batchIndex))
+                int batchIndex;
+                if (sortTransparent && isTransparent)
                 {
+                    // Keep each SortedAlpha transparent instance in its own depth-ordered batch so
+                    // parallel GPU compute compaction never permutes back-to-front blending order.
                     batchIndex = batches.Count;
-                    batchLookup[key] = batchIndex;
                     batches.Add(new CompiledBatchInfo
                     {
                         MeshIndex = meshIdx,
                         DoubleSided = isDoubleSided,
-                        TransparentOit = isTransparent,
+                        TransparentOit = true,
                         CastSectionCap = mesh.CastSectionCap,
                         FirstIndex = (uint)meshIndexOffsets[meshIdx],
                         IndexCount = (uint)mesh.Indices.Length,
@@ -1675,6 +1757,27 @@ namespace ProGPU.Scene.Extensions
                         EdgeOffset = (uint)meshEdgeOffsets[meshIdx],
                         EdgeCount = (uint)mesh.FeatureEdges.Length,
                     });
+                }
+                else
+                {
+                    var key = new BatchKey(meshIdx, isDoubleSided, isTransparent);
+                    if (!batchLookup.TryGetValue(key, out batchIndex))
+                    {
+                        batchIndex = batches.Count;
+                        batchLookup[key] = batchIndex;
+                        batches.Add(new CompiledBatchInfo
+                        {
+                            MeshIndex = meshIdx,
+                            DoubleSided = isDoubleSided,
+                            TransparentOit = isTransparent,
+                            CastSectionCap = mesh.CastSectionCap,
+                            FirstIndex = (uint)meshIndexOffsets[meshIdx],
+                            IndexCount = (uint)mesh.Indices.Length,
+                            BaseVertex = meshVertexOffsets[meshIdx],
+                            EdgeOffset = (uint)meshEdgeOffsets[meshIdx],
+                            EdgeCount = (uint)mesh.FeatureEdges.Length,
+                        });
+                    }
                 }
 
                 CompiledBatchInfo batch = batches[batchIndex];
@@ -1717,7 +1820,7 @@ namespace ProGPU.Scene.Extensions
                     effectiveFlags |= CadInstanceFlags.TransparentOit;
                 }
 
-                gpuInstances[i] = new GpuCadInstance
+                gpuInstances[outIdx] = new GpuCadInstance
                 {
                     ModelTransform = inst.ModelTransform,
                     NormalTransform = normalTransform,
@@ -1754,11 +1857,13 @@ namespace ProGPU.Scene.Extensions
             var initialIndexed = new GpuCadDrawIndexedIndirect[batches.Count];
             var initialWire = new GpuCadDrawIndirect[batches.Count];
             var initialEdge = new GpuCadDrawIndirect[batches.Count];
+            var batchWriteCursors = new uint[batches.Count];
 
             for (int b = 0; b < batches.Count; b++)
             {
                 CompiledBatchInfo batch = batches[b];
                 batch.FirstVisibleSlot = slotCursor;
+                batchWriteCursors[b] = slotCursor;
                 slotCursor += batch.InstanceCapacity;
 
                 CadMeshData mesh = payload.Meshes[batch.MeshIndex];
@@ -1816,6 +1921,17 @@ namespace ProGPU.Scene.Extensions
                 };
             }
 
+            uint[] initialVisibleIds = new uint[Math.Max(1u, slotCursor)];
+            for (int i = 0; i < instanceCount; i++)
+            {
+                uint bIdx = gpuInstances[i].MeshBatchIndex;
+                uint slot = batchWriteCursors[bIdx]++;
+                if (slot < (uint)initialVisibleIds.Length)
+                {
+                    initialVisibleIds[slot] = (uint)i;
+                }
+            }
+
             uint instBytes = checked((uint)instanceCount * (uint)Unsafe.SizeOf<GpuCadInstance>());
             uint batchBytes = checked((uint)batches.Count * (uint)Unsafe.SizeOf<GpuCadMeshBatch>());
             uint batchDrawBytes = checked((uint)batches.Count * BatchUniformStride);
@@ -1838,6 +1954,7 @@ namespace ProGPU.Scene.Extensions
             state.IndexedIndirectBuffer!.Write(initialIndexed);
             state.WireframeIndirectBuffer!.Write(initialWire);
             state.EdgeIndirectBuffer!.Write(initialEdge);
+            state.VisibleInstanceIdsBuffer!.Write(initialVisibleIds);
 
             instanceUploadBytes = (ulong)instBytes + batchBytes + batchDrawBytes;
         }
@@ -2307,6 +2424,7 @@ namespace ProGPU.Scene.Extensions
 
         private void EnsureRenderPipelines(
             Compositor compositor,
+            TextureFormat colorFormat,
             uint sampleCount,
             bool needOpaque,
             bool needTransparent,
@@ -2318,31 +2436,51 @@ namespace ProGPU.Scene.Extensions
             CadEdgeHighlightStyle edgeStyle,
             bool hasHighlighted)
         {
+            if (colorFormat != _pipelineColorFormat)
+            {
+                ReleaseColorFormatRenderPipelines(_context!.Api);
+                _pipelineColorFormat = colorFormat;
+            }
+
             ShaderModule* pbrMod = compositor.PipelineCache.GetOrCreateShader(
                 "CadPbrSurface_v1",
                 PbrSurfaceShaderCode,
                 "CAD glTF 2.0 PBR Surface Shader");
 
-            if (needOpaque || (needTransparent && !needOit))
+            if (needOpaque)
             {
                 ref RenderPipeline* backCull = ref (sampleCount == 4 ? ref _opaqueBackCullMsaa : ref _opaqueBackCullSingle);
                 ref RenderPipeline* doubleSided = ref (sampleCount == 4 ? ref _opaqueDoubleSidedMsaa : ref _opaqueDoubleSidedSingle);
                 if (backCull == null)
                 {
-                    backCull = CreateCadSurfacePipeline(pbrMod, "fs_cad_opaque", CullMode.Back, sampleCount, depthWrite: true, CompareFunction.LessEqual, ColorWriteMask.All);
+                    backCull = CreateCadSurfacePipeline(pbrMod, "fs_cad_opaque", colorFormat, CullMode.Back, sampleCount, depthWrite: true, CompareFunction.LessEqual, ColorWriteMask.All);
                 }
                 if (doubleSided == null)
                 {
-                    doubleSided = CreateCadSurfacePipeline(pbrMod, "fs_cad_opaque", CullMode.None, sampleCount, depthWrite: true, CompareFunction.LessEqual, ColorWriteMask.All);
+                    doubleSided = CreateCadSurfacePipeline(pbrMod, "fs_cad_opaque", colorFormat, CullMode.None, sampleCount, depthWrite: true, CompareFunction.LessEqual, ColorWriteMask.All);
+                }
+            }
+
+            if (needTransparent && !needOit)
+            {
+                ref RenderPipeline* alphaBlend = ref (sampleCount == 4 ? ref _alphaBlendMsaa : ref _alphaBlendSingle);
+                if (alphaBlend == null)
+                {
+                    alphaBlend = CreateCadSurfacePipeline(pbrMod, "fs_cad_opaque", colorFormat, CullMode.None, sampleCount, depthWrite: false, CompareFunction.LessEqual, ColorWriteMask.All);
                 }
             }
 
             if (needDepthPrepass)
             {
                 ref RenderPipeline* prepass = ref (sampleCount == 4 ? ref _depthPrepassMsaa : ref _depthPrepassSingle);
+                ref RenderPipeline* prepassDs = ref (sampleCount == 4 ? ref _depthPrepassDoubleSidedMsaa : ref _depthPrepassDoubleSidedSingle);
                 if (prepass == null)
                 {
-                    prepass = CreateCadDepthOnlyPipeline(pbrMod, sampleCount);
+                    prepass = CreateCadDepthOnlyPipeline(pbrMod, sampleCount, CullMode.Back);
+                }
+                if (prepassDs == null)
+                {
+                    prepassDs = CreateCadDepthOnlyPipeline(pbrMod, sampleCount, CullMode.None);
                 }
             }
 
@@ -2352,11 +2490,11 @@ namespace ProGPU.Scene.Extensions
                 ref RenderPipeline* capPipe = ref (sampleCount == 4 ? ref _sectionCapMsaa : ref _sectionCapSingle);
                 if (stencilPipe == null)
                 {
-                    stencilPipe = CreateSectionStencilPipeline(pbrMod, sampleCount);
+                    stencilPipe = CreateSectionStencilPipeline(pbrMod, colorFormat, sampleCount);
                 }
                 if (capPipe == null)
                 {
-                    capPipe = CreateSectionCapQuadPipeline(pbrMod, sampleCount);
+                    capPipe = CreateSectionCapQuadPipeline(pbrMod, colorFormat, sampleCount);
                 }
             }
 
@@ -2375,7 +2513,7 @@ namespace ProGPU.Scene.Extensions
                 ref RenderPipeline* oitComposite = ref (sampleCount == 4 ? ref _oitCompositeMsaa : ref _oitCompositeSingle);
                 if (oitComposite == null)
                 {
-                    oitComposite = CreateOitCompositePipeline(oitResolveMod, sampleCount == 4);
+                    oitComposite = CreateOitCompositePipeline(oitResolveMod, colorFormat, sampleCount == 4);
                 }
             }
 
@@ -2394,6 +2532,7 @@ namespace ProGPU.Scene.Extensions
                         "vs_cad_wireframe",
                         "fs_cad_wireframe",
                         _wireframePipelineLayout,
+                        colorFormat,
                         wireSamples,
                         CompareFunction.LessEqual);
                 }
@@ -2410,7 +2549,7 @@ namespace ProGPU.Scene.Extensions
                 ref RenderPipeline* visPipe = ref (edgeSamples == 4 ? ref _edgeVisibleMsaa : ref _edgeVisibleSingle);
                 if (visPipe == null)
                 {
-                    visPipe = CreateStorageOverlayPipeline(edgeMod, "vs_cad_edge", "fs_cad_edge_visible", _edgePipelineLayout, edgeSamples, CompareFunction.LessEqual);
+                    visPipe = CreateStorageOverlayPipeline(edgeMod, "vs_cad_edge", "fs_cad_edge_visible", _edgePipelineLayout, colorFormat, edgeSamples, CompareFunction.LessEqual);
                 }
 
                 if (edgeStyle.Display.HasFlag(CadEdgeDisplayFlags.Occluded))
@@ -2418,7 +2557,7 @@ namespace ProGPU.Scene.Extensions
                     ref RenderPipeline* occPipe = ref (edgeSamples == 4 ? ref _edgeOccludedMsaa : ref _edgeOccludedSingle);
                     if (occPipe == null)
                     {
-                        occPipe = CreateStorageOverlayPipeline(edgeMod, "vs_cad_edge", "fs_cad_edge_occluded", _edgePipelineLayout, edgeSamples, CompareFunction.Greater);
+                        occPipe = CreateStorageOverlayPipeline(edgeMod, "vs_cad_edge", "fs_cad_edge_occluded", _edgePipelineLayout, colorFormat, edgeSamples, CompareFunction.Greater);
                     }
                 }
 
@@ -2429,7 +2568,7 @@ namespace ProGPU.Scene.Extensions
                         ref RenderPipeline* hlXray = ref (edgeSamples == 4 ? ref _edgeHighlightXRayMsaa : ref _edgeHighlightXRaySingle);
                         if (hlXray == null)
                         {
-                            hlXray = CreateStorageOverlayPipeline(edgeMod, "vs_cad_edge_highlight", "fs_cad_edge_highlight", _edgePipelineLayout, edgeSamples, CompareFunction.Always);
+                            hlXray = CreateStorageOverlayPipeline(edgeMod, "vs_cad_edge_highlight", "fs_cad_edge_highlight", _edgePipelineLayout, colorFormat, edgeSamples, CompareFunction.Always);
                         }
                     }
                     else
@@ -2437,7 +2576,7 @@ namespace ProGPU.Scene.Extensions
                         ref RenderPipeline* hl = ref (edgeSamples == 4 ? ref _edgeHighlightMsaa : ref _edgeHighlightSingle);
                         if (hl == null)
                         {
-                            hl = CreateStorageOverlayPipeline(edgeMod, "vs_cad_edge_highlight", "fs_cad_edge_highlight", _edgePipelineLayout, edgeSamples, CompareFunction.LessEqual);
+                            hl = CreateStorageOverlayPipeline(edgeMod, "vs_cad_edge_highlight", "fs_cad_edge_highlight", _edgePipelineLayout, colorFormat, edgeSamples, CompareFunction.LessEqual);
                         }
                     }
                 }
@@ -2447,6 +2586,7 @@ namespace ProGPU.Scene.Extensions
         private RenderPipeline* CreateCadSurfacePipeline(
             ShaderModule* shader,
             string fragmentEntry,
+            TextureFormat colorFormat,
             CullMode cullMode,
             uint sampleCount,
             bool depthWrite,
@@ -2459,7 +2599,7 @@ namespace ProGPU.Scene.Extensions
 
             var vsPtr = SilkMarshal.StringToPtr("vs_cad_main");
             var fsPtr = SilkMarshal.StringToPtr(fragmentEntry);
-            var labelPtr = SilkMarshal.StringToPtr($"CadPbrSurface_{fragmentEntry}_{cullMode}_{sampleCount}");
+            var labelPtr = SilkMarshal.StringToPtr($"CadPbrSurface_{fragmentEntry}_{cullMode}_{sampleCount}_{depthWrite}");
             try
             {
                 var blend = new BlendState
@@ -2469,7 +2609,7 @@ namespace ProGPU.Scene.Extensions
                 };
                 var target = new ColorTargetState
                 {
-                    Format = TextureFormat.Rgba8Unorm,
+                    Format = colorFormat,
                     Blend = &blend,
                     WriteMask = writeMask,
                 };
@@ -2513,15 +2653,15 @@ namespace ProGPU.Scene.Extensions
             }
         }
 
-        private RenderPipeline* CreateCadDepthOnlyPipeline(ShaderModule* shader, uint sampleCount)
+        private RenderPipeline* CreateCadDepthOnlyPipeline(ShaderModule* shader, uint sampleCount, CullMode cullMode)
         {
             IWebGpuApi wgpu = _context!.Api;
             Span<VertexAttribute> attrs = stackalloc VertexAttribute[5];
             FillCadVertexAttributes(attrs);
 
             var vsPtr = SilkMarshal.StringToPtr("vs_cad_main");
-            var fsPtr = SilkMarshal.StringToPtr("fs_cad_section_stencil");
-            var labelPtr = SilkMarshal.StringToPtr($"CadDepthPrepass_{sampleCount}");
+            var fsPtr = SilkMarshal.StringToPtr("fs_cad_depth_only");
+            var labelPtr = SilkMarshal.StringToPtr($"CadDepthPrepass_{cullMode}_{sampleCount}");
             try
             {
                 var frag = new FragmentState
@@ -2546,7 +2686,7 @@ namespace ProGPU.Scene.Extensions
                         Label = (byte*)labelPtr,
                         Layout = _surfacePipelineLayout,
                         Vertex = new VertexState { Module = shader, EntryPoint = (byte*)vsPtr, BufferCount = 1, Buffers = &vbLayout },
-                        Primitive = new PrimitiveState { Topology = PrimitiveTopology.TriangleList, FrontFace = FrontFace.Ccw, CullMode = CullMode.Back },
+                        Primitive = new PrimitiveState { Topology = PrimitiveTopology.TriangleList, FrontFace = FrontFace.Ccw, CullMode = cullMode },
                         DepthStencil = &depth,
                         Multisample = new MultisampleState { Count = sampleCount, Mask = 0xFFFFFFFF },
                         Fragment = &frag,
@@ -2564,7 +2704,7 @@ namespace ProGPU.Scene.Extensions
             }
         }
 
-        private RenderPipeline* CreateSectionStencilPipeline(ShaderModule* shader, uint sampleCount)
+        private RenderPipeline* CreateSectionStencilPipeline(ShaderModule* shader, TextureFormat colorFormat, uint sampleCount)
         {
             IWebGpuApi wgpu = _context!.Api;
             Span<VertexAttribute> attrs = stackalloc VertexAttribute[5];
@@ -2577,7 +2717,7 @@ namespace ProGPU.Scene.Extensions
             {
                 var target = new ColorTargetState
                 {
-                    Format = TextureFormat.Rgba8Unorm,
+                    Format = colorFormat,
                     Blend = null,
                     WriteMask = ColorWriteMask.None,
                 };
@@ -2642,7 +2782,7 @@ namespace ProGPU.Scene.Extensions
             }
         }
 
-        private RenderPipeline* CreateSectionCapQuadPipeline(ShaderModule* shader, uint sampleCount)
+        private RenderPipeline* CreateSectionCapQuadPipeline(ShaderModule* shader, TextureFormat colorFormat, uint sampleCount)
         {
             IWebGpuApi wgpu = _context!.Api;
             var vsPtr = SilkMarshal.StringToPtr("vs_cad_section_cap");
@@ -2657,7 +2797,7 @@ namespace ProGPU.Scene.Extensions
                 };
                 var target = new ColorTargetState
                 {
-                    Format = TextureFormat.Rgba8Unorm,
+                    Format = colorFormat,
                     Blend = &blend,
                     WriteMask = ColorWriteMask.All,
                 };
@@ -2781,7 +2921,7 @@ namespace ProGPU.Scene.Extensions
             }
         }
 
-        private RenderPipeline* CreateOitCompositePipeline(ShaderModule* shader, bool msaa)
+        private RenderPipeline* CreateOitCompositePipeline(ShaderModule* shader, TextureFormat colorFormat, bool msaa)
         {
             IWebGpuApi wgpu = _context!.Api;
             var vsPtr = SilkMarshal.StringToPtr("vs_oit_fullscreen");
@@ -2796,7 +2936,7 @@ namespace ProGPU.Scene.Extensions
                 };
                 var target = new ColorTargetState
                 {
-                    Format = TextureFormat.Rgba8Unorm,
+                    Format = colorFormat,
                     Blend = &blend,
                     WriteMask = ColorWriteMask.All,
                 };
@@ -2834,6 +2974,7 @@ namespace ProGPU.Scene.Extensions
             string vsEntry,
             string fsEntry,
             PipelineLayout* layout,
+            TextureFormat colorFormat,
             uint sampleCount,
             CompareFunction depthCompare)
         {
@@ -2850,7 +2991,7 @@ namespace ProGPU.Scene.Extensions
                 };
                 var target = new ColorTargetState
                 {
-                    Format = TextureFormat.Rgba8Unorm,
+                    Format = colorFormat,
                     Blend = &blend,
                     WriteMask = ColorWriteMask.All,
                 };
@@ -3186,30 +3327,13 @@ namespace ProGPU.Scene.Extensions
                 }
                 _pendingCommandBuffers.Clear();
 
-                ReleaseRenderPipeline(wgpu, ref _opaqueBackCullSingle);
-                ReleaseRenderPipeline(wgpu, ref _opaqueBackCullMsaa);
-                ReleaseRenderPipeline(wgpu, ref _opaqueDoubleSidedSingle);
-                ReleaseRenderPipeline(wgpu, ref _opaqueDoubleSidedMsaa);
+                ReleaseColorFormatRenderPipelines(wgpu);
                 ReleaseRenderPipeline(wgpu, ref _depthPrepassSingle);
                 ReleaseRenderPipeline(wgpu, ref _depthPrepassMsaa);
-                ReleaseRenderPipeline(wgpu, ref _sectionStencilSingle);
-                ReleaseRenderPipeline(wgpu, ref _sectionStencilMsaa);
-                ReleaseRenderPipeline(wgpu, ref _sectionCapSingle);
-                ReleaseRenderPipeline(wgpu, ref _sectionCapMsaa);
+                ReleaseRenderPipeline(wgpu, ref _depthPrepassDoubleSidedSingle);
+                ReleaseRenderPipeline(wgpu, ref _depthPrepassDoubleSidedMsaa);
                 ReleaseRenderPipeline(wgpu, ref _oitAccumSingle);
                 ReleaseRenderPipeline(wgpu, ref _oitAccumMsaa);
-                ReleaseRenderPipeline(wgpu, ref _oitCompositeSingle);
-                ReleaseRenderPipeline(wgpu, ref _oitCompositeMsaa);
-                ReleaseRenderPipeline(wgpu, ref _wireframeSingle);
-                ReleaseRenderPipeline(wgpu, ref _wireframeMsaa);
-                ReleaseRenderPipeline(wgpu, ref _edgeVisibleSingle);
-                ReleaseRenderPipeline(wgpu, ref _edgeVisibleMsaa);
-                ReleaseRenderPipeline(wgpu, ref _edgeOccludedSingle);
-                ReleaseRenderPipeline(wgpu, ref _edgeOccludedMsaa);
-                ReleaseRenderPipeline(wgpu, ref _edgeHighlightSingle);
-                ReleaseRenderPipeline(wgpu, ref _edgeHighlightMsaa);
-                ReleaseRenderPipeline(wgpu, ref _edgeHighlightXRaySingle);
-                ReleaseRenderPipeline(wgpu, ref _edgeHighlightXRayMsaa);
 
                 if (_textureArrayBindGroup != null) { wgpu.BindGroupRelease(_textureArrayBindGroup); _textureArrayBindGroup = null; }
 
@@ -3240,6 +3364,32 @@ namespace ProGPU.Scene.Extensions
             _textureArrayPool?.Dispose();
             _textureArrayPool = null;
             _pendingReadbacks.Clear();
+        }
+
+        private void ReleaseColorFormatRenderPipelines(IWebGpuApi wgpu)
+        {
+            ReleaseRenderPipeline(wgpu, ref _opaqueBackCullSingle);
+            ReleaseRenderPipeline(wgpu, ref _opaqueBackCullMsaa);
+            ReleaseRenderPipeline(wgpu, ref _opaqueDoubleSidedSingle);
+            ReleaseRenderPipeline(wgpu, ref _opaqueDoubleSidedMsaa);
+            ReleaseRenderPipeline(wgpu, ref _alphaBlendSingle);
+            ReleaseRenderPipeline(wgpu, ref _alphaBlendMsaa);
+            ReleaseRenderPipeline(wgpu, ref _sectionStencilSingle);
+            ReleaseRenderPipeline(wgpu, ref _sectionStencilMsaa);
+            ReleaseRenderPipeline(wgpu, ref _sectionCapSingle);
+            ReleaseRenderPipeline(wgpu, ref _sectionCapMsaa);
+            ReleaseRenderPipeline(wgpu, ref _oitCompositeSingle);
+            ReleaseRenderPipeline(wgpu, ref _oitCompositeMsaa);
+            ReleaseRenderPipeline(wgpu, ref _wireframeSingle);
+            ReleaseRenderPipeline(wgpu, ref _wireframeMsaa);
+            ReleaseRenderPipeline(wgpu, ref _edgeVisibleSingle);
+            ReleaseRenderPipeline(wgpu, ref _edgeVisibleMsaa);
+            ReleaseRenderPipeline(wgpu, ref _edgeOccludedSingle);
+            ReleaseRenderPipeline(wgpu, ref _edgeOccludedMsaa);
+            ReleaseRenderPipeline(wgpu, ref _edgeHighlightSingle);
+            ReleaseRenderPipeline(wgpu, ref _edgeHighlightMsaa);
+            ReleaseRenderPipeline(wgpu, ref _edgeHighlightXRaySingle);
+            ReleaseRenderPipeline(wgpu, ref _edgeHighlightXRayMsaa);
         }
 
         private static void ReleaseRenderPipeline(IWebGpuApi wgpu, ref RenderPipeline* pipeline)

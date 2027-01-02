@@ -1,5 +1,6 @@
 import ProGpuLean.Src.ProGPUWinUI.Automation
 import ProGpuLean.Src.ProGPUWinUI.AutomationFiles
+import ProGpuLean.Src.ProGPUWinUI.Cad3D
 import ProGpuLean.Src.ProGPUWinUI.Composition
 import ProGpuLean.Src.ProGPUWinUI.CompositionFiles
 import ProGpuLean.Src.ProGPUWinUI.Content

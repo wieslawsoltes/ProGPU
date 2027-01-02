@@ -1,5 +1,10 @@
-//! Zero-dependency glTF 2.0 (`.gltf` JSON + base64 data URI and `.glb` binary container)
+//! Zero-dependency glTF 2.0 (`.gltf` JSON + data/external URI and `.glb` binary container)
 //! loader producing [`CadViewportScene`] meshes, PBR materials, textures, and instances.
+//!
+//! Supports Metallic-Roughness PBR, normal/occlusion/emissive maps, glTF 2.0 sparse accessors,
+//! TriangleList / TriangleStrip / TriangleFan topologies, `EXT_mesh_gpu_instancing`,
+//! `KHR_materials_transmission`, `KHR_materials_clearcoat`, `KHR_materials_ior`,
+//! `KHR_materials_emissive_strength`, `KHR_materials_unlit`, and `KHR_texture_transform`.
 
 use super::{
     CadAlphaMode, CadInstanceData, CadInstanceFlags, CadMeshData, CadPbrMaterial, CadTextureImage,
@@ -7,6 +12,7 @@ use super::{
     mat4_mul, mat4_scale, mat4_translation,
 };
 use std::collections::HashMap;
+use std::path::Path;
 
 const GLB_MAGIC: u32 = 0x4654_6C67; // "glTF"
 const GLB_CHUNK_JSON: u32 = 0x4E4F_534A; // "JSON"
@@ -21,18 +27,38 @@ pub enum GltfLoadError {
     /// JSON syntax or schema error.
     #[error("invalid glTF JSON: {0}")]
     InvalidJson(String),
-    /// Malformed base64 data URI or unsupported external URI.
+    /// Malformed base64 data URI or unresolved external URI.
     #[error("invalid glTF resource URI: {0}")]
     InvalidUri(String),
     /// Accessor or buffer view bounds/type error.
     #[error("invalid glTF accessor: {0}")]
     InvalidAccessor(&'static str),
+    /// Filesystem I/O error when loading a `.gltf` or `.glb` file from disk.
+    #[error("glTF I/O error: {0}")]
+    Io(#[from] std::io::Error),
+}
+
+/// Loads a glTF 2.0 (`.gltf` with external `.bin`/image files or data URIs) or binary `.glb`
+/// file from disk into a [`CadViewportScene`].
+pub fn load_gltf_file(path: impl AsRef<Path>) -> Result<CadViewportScene, GltfLoadError> {
+    let path = path.as_ref();
+    let bytes = std::fs::read(path)?;
+    load_gltf_bytes_with_base_dir(&bytes, path.parent())
 }
 
 /// Loads a glTF 2.0 (`.gltf` UTF-8 JSON with data URIs) or binary `.glb` payload into a
 /// [`CadViewportScene`] containing packed meshes, PBR materials, decoded RGBA8 textures,
 /// and GPU instances preserving the glTF node hierarchy.
 pub fn load_gltf_bytes(data: &[u8]) -> Result<CadViewportScene, GltfLoadError> {
+    load_gltf_bytes_with_base_dir(data, None)
+}
+
+/// Loads a glTF 2.0 or binary `.glb` payload using `base_dir` to resolve external relative
+/// buffer and image URIs.
+pub fn load_gltf_bytes_with_base_dir(
+    data: &[u8],
+    base_dir: Option<&Path>,
+) -> Result<CadViewportScene, GltfLoadError> {
     if data.len() >= 12 && u32::from_le_bytes(data[0..4].try_into().unwrap()) == GLB_MAGIC {
         let version = u32::from_le_bytes(data[4..8].try_into().unwrap());
         if version != 2 {
@@ -66,15 +92,19 @@ pub fn load_gltf_bytes(data: &[u8]) -> Result<CadViewportScene, GltfLoadError> {
                 .map_err(|e| GltfLoadError::InvalidJson(e.to_string()))?
                 .trim_end_matches(['\0', ' ']);
 
-        parse_gltf_json(json_str, bin_bytes)
+        parse_gltf_json(json_str, bin_bytes, base_dir)
     } else {
         let json_str =
             std::str::from_utf8(data).map_err(|e| GltfLoadError::InvalidJson(e.to_string()))?;
-        parse_gltf_json(json_str, None)
+        parse_gltf_json(json_str, None, base_dir)
     }
 }
 
-fn parse_gltf_json(json: &str, glb_bin: Option<&[u8]>) -> Result<CadViewportScene, GltfLoadError> {
+fn parse_gltf_json(
+    json: &str,
+    glb_bin: Option<&[u8]>,
+    base_dir: Option<&Path>,
+) -> Result<CadViewportScene, GltfLoadError> {
     let root = JsonParser::new(json).parse_value()?;
     let mut scene = CadViewportScene::default();
 
@@ -83,7 +113,7 @@ fn parse_gltf_json(json: &str, glb_bin: Option<&[u8]>) -> Result<CadViewportScen
     if let Some(arr) = root.get("buffers").and_then(JsonValue::as_array) {
         for (idx, buf) in arr.iter().enumerate() {
             if let Some(uri) = buf.get("uri").and_then(JsonValue::as_str) {
-                buffers.push(decode_data_uri(uri)?);
+                buffers.push(resolve_uri_bytes(uri, base_dir)?);
             } else if idx == 0 {
                 if let Some(bin) = glb_bin {
                     buffers.push(bin.to_vec());
@@ -133,7 +163,16 @@ fn parse_gltf_json(json: &str, glb_bin: Option<&[u8]>) -> Result<CadViewportScen
         }
     }
 
-    // 3. Accessors
+    // 3. Accessors (including optional glTF 2.0 sparse overrides)
+    #[derive(Clone, Copy)]
+    struct SparseAccessor {
+        count: usize,
+        indices_bv: usize,
+        indices_byte_offset: usize,
+        indices_component_type: u32,
+        values_bv: usize,
+        values_byte_offset: usize,
+    }
     struct Accessor<'a> {
         buffer_view: Option<usize>,
         byte_offset: usize,
@@ -141,10 +180,34 @@ fn parse_gltf_json(json: &str, glb_bin: Option<&[u8]>) -> Result<CadViewportScen
         count: usize,
         kind: &'a str,
         normalized: bool,
+        sparse: Option<SparseAccessor>,
     }
     let mut accessors = Vec::new();
     if let Some(arr) = root.get("accessors").and_then(JsonValue::as_array) {
         for acc in arr {
+            let sparse = acc.get("sparse").and_then(|sp| {
+                let count = sp.get("count").and_then(JsonValue::as_usize)?;
+                let idx_obj = sp.get("indices")?;
+                let val_obj = sp.get("values")?;
+                Some(SparseAccessor {
+                    count,
+                    indices_bv: idx_obj.get("bufferView").and_then(JsonValue::as_usize)?,
+                    indices_byte_offset: idx_obj
+                        .get("byteOffset")
+                        .and_then(JsonValue::as_usize)
+                        .unwrap_or(0),
+                    indices_component_type: idx_obj
+                        .get("componentType")
+                        .and_then(JsonValue::as_u32)
+                        .unwrap_or(5123),
+                    values_bv: val_obj.get("bufferView").and_then(JsonValue::as_usize)?,
+                    values_byte_offset: val_obj
+                        .get("byteOffset")
+                        .and_then(JsonValue::as_usize)
+                        .unwrap_or(0),
+                })
+            });
+
             accessors.push(Accessor {
                 buffer_view: acc.get("bufferView").and_then(JsonValue::as_usize),
                 byte_offset: acc
@@ -164,17 +227,22 @@ fn parse_gltf_json(json: &str, glb_bin: Option<&[u8]>) -> Result<CadViewportScen
                     .get("normalized")
                     .and_then(JsonValue::as_bool)
                     .unwrap_or(false),
+                sparse,
             });
         }
     }
 
+    let comp_byte_size = |comp_type: u32| -> Result<usize, GltfLoadError> {
+        match comp_type {
+            5120 | 5121 => Ok(1),
+            5122 | 5123 => Ok(2),
+            5125 | 5126 => Ok(4),
+            _ => Err(GltfLoadError::InvalidAccessor("unsupported componentType")),
+        }
+    };
+
     let read_accessor_slice = |acc: &Accessor<'_>| -> Result<(&[u8], usize, usize), GltfLoadError> {
-        let comp_size = match acc.component_type {
-            5120 | 5121 => 1,
-            5122 | 5123 => 2,
-            5125 | 5126 => 4,
-            _ => return Err(GltfLoadError::InvalidAccessor("unsupported componentType")),
-        };
+        let comp_size = comp_byte_size(acc.component_type)?;
         let comp_count = match acc.kind {
             "SCALAR" => 1,
             "VEC2" => 2,
@@ -203,6 +271,38 @@ fn parse_gltf_json(json: &str, glb_bin: Option<&[u8]>) -> Result<CadViewportScen
             comp_size * comp_count
         };
         Ok((&buf[start..], stride, comp_size))
+    };
+
+    let slice_sparse = |sp: SparseAccessor| -> Result<(&[u8], usize, &[u8]), GltfLoadError> {
+        let idx_cs = comp_byte_size(sp.indices_component_type)?;
+        let idx_bv = buffer_views
+            .get(sp.indices_bv)
+            .ok_or(GltfLoadError::InvalidAccessor(
+                "sparse indices bufferView out of bounds",
+            ))?;
+        let val_bv = buffer_views
+            .get(sp.values_bv)
+            .ok_or(GltfLoadError::InvalidAccessor(
+                "sparse values bufferView out of bounds",
+            ))?;
+        let idx_buf = buffers
+            .get(idx_bv.buffer)
+            .ok_or(GltfLoadError::InvalidAccessor(
+                "sparse indices buffer out of bounds",
+            ))?;
+        let val_buf = buffers
+            .get(val_bv.buffer)
+            .ok_or(GltfLoadError::InvalidAccessor(
+                "sparse values buffer out of bounds",
+            ))?;
+        let idx_start = idx_bv.byte_offset + sp.indices_byte_offset;
+        let val_start = val_bv.byte_offset + sp.values_byte_offset;
+        if idx_start > idx_buf.len() || val_start > val_buf.len() {
+            return Err(GltfLoadError::InvalidAccessor(
+                "sparse accessor offset out of bounds",
+            ));
+        }
+        Ok((&idx_buf[idx_start..], idx_cs, &val_buf[val_start..]))
     };
 
     let read_f32 = |bytes: &[u8], comp_type: u32, normalized: bool| -> f32 {
@@ -235,11 +335,18 @@ fn parse_gltf_json(json: &str, glb_bin: Option<&[u8]>) -> Result<CadViewportScen
 
     let read_u32 = |bytes: &[u8], comp_type: u32| -> u32 {
         match comp_type {
+            5120 if !bytes.is_empty() => (bytes[0] as i8).max(0) as u32,
             5121 if !bytes.is_empty() => u32::from(bytes[0]),
+            5122 if bytes.len() >= 2 => {
+                i16::from_le_bytes(bytes[0..2].try_into().unwrap()).max(0) as u32
+            }
             5123 if bytes.len() >= 2 => {
                 u32::from(u16::from_le_bytes(bytes[0..2].try_into().unwrap()))
             }
             5125 if bytes.len() >= 4 => u32::from_le_bytes(bytes[0..4].try_into().unwrap()),
+            5126 if bytes.len() >= 4 => f32::from_le_bytes(bytes[0..4].try_into().unwrap())
+                .round()
+                .max(0.0) as u32,
             _ => 0,
         }
     };
@@ -250,14 +357,28 @@ fn parse_gltf_json(json: &str, glb_bin: Option<&[u8]>) -> Result<CadViewportScen
             .ok_or(GltfLoadError::InvalidAccessor("accessor out of bounds"))?;
         let (src, stride, cs) = read_accessor_slice(acc)?;
         let mut out = vec![[0.0; 2]; acc.count];
-        if src.is_empty() {
-            return Ok(out);
+        if !src.is_empty() {
+            for (i, dst) in out.iter_mut().enumerate() {
+                let o = i * stride;
+                if o + cs * 2 <= src.len() {
+                    dst[0] = read_f32(&src[o..], acc.component_type, acc.normalized);
+                    dst[1] = read_f32(&src[o + cs..], acc.component_type, acc.normalized);
+                }
+            }
         }
-        for (i, dst) in out.iter_mut().enumerate() {
-            let o = i * stride;
-            if o + cs * 2 <= src.len() {
-                dst[0] = read_f32(&src[o..], acc.component_type, acc.normalized);
-                dst[1] = read_f32(&src[o + cs..], acc.component_type, acc.normalized);
+        if let Some(sp) = acc.sparse {
+            let (idx_src, idx_cs, val_src) = slice_sparse(sp)?;
+            let val_stride = cs * 2;
+            for s in 0..sp.count {
+                let io = s * idx_cs;
+                let vo = s * val_stride;
+                if io + idx_cs <= idx_src.len() && vo + val_stride <= val_src.len() {
+                    let target = read_u32(&idx_src[io..], sp.indices_component_type) as usize;
+                    if let Some(dst) = out.get_mut(target) {
+                        dst[0] = read_f32(&val_src[vo..], acc.component_type, acc.normalized);
+                        dst[1] = read_f32(&val_src[vo + cs..], acc.component_type, acc.normalized);
+                    }
+                }
             }
         }
         Ok(out)
@@ -269,15 +390,31 @@ fn parse_gltf_json(json: &str, glb_bin: Option<&[u8]>) -> Result<CadViewportScen
             .ok_or(GltfLoadError::InvalidAccessor("accessor out of bounds"))?;
         let (src, stride, cs) = read_accessor_slice(acc)?;
         let mut out = vec![[0.0; 3]; acc.count];
-        if src.is_empty() {
-            return Ok(out);
+        if !src.is_empty() {
+            for (i, dst) in out.iter_mut().enumerate() {
+                let o = i * stride;
+                if o + cs * 3 <= src.len() {
+                    dst[0] = read_f32(&src[o..], acc.component_type, acc.normalized);
+                    dst[1] = read_f32(&src[o + cs..], acc.component_type, acc.normalized);
+                    dst[2] = read_f32(&src[o + cs * 2..], acc.component_type, acc.normalized);
+                }
+            }
         }
-        for (i, dst) in out.iter_mut().enumerate() {
-            let o = i * stride;
-            if o + cs * 3 <= src.len() {
-                dst[0] = read_f32(&src[o..], acc.component_type, acc.normalized);
-                dst[1] = read_f32(&src[o + cs..], acc.component_type, acc.normalized);
-                dst[2] = read_f32(&src[o + cs * 2..], acc.component_type, acc.normalized);
+        if let Some(sp) = acc.sparse {
+            let (idx_src, idx_cs, val_src) = slice_sparse(sp)?;
+            let val_stride = cs * 3;
+            for s in 0..sp.count {
+                let io = s * idx_cs;
+                let vo = s * val_stride;
+                if io + idx_cs <= idx_src.len() && vo + val_stride <= val_src.len() {
+                    let target = read_u32(&idx_src[io..], sp.indices_component_type) as usize;
+                    if let Some(dst) = out.get_mut(target) {
+                        dst[0] = read_f32(&val_src[vo..], acc.component_type, acc.normalized);
+                        dst[1] = read_f32(&val_src[vo + cs..], acc.component_type, acc.normalized);
+                        dst[2] =
+                            read_f32(&val_src[vo + cs * 2..], acc.component_type, acc.normalized);
+                    }
+                }
             }
         }
         Ok(out)
@@ -289,18 +426,41 @@ fn parse_gltf_json(json: &str, glb_bin: Option<&[u8]>) -> Result<CadViewportScen
             .ok_or(GltfLoadError::InvalidAccessor("accessor out of bounds"))?;
         let (src, stride, cs) = read_accessor_slice(acc)?;
         let mut out = vec![[0.0, 0.0, 0.0, 1.0]; acc.count];
-        if src.is_empty() {
-            return Ok(out);
-        }
         let comps = if acc.kind == "VEC3" { 3 } else { 4 };
-        for (i, dst) in out.iter_mut().enumerate() {
-            let o = i * stride;
-            if o + cs * comps <= src.len() {
-                dst[0] = read_f32(&src[o..], acc.component_type, acc.normalized);
-                dst[1] = read_f32(&src[o + cs..], acc.component_type, acc.normalized);
-                dst[2] = read_f32(&src[o + cs * 2..], acc.component_type, acc.normalized);
-                if comps == 4 {
-                    dst[3] = read_f32(&src[o + cs * 3..], acc.component_type, acc.normalized);
+        if !src.is_empty() {
+            for (i, dst) in out.iter_mut().enumerate() {
+                let o = i * stride;
+                if o + cs * comps <= src.len() {
+                    dst[0] = read_f32(&src[o..], acc.component_type, acc.normalized);
+                    dst[1] = read_f32(&src[o + cs..], acc.component_type, acc.normalized);
+                    dst[2] = read_f32(&src[o + cs * 2..], acc.component_type, acc.normalized);
+                    if comps == 4 {
+                        dst[3] = read_f32(&src[o + cs * 3..], acc.component_type, acc.normalized);
+                    }
+                }
+            }
+        }
+        if let Some(sp) = acc.sparse {
+            let (idx_src, idx_cs, val_src) = slice_sparse(sp)?;
+            let val_stride = cs * comps;
+            for s in 0..sp.count {
+                let io = s * idx_cs;
+                let vo = s * val_stride;
+                if io + idx_cs <= idx_src.len() && vo + val_stride <= val_src.len() {
+                    let target = read_u32(&idx_src[io..], sp.indices_component_type) as usize;
+                    if let Some(dst) = out.get_mut(target) {
+                        dst[0] = read_f32(&val_src[vo..], acc.component_type, acc.normalized);
+                        dst[1] = read_f32(&val_src[vo + cs..], acc.component_type, acc.normalized);
+                        dst[2] =
+                            read_f32(&val_src[vo + cs * 2..], acc.component_type, acc.normalized);
+                        if comps == 4 {
+                            dst[3] = read_f32(
+                                &val_src[vo + cs * 3..],
+                                acc.component_type,
+                                acc.normalized,
+                            );
+                        }
+                    }
                 }
             }
         }
@@ -315,13 +475,25 @@ fn parse_gltf_json(json: &str, glb_bin: Option<&[u8]>) -> Result<CadViewportScen
             ))?;
         let (src, stride, cs) = read_accessor_slice(acc)?;
         let mut out = vec![0u32; acc.count];
-        if src.is_empty() {
-            return Ok(out);
+        if !src.is_empty() {
+            for (i, dst) in out.iter_mut().enumerate() {
+                let o = i * stride;
+                if o + cs <= src.len() {
+                    *dst = read_u32(&src[o..], acc.component_type);
+                }
+            }
         }
-        for (i, dst) in out.iter_mut().enumerate() {
-            let o = i * stride;
-            if o + cs <= src.len() {
-                *dst = read_u32(&src[o..], acc.component_type);
+        if let Some(sp) = acc.sparse {
+            let (idx_src, idx_cs, val_src) = slice_sparse(sp)?;
+            for s in 0..sp.count {
+                let io = s * idx_cs;
+                let vo = s * cs;
+                if io + idx_cs <= idx_src.len() && vo + cs <= val_src.len() {
+                    let target = read_u32(&idx_src[io..], sp.indices_component_type) as usize;
+                    if let Some(dst) = out.get_mut(target) {
+                        *dst = read_u32(&val_src[vo..], acc.component_type);
+                    }
+                }
             }
         }
         Ok(out)
@@ -332,7 +504,7 @@ fn parse_gltf_json(json: &str, glb_bin: Option<&[u8]>) -> Result<CadViewportScen
     if let Some(images) = root.get("images").and_then(JsonValue::as_array) {
         for img in images {
             let raw = if let Some(uri) = img.get("uri").and_then(JsonValue::as_str) {
-                decode_data_uri(uri).ok()
+                resolve_uri_bytes(uri, base_dir).ok()
             } else if let Some(bv_idx) = img.get("bufferView").and_then(JsonValue::as_usize) {
                 buffer_views.get(bv_idx).and_then(|bv| {
                     buffers.get(bv.buffer).and_then(|b| {
@@ -403,10 +575,12 @@ fn parse_gltf_json(json: &str, glb_bin: Option<&[u8]>) -> Result<CadViewportScen
         (idx, uv)
     };
 
-    // 5. Materials
+    // 5. Materials (glTF 2.0 spec default metallicFactor=1.0, roughnessFactor=1.0)
     if let Some(materials) = root.get("materials").and_then(JsonValue::as_array) {
         for m in materials {
             let mut mat = CadPbrMaterial {
+                metallic_factor: 1.0,
+                roughness_factor: 1.0,
                 double_sided: m
                     .get("doubleSided")
                     .and_then(JsonValue::as_bool)
@@ -428,14 +602,12 @@ fn parse_gltf_json(json: &str, glb_bin: Option<&[u8]>) -> Result<CadViewportScen
                 if let Some(bcf) = mr.get("baseColorFactor").and_then(JsonValue::as_f32_array4) {
                     mat.base_color_factor = bcf;
                 }
-                mat.metallic_factor = mr
-                    .get("metallicFactor")
-                    .and_then(JsonValue::as_f32)
-                    .unwrap_or(1.0);
-                mat.roughness_factor = mr
-                    .get("roughnessFactor")
-                    .and_then(JsonValue::as_f32)
-                    .unwrap_or(1.0);
+                if let Some(mf) = mr.get("metallicFactor").and_then(JsonValue::as_f32) {
+                    mat.metallic_factor = mf;
+                }
+                if let Some(rf) = mr.get("roughnessFactor").and_then(JsonValue::as_f32) {
+                    mat.roughness_factor = rf;
+                }
                 if let Some(bct) = mr.get("baseColorTexture") {
                     let (idx, uv) = parse_tex_info(bct);
                     mat.base_color_texture = idx;
@@ -497,6 +669,17 @@ fn parse_gltf_json(json: &str, glb_bin: Option<&[u8]>) -> Result<CadViewportScen
                 {
                     mat.emissive_strength = es;
                 }
+                if let Some(tf) = ext
+                    .get("KHR_materials_transmission")
+                    .and_then(|e| e.get("transmissionFactor"))
+                    .and_then(JsonValue::as_f32)
+                {
+                    mat.transmission_factor = tf.clamp(0.0, 1.0);
+                    if mat.transmission_factor > 0.001 {
+                        mat.alpha_mode = CadAlphaMode::Blend;
+                        mat.double_sided = true;
+                    }
+                }
                 if ext.get("KHR_materials_unlit").is_some() {
                     mat.unlit = true;
                 }
@@ -516,7 +699,7 @@ fn parse_gltf_json(json: &str, glb_bin: Option<&[u8]>) -> Result<CadViewportScen
             if let Some(p_arr) = mesh.get("primitives").and_then(JsonValue::as_array) {
                 for prim in p_arr {
                     let mode = prim.get("mode").and_then(JsonValue::as_u32).unwrap_or(4);
-                    if mode != 4 {
+                    if !matches!(mode, 4..=6) {
                         continue;
                     }
                     let Some(attrs) = prim.get("attributes") else {
@@ -549,10 +732,11 @@ fn parse_gltf_json(json: &str, glb_bin: Option<&[u8]>) -> Result<CadViewportScen
                         Some(idx) => Some(read_vec4s(idx)?),
                         None => None,
                     };
-                    let indices = match prim.get("indices").and_then(JsonValue::as_usize) {
+                    let raw_indices = match prim.get("indices").and_then(JsonValue::as_usize) {
                         Some(idx) => read_indices(idx)?,
                         None => (0..positions.len() as u32).collect(),
                     };
+                    let indices = convert_topology_to_triangles(&raw_indices, mode);
                     let mat_idx = prim
                         .get("material")
                         .and_then(JsonValue::as_usize)
@@ -581,23 +765,99 @@ fn parse_gltf_json(json: &str, glb_bin: Option<&[u8]>) -> Result<CadViewportScen
         }
     }
 
-    // 7. Nodes & Scene traversal
+    // 7. Nodes & Scene traversal (with EXT_mesh_gpu_instancing + cycle-safe root fallback)
     let nodes = root
         .get("nodes")
         .and_then(JsonValue::as_array)
         .map(Vec::as_slice)
         .unwrap_or(&[]);
 
+    // Pre-decode EXT_mesh_gpu_instancing per node so traversal stays cleanly recursive.
+    type NodeGpuInstances = Option<Vec<([[f32; 4]; 4], u32)>>;
+    let mut node_gpu_instances: Vec<NodeGpuInstances> = Vec::with_capacity(nodes.len());
+    for (node_idx, node) in nodes.iter().enumerate() {
+        let mut decoded = None;
+        if let Some(inst_attrs) = node
+            .get("extensions")
+            .and_then(|e| e.get("EXT_mesh_gpu_instancing"))
+            .and_then(|g| g.get("attributes"))
+        {
+            let translations = match inst_attrs.get("TRANSLATION").and_then(JsonValue::as_usize) {
+                Some(idx) => Some(read_vec3s(idx)?),
+                None => None,
+            };
+            let rotations = match inst_attrs.get("ROTATION").and_then(JsonValue::as_usize) {
+                Some(idx) => Some(read_vec4s(idx)?),
+                None => None,
+            };
+            let scales = match inst_attrs.get("SCALE").and_then(JsonValue::as_usize) {
+                Some(idx) => Some(read_vec3s(idx)?),
+                None => None,
+            };
+            let ids = match inst_attrs
+                .get("_ID")
+                .or_else(|| inst_attrs.get("_FEATURE_ID_0"))
+                .and_then(JsonValue::as_usize)
+            {
+                Some(idx) => Some(read_indices(idx)?),
+                None => None,
+            };
+            let count = translations
+                .as_ref()
+                .map(Vec::len)
+                .or_else(|| rotations.as_ref().map(Vec::len))
+                .or_else(|| scales.as_ref().map(Vec::len))
+                .or_else(|| ids.as_ref().map(Vec::len))
+                .unwrap_or(0);
+            if count > 0 {
+                let mut entries = Vec::with_capacity(count);
+                for k in 0..count {
+                    let t = translations
+                        .as_ref()
+                        .and_then(|v| v.get(k).copied())
+                        .unwrap_or([0.0, 0.0, 0.0]);
+                    let s = scales
+                        .as_ref()
+                        .and_then(|v| v.get(k).copied())
+                        .unwrap_or([1.0, 1.0, 1.0]);
+                    let r = rotations
+                        .as_ref()
+                        .and_then(|v| v.get(k).copied())
+                        .unwrap_or([0.0, 0.0, 0.0, 1.0]);
+                    let m = mat4_mul(
+                        mat4_mul(mat4_scale(s[0], s[1], s[2]), mat4_from_quaternion(r)),
+                        mat4_translation(t[0], t[1], t[2]),
+                    );
+                    let id = ids
+                        .as_ref()
+                        .and_then(|v| v.get(k).copied())
+                        .filter(|&id| id != 0)
+                        .unwrap_or((node_idx * 1024 + k + 1) as u32);
+                    entries.push((m, id));
+                }
+                decoded = Some(entries);
+            }
+        }
+        node_gpu_instances.push(decoded);
+    }
+
     fn traverse_node(
         node_idx: usize,
         parent: [[f32; 4]; 4],
         nodes: &[JsonValue],
+        node_gpu_instances: &[NodeGpuInstances],
         mesh_prims: &[Vec<(usize, usize)>],
+        active_path: &mut [bool],
         scene: &mut CadViewportScene,
     ) {
         let Some(node) = nodes.get(node_idx) else {
             return;
         };
+        if active_path[node_idx] {
+            return;
+        }
+        active_path[node_idx] = true;
+
         let local = if let Some(mat_arr) = node.get("matrix").and_then(JsonValue::as_array) {
             if mat_arr.len() == 16 {
                 let mut f = [0.0_f32; 16];
@@ -636,25 +896,51 @@ fn parse_gltf_json(json: &str, glb_bin: Option<&[u8]>) -> Result<CadViewportScen
         if let Some(m_idx) = node.get("mesh").and_then(JsonValue::as_usize)
             && let Some(prims) = mesh_prims.get(m_idx)
         {
-            for &(scene_mesh_idx, mat_idx) in prims {
-                let mut inst = CadInstanceData::new(scene_mesh_idx, mat_idx, world);
-                inst.object_id = (node_idx + 1) as u32;
-                if scene.materials[mat_idx].is_transparent() {
-                    inst.flags = inst.flags | CadInstanceFlags::TRANSPARENT_OIT;
+            if let Some(entries) = node_gpu_instances.get(node_idx).and_then(Option::as_ref) {
+                for &(inst_local, obj_id) in entries {
+                    let inst_world = mat4_mul(inst_local, world);
+                    for &(scene_mesh_idx, mat_idx) in prims {
+                        let mut inst = CadInstanceData::new(scene_mesh_idx, mat_idx, inst_world);
+                        inst.object_id = obj_id;
+                        if scene.materials[mat_idx].is_transparent() {
+                            inst.flags = inst.flags | CadInstanceFlags::TRANSPARENT_OIT;
+                        }
+                        scene.instances.push(inst);
+                    }
                 }
-                scene.instances.push(inst);
+            } else {
+                for &(scene_mesh_idx, mat_idx) in prims {
+                    let mut inst = CadInstanceData::new(scene_mesh_idx, mat_idx, world);
+                    inst.object_id = (node_idx + 1) as u32;
+                    if scene.materials[mat_idx].is_transparent() {
+                        inst.flags = inst.flags | CadInstanceFlags::TRANSPARENT_OIT;
+                    }
+                    scene.instances.push(inst);
+                }
             }
         }
 
         if let Some(children) = node.get("children").and_then(JsonValue::as_array) {
             for ch in children {
                 if let Some(ci) = ch.as_usize() {
-                    traverse_node(ci, world, nodes, mesh_prims, scene);
+                    traverse_node(
+                        ci,
+                        world,
+                        nodes,
+                        node_gpu_instances,
+                        mesh_prims,
+                        active_path,
+                        scene,
+                    );
                 }
             }
         }
+
+        active_path[node_idx] = false;
     }
 
+    let mut active_path = vec![false; nodes.len()];
+    let mut traversed_scene = false;
     if let Some(scenes) = root.get("scenes").and_then(JsonValue::as_array)
         && !scenes.is_empty()
     {
@@ -666,9 +952,59 @@ fn parse_gltf_json(json: &str, glb_bin: Option<&[u8]>) -> Result<CadViewportScen
         if let Some(root_nodes) = scenes[active].get("nodes").and_then(JsonValue::as_array) {
             for rn in root_nodes {
                 if let Some(idx) = rn.as_usize() {
-                    traverse_node(idx, mat4_identity(), nodes, &mesh_prims, &mut scene);
+                    traverse_node(
+                        idx,
+                        mat4_identity(),
+                        nodes,
+                        &node_gpu_instances,
+                        &mesh_prims,
+                        &mut active_path,
+                        &mut scene,
+                    );
                 }
             }
+            traversed_scene = true;
+        }
+    }
+
+    if !traversed_scene && !nodes.is_empty() {
+        let mut is_child = vec![false; nodes.len()];
+        for node in nodes {
+            if let Some(children) = node.get("children").and_then(JsonValue::as_array) {
+                for ch in children {
+                    if let Some(ci) = ch.as_usize()
+                        && ci < is_child.len()
+                    {
+                        is_child[ci] = true;
+                    }
+                }
+            }
+        }
+        let mut any_root = false;
+        for (i, &child) in is_child.iter().enumerate() {
+            if !child {
+                any_root = true;
+                traverse_node(
+                    i,
+                    mat4_identity(),
+                    nodes,
+                    &node_gpu_instances,
+                    &mesh_prims,
+                    &mut active_path,
+                    &mut scene,
+                );
+            }
+        }
+        if !any_root {
+            traverse_node(
+                0,
+                mat4_identity(),
+                nodes,
+                &node_gpu_instances,
+                &mesh_prims,
+                &mut active_path,
+                &mut scene,
+            );
         }
     }
 
@@ -687,21 +1023,85 @@ fn parse_gltf_json(json: &str, glb_bin: Option<&[u8]>) -> Result<CadViewportScen
     Ok(scene)
 }
 
-fn decode_data_uri(uri: &str) -> Result<Vec<u8>, GltfLoadError> {
-    let Some(rest) = uri.strip_prefix("data:") else {
-        return Err(GltfLoadError::InvalidUri(format!(
-            "only embedded data URIs are supported in byte loader (got '{uri}')"
-        )));
-    };
-    let Some((meta, payload)) = rest.split_once(',') else {
-        return Err(GltfLoadError::InvalidUri(
-            "missing comma in data URI".into(),
-        ));
-    };
-    if !meta.to_ascii_lowercase().contains(";base64") {
-        return Ok(payload.as_bytes().to_vec());
+fn convert_topology_to_triangles(raw: &[u32], mode: u32) -> Vec<u32> {
+    match mode {
+        4 => raw.to_vec(),
+        5 if raw.len() >= 3 => {
+            let tri_count = raw.len() - 2;
+            let mut tris = Vec::with_capacity(tri_count * 3);
+            for i in 0..tri_count {
+                if (i & 1) == 0 {
+                    tris.extend_from_slice(&[raw[i], raw[i + 1], raw[i + 2]]);
+                } else {
+                    tris.extend_from_slice(&[raw[i + 1], raw[i], raw[i + 2]]);
+                }
+            }
+            tris
+        }
+        6 if raw.len() >= 3 => {
+            let tri_count = raw.len() - 2;
+            let mut tris = Vec::with_capacity(tri_count * 3);
+            for i in 0..tri_count {
+                tris.extend_from_slice(&[raw[0], raw[i + 1], raw[i + 2]]);
+            }
+            tris
+        }
+        _ => Vec::new(),
     }
-    decode_base64(payload)
+}
+
+fn resolve_uri_bytes(uri: &str, base_dir: Option<&Path>) -> Result<Vec<u8>, GltfLoadError> {
+    if let Some(rest) = uri.strip_prefix("data:") {
+        let Some((meta, payload)) = rest.split_once(',') else {
+            return Err(GltfLoadError::InvalidUri(
+                "missing comma in data URI".into(),
+            ));
+        };
+        if !meta.to_ascii_lowercase().contains(";base64") {
+            return Ok(percent_decode(payload).into_bytes());
+        }
+        return decode_base64(payload);
+    }
+
+    if let Some(dir) = base_dir {
+        let decoded = percent_decode(uri);
+        let candidate = dir.join(decoded);
+        if candidate.is_file() {
+            return Ok(std::fs::read(candidate)?);
+        }
+    }
+
+    Err(GltfLoadError::InvalidUri(format!(
+        "unable to resolve glTF resource URI '{uri}'"
+    )))
+}
+
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex_nibble(bytes[i + 1]), hex_nibble(bytes[i + 2]))
+        {
+            out.push((hi << 4) | lo);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
 }
 
 fn decode_base64(input: &str) -> Result<Vec<u8>, GltfLoadError> {

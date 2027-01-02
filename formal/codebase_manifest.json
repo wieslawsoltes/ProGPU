@@ -213,13 +213,13 @@
     {
       "path": "src/ProGPU.Native/include",
       "domain": "coreAbi",
-      "fileCount": 31,
+      "fileCount": 32,
       "primaryLaw": "ProGpuLean.Src.ProGPUNative.Include.Root.native_include_conv_kernel_indices_in_bounds"
     },
     {
       "path": "src/ProGPU.Native/src/Backend",
       "domain": "sceneCompositor",
-      "fileCount": 83,
+      "fileCount": 84,
       "primaryLaw": "ProGpuLean.Src.ProGPUNative.Backend.Root.buffer_capacity_encloses_required"
     },
     {
@@ -329,6 +329,12 @@
       "domain": "sceneCompositor",
       "fileCount": 1,
       "primaryLaw": "ProGpuLean.Src.ProGPURust.Backdrop.Root.rust_backdrop_extent_positive_and_subrect_in_unit"
+    },
+    {
+      "path": "src/ProGPU.Rust/src/cad3d",
+      "domain": "geometryRayTracing",
+      "fileCount": 3,
+      "primaryLaw": "ProGpuLean.Src.ProGPURust.Cad3d.Root.cad3d_gpu_abi_struct_strides_exact"
     },
     {
       "path": "src/ProGPU.Rust/src/canvas",
@@ -471,7 +477,7 @@
     {
       "path": "src/ProGPU.Rust/tests",
       "domain": "samplesTestsBench",
-      "fileCount": 150,
+      "fileCount": 151,
       "primaryLaw": "ProGpuLean.Src.ProGPURust.Tests.Root.rust_tests_ray_tracing_luma_bounds"
     },
     {
@@ -531,7 +537,7 @@
     {
       "path": "src/ProGPU.Scene",
       "domain": "sceneCompositor",
-      "fileCount": 112,
+      "fileCount": 122,
       "primaryLaw": "ProGpuLean.Src.ProGPUScene.Root.path_atlas_exact_f32_bound"
     },
     {
@@ -543,7 +549,7 @@
     {
       "path": "src/ProGPU.Tests",
       "domain": "samplesTestsBench",
-      "fileCount": 488,
+      "fileCount": 489,
       "primaryLaw": "ProGpuLean.Src.ProGPUTests.Root.binary_glyph_visit_trace_lane_bounds"
     },
     {
@@ -603,7 +609,7 @@
     {
       "path": "src/ProGPU.WinUI",
       "domain": "winuiFramework",
-      "fileCount": 444,
+      "fileCount": 448,
       "primaryLaw": "ProGpuLean.Src.ProGPUWinUI.Core.winui_dp_non_inheritable_ignores_parent"
     },
     {
@@ -649,6 +655,6 @@
       "primaryLaw": "ProGpuLean.Src.SkiaSharp.Root.skiasharp_hex_nibble_expand_exact_8bit"
     }
   ],
-  "unitCount": 108,
+  "unitCount": 109,
   "totalSourceFiles": 3967
 }

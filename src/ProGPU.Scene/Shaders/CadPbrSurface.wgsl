@@ -257,6 +257,17 @@ fn evaluateColormap(tIn: f32, colormap: u32) -> vec3<f32> {
     if (colormap == 4u) {
         return vec3<f32>(t);
     }
+    if (colormap == 5u) {
+        // Matplotlib Inferno 6th-order polynomial approximation.
+        let c0 = vec3<f32>(0.0002, 0.0016, 0.0139);
+        let c1 = vec3<f32>(0.1065, 0.0639, 0.3935);
+        let c2 = vec3<f32>(1.1605, 0.0252, 2.5732);
+        let c3 = vec3<f32>(1.2810, 0.9036, -12.7124);
+        let c4 = vec3<f32>(-4.7235, -0.0566, 22.9765);
+        let c5 = vec3<f32>(3.8548, 0.2512, -19.8698);
+        let c6 = vec3<f32>(-0.7070, -0.2030, 7.2116);
+        return clamp(c0 + t * (c1 + t * (c2 + t * (c3 + t * (c4 + t * (c5 + t * c6))))), vec3<f32>(0.0), vec3<f32>(1.0));
+    }
     let c0 = vec3<f32>(0.2777, 0.0054, 0.3341);
     let c1 = vec3<f32>(0.1051, 1.4046, 1.3846);
     let c2 = vec3<f32>(-0.3309, 0.2148, 0.0951);
@@ -512,7 +523,9 @@ fn evaluateSurfaceColor(input: VertexOutput, isFront: bool) -> vec4<f32> {
     var ao = 1.0;
     let occLayer = mat.textureLayers0.w;
     if (occLayer >= 0) {
-        let uvOcc = transformUvGrad(input.uv01, derivs, (uvSetMask >> 6u) & 1, mat.occlusionUvTransform, 0.0);
+        let occRotPacked = mat.textureLayers1.z >> 16u;
+        let occRotRad = f32(occRotPacked) * (PI / 32767.0);
+        let uvOcc = transformUvGrad(input.uv01, derivs, (uvSetMask >> 6u) & 1, mat.occlusionUvTransform, occRotRad);
         let occSample = textureSampleGrad(materialTextures, materialSampler, uvOcc.uv, occLayer, uvOcc.ddx, uvOcc.ddy).r;
         ao = mix(1.0, occSample, clamp(mat.pbrParams.w, 0.0, 1.0));
     }
@@ -553,19 +566,47 @@ fn evaluateSurfaceColor(input: VertexOutput, isFront: bool) -> vec4<f32> {
 
     let vizMode = uniforms.renderParams.x;
     let alpha = select(1.0, clamp(baseColor.a, 0.0, 1.0), alphaMode == 2 || (uniforms.renderParams.w & 2u) != 0u);
+    let rimMix = clipEval.rimFactor * clamp(uniforms.sectionCapParams.w, 0.0, 1.0);
 
     if (vizMode == 8u) {
-        return vec4<f32>(N * 0.5 + vec3<f32>(0.5), alpha);
+        var normRgb = N * 0.5 + vec3<f32>(0.5);
+        if (rimMix > 0.001) {
+            normRgb = mix(normRgb, clipEval.rimColor.rgb, rimMix);
+        }
+        return vec4<f32>(normRgb, alpha);
     }
     if (vizMode == 9u || (mat.textureLayers1.z & MATERIAL_FLAG_UNLIT) != 0) {
         var flatRgb = baseColor.rgb;
-        if (clipEval.rimFactor > 0.001) {
-            flatRgb = mix(flatRgb, clipEval.rimColor.rgb, clipEval.rimFactor * clamp(uniforms.sectionCapParams.w, 0.0, 1.0));
+        if (rimMix > 0.001) {
+            flatRgb = mix(flatRgb, clipEval.rimColor.rgb, rimMix);
         }
         return vec4<f32>(flatRgb, alpha);
     }
     if (vizMode == 10u) {
         return vec4<f32>(0.06, 0.065, 0.075, 1.0);
+    }
+    if (vizMode == 1u) {
+        // Engineering CAD Shaded mode: crisp camera-locked headlight + hemisphere fill + subtle cavity contrast.
+        let nDotV = max(dot(N, V), 0.0);
+        let keyDir = safeNormalize(V * 0.72 + vec3<f32>(0.35, 0.55, 0.25));
+        let fillDir = safeNormalize(-V * 0.35 + vec3<f32>(-0.55, 0.30, -0.20));
+        let keyDiff = max(dot(N, keyDir), 0.0);
+        let fillDiff = max(dot(N, fillDir), 0.0);
+        let hemi = 0.22 + 0.14 * (N.y * 0.5 + 0.5);
+        let H = safeNormalize(keyDir + V);
+        let specExp = mix(72.0, 10.0, roughness);
+        let spec = pow(max(dot(N, H), 0.0), specExp) * mix(0.42, 0.08, roughness);
+        let cavity = 1.0 - clamp((length(derivs.dNormalDx) + length(derivs.dNormalDy)) * 0.22, 0.0, 0.22);
+        var cadRgb = baseColor.rgb * (hemi + 0.68 * keyDiff + 0.24 * fillDiff) * ao * cavity + vec3<f32>(spec) + emissive;
+        if ((inst.flags & (INSTANCE_FLAG_SELECTED | INSTANCE_FLAG_HOVERED)) != 0u) {
+            let rim = pow(1.0 - nDotV, 2.2) * clamp(max(inst.highlightIntensity, 0.65), 0.25, 2.0);
+            cadRgb = mix(cadRgb, inst.highlightColor.rgb * 1.25, clamp(rim * inst.highlightColor.a, 0.0, 0.9));
+        }
+        cadRgb = linearToSrgb(clamp(cadRgb * max(uniforms.groundAndExposure.w, 0.01), vec3<f32>(0.0), vec3<f32>(1.0)));
+        if (rimMix > 0.001) {
+            cadRgb = mix(cadRgb, clipEval.rimColor.rgb, rimMix);
+        }
+        return vec4<f32>(cadRgb, alpha);
     }
     if (vizMode == 4u) {
         let R = reflect(-V, N);
@@ -576,8 +617,8 @@ fn evaluateSurfaceColor(input: VertexOutput, isFront: bool) -> vec4<f32> {
         let fw = clamp(nGrad, 0.015, 0.35);
         let stripe = smoothstep(0.5 - fw, 0.5 + fw, fract(stripeCoord));
         var zebra = mix(vec3<f32>(0.06, 0.07, 0.09), vec3<f32>(0.96, 0.97, 0.99), stripe);
-        if (clipEval.rimFactor > 0.001) {
-            zebra = mix(zebra, clipEval.rimColor.rgb, clipEval.rimFactor);
+        if (rimMix > 0.001) {
+            zebra = mix(zebra, clipEval.rimColor.rgb, rimMix);
         }
         return vec4<f32>(zebra, alpha);
     }
@@ -598,14 +639,17 @@ fn evaluateSurfaceColor(input: VertexOutput, isFront: bool) -> vec4<f32> {
             let isoMask = 1.0 - smoothstep(max(lineWidth - 0.5, 0.0), lineWidth + 0.5, dist);
             mapped = mix(mapped, vec3<f32>(0.04, 0.04, 0.05), isoMask * 0.85);
         }
-        if (clipEval.rimFactor > 0.001) {
-            mapped = mix(mapped, clipEval.rimColor.rgb, clipEval.rimFactor);
+        if (rimMix > 0.001) {
+            mapped = mix(mapped, clipEval.rimColor.rgb, rimMix);
         }
         return vec4<f32>(mapped, alpha);
     }
     if (vizMode == 6u) {
         let curvature = clamp((length(derivs.dNormalDx) + length(derivs.dNormalDy)) * 4.5, 0.0, 1.0);
-        let curvColor = evaluateColormap(curvature, uniforms.renderParams.y);
+        var curvColor = evaluateColormap(curvature, uniforms.renderParams.y);
+        if (rimMix > 0.001) {
+            curvColor = mix(curvColor, clipEval.rimColor.rgb, rimMix);
+        }
         return vec4<f32>(curvColor, alpha);
     }
     if (vizMode == 7u) {
@@ -621,7 +665,11 @@ fn evaluateSurfaceColor(input: VertexOutput, isFront: bool) -> vec4<f32> {
             draftColor = vec3<f32>(0.95, 0.76, 0.12);
         }
         let shade = 0.55 + 0.45 * max(dot(N, V), 0.0);
-        return vec4<f32>(draftColor * shade, alpha);
+        var shadedDraft = draftColor * shade;
+        if (rimMix > 0.001) {
+            shadedDraft = mix(shadedDraft, clipEval.rimColor.rgb, rimMix);
+        }
+        return vec4<f32>(shadedDraft, alpha);
     }
     if (vizMode == 2u) {
         let keyDir = safeNormalize(vec3<f32>(0.5, 0.85, -0.45));
@@ -631,8 +679,8 @@ fn evaluateSurfaceColor(input: VertexOutput, isFront: bool) -> vec4<f32> {
         var gooch = mix(cool, warm, t);
         let H = safeNormalize(keyDir + V);
         gooch += vec3<f32>(0.9) * pow(max(dot(N, H), 0.0), 48.0) * 0.35;
-        if (clipEval.rimFactor > 0.001) {
-            gooch = mix(gooch, clipEval.rimColor.rgb, clipEval.rimFactor);
+        if (rimMix > 0.001) {
+            gooch = mix(gooch, clipEval.rimColor.rgb, rimMix);
         }
         return vec4<f32>(gooch, alpha);
     }
@@ -641,7 +689,10 @@ fn evaluateSurfaceColor(input: VertexOutput, isFront: bool) -> vec4<f32> {
         let dome = clamp(viewN.z, 0.0, 1.0);
         let topLight = clamp(viewN.y * 0.5 + 0.5, 0.0, 1.0);
         let clayBase = vec3<f32>(0.68, 0.64, 0.60) * baseColor.rgb;
-        let clay = clayBase * (0.28 + 0.52 * dome + 0.25 * topLight) + vec3<f32>(0.18) * pow(dome, 16.0);
+        var clay = clayBase * (0.28 + 0.52 * dome + 0.25 * topLight) + vec3<f32>(0.18) * pow(dome, 16.0);
+        if (rimMix > 0.001) {
+            clay = mix(clay, clipEval.rimColor.rgb, rimMix);
+        }
         return vec4<f32>(clay, alpha);
     }
 
@@ -758,12 +809,17 @@ fn vs_cad_main(
     let viewPos4 = uniforms.view * worldPos4;
     let worldNormal = safeNormalize((inst.normalTransform * vec4<f32>(input.normalSubPart.xyz, 0.0)).xyz);
     let worldTangentDir = (inst.modelTransform * vec4<f32>(input.tangent.xyz, 0.0)).xyz;
+    // Flip bitangent handedness when modelTransform contains an odd reflection (mirrored CAD parts).
+    let m0 = inst.modelTransform[0].xyz;
+    let m1 = inst.modelTransform[1].xyz;
+    let m2 = inst.modelTransform[2].xyz;
+    let detSign = select(1.0, -1.0, dot(m0, cross(m1, m2)) < 0.0);
 
     var output: VertexOutput;
     output.position = uniforms.projection * viewPos4;
     output.worldPosition = worldPos4.xyz;
     output.worldNormal = worldNormal;
-    output.worldTangent = vec4<f32>(worldTangentDir, input.tangent.w);
+    output.worldTangent = vec4<f32>(worldTangentDir, input.tangent.w * detSign);
     output.uv01 = input.uv01;
     output.vertexColor = input.color;
     output.viewDepthScalar = vec2<f32>(abs(viewPos4.z), input.positionScalar.w);
@@ -797,11 +853,50 @@ fn fs_cad_oit_accum(input: VertexOutput, @builtin(front_facing) isFront: bool) -
     return output;
 }
 
+fn isAlphaMaskedOut(input: VertexOutput, mat: CadPbrMaterial) -> bool {
+    if (mat.textureLayers1.y != 1) {
+        return false;
+    }
+    var alpha = mat.baseColorFactor.a * input.vertexColor.a * instances[input.instanceIndex].tintColor.a;
+    let baseLayer = mat.textureLayers0.x;
+    if (baseLayer >= 0) {
+        let uvSetBit = (mat.textureLayers1.w >> 0u) & 1;
+        let baseUv = select(input.uv01.xy, input.uv01.zw, uvSetBit != 0);
+        let c = cos(mat.uvRotations.x);
+        let s = sin(mat.uvRotations.x);
+        let scaled = baseUv * mat.baseColorUvTransform.zw;
+        let uv = vec2<f32>(scaled.x * c - scaled.y * s, scaled.x * s + scaled.y * c) + mat.baseColorUvTransform.xy;
+        alpha *= textureSampleLevel(materialTextures, materialSampler, uv, baseLayer, 0.0).a;
+    }
+    return alpha < mat.extraParams.x;
+}
+
 @fragment
-fn fs_cad_section_stencil(input: VertexOutput) {
+fn fs_cad_depth_only(input: VertexOutput) {
     let inst = instances[input.instanceIndex];
     let clipEval = evaluateAnalyticClipping(input.worldPosition, vec3<f32>(0.0), vec3<f32>(0.0), inst);
     if (clipEval.clipped) {
+        discard;
+    }
+    let mat = materials[inst.materialIndex];
+    if (isAlphaMaskedOut(input, mat)) {
+        discard;
+    }
+}
+
+@fragment
+fn fs_cad_section_stencil(input: VertexOutput) {
+    let inst = instances[input.instanceIndex];
+    let activePlaneIdx = min(u32(uniforms.sectionCapParams.x + 0.5), 7u);
+    if ((inst.flags & INSTANCE_FLAG_CLIP_EXEMPT) != 0u || (inst.clipPlaneMask & (1u << activePlaneIdx)) == 0u) {
+        discard;
+    }
+    let clipEval = evaluateAnalyticClipping(input.worldPosition, vec3<f32>(0.0), vec3<f32>(0.0), inst);
+    if (clipEval.clipped) {
+        discard;
+    }
+    let mat = materials[inst.materialIndex];
+    if (isAlphaMaskedOut(input, mat)) {
         discard;
     }
 }

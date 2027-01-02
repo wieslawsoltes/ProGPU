@@ -37,6 +37,20 @@ namespace Microsoft.UI.Xaml.Controls
         EngineeringCad = 2,
     }
 
+    /// <summary>
+    /// Exact ray-triangle hit result returned by <see cref="Viewport3D.TryPickCadInstance"/>,
+    /// honoring instance transforms, visibility flags, and analytic CAD clipping planes.
+    /// </summary>
+    public readonly record struct CadPickResult(
+        Visual3D Visual,
+        MeshGeometry3D Geometry,
+        int InstanceIndex,
+        uint ObjectId,
+        int TriangleIndex,
+        float Distance,
+        Vector3 WorldPosition,
+        Vector3 WorldNormal);
+
     public partial class Viewport3D
     {
         private Viewport3DPipelineMode _pipelineMode = Viewport3DPipelineMode.Auto;
@@ -652,11 +666,360 @@ namespace Microsoft.UI.Xaml.Controls
             }
         }
 
+        /// <summary>
+        /// Casts a 3D picking ray from a viewport-local point in DIPs and returns the closest
+        /// unclipped CAD instance hit, or <see langword="null"/> if nothing was struck.
+        /// </summary>
+        public CadPickResult? PickCadInstance(Vector2 screenPoint) =>
+            TryPickCadInstance(screenPoint, out CadPickResult result) ? result : null;
+
+        /// <summary>
+        /// Casts a 3D picking ray from a viewport-local point in DIPs against all visible
+        /// <see cref="InstancedMeshVisual3D"/> and <see cref="ModelVisual3D"/> children,
+        /// honoring instance transforms, visibility flags, and active analytic clipping planes.
+        /// </summary>
+        public bool TryPickCadInstance(Vector2 screenPoint, out CadPickResult result)
+        {
+            result = default;
+            if (Camera == null || Size.X <= 0.0f || Size.Y <= 0.0f || Children.Count == 0)
+            {
+                return false;
+            }
+
+            float aspectRatio = Size.X / Size.Y;
+            Matrix4x4 view = Camera.GetViewMatrix();
+            Matrix4x4 projection = Camera.GetProjectionMatrix(aspectRatio);
+            Matrix4x4 viewProj = view * projection;
+            if (!Matrix4x4.Invert(viewProj, out Matrix4x4 invViewProj))
+            {
+                return false;
+            }
+
+            float ndcX = (screenPoint.X / Size.X) * 2.0f - 1.0f;
+            float ndcY = 1.0f - (screenPoint.Y / Size.Y) * 2.0f;
+
+            Vector4 nearClip = Vector4.Transform(new Vector4(ndcX, ndcY, 0.0f, 1.0f), invViewProj);
+            Vector4 farClip = Vector4.Transform(new Vector4(ndcX, ndcY, 1.0f, 1.0f), invViewProj);
+            if (MathF.Abs(nearClip.W) < 1e-7f || MathF.Abs(farClip.W) < 1e-7f)
+            {
+                return false;
+            }
+
+            Vector3 rayOrigin = new Vector3(nearClip.X, nearClip.Y, nearClip.Z) / nearClip.W;
+            Vector3 farWorld = new Vector3(farClip.X, farClip.Y, farClip.Z) / farClip.W;
+            Vector3 rayDelta = farWorld - rayOrigin;
+            float rayLenSq = rayDelta.LengthSquared();
+            if (rayLenSq < 1e-12f)
+            {
+                return false;
+            }
+            Vector3 rayDir = rayDelta / MathF.Sqrt(rayLenSq);
+            Vector3 invRayDir = new(
+                MathF.Abs(rayDir.X) > 1e-9f ? 1.0f / rayDir.X : float.PositiveInfinity,
+                MathF.Abs(rayDir.Y) > 1e-9f ? 1.0f / rayDir.Y : float.PositiveInfinity,
+                MathF.Abs(rayDir.Z) > 1e-9f ? 1.0f / rayDir.Z : float.PositiveInfinity);
+
+            var boundsCache = new Dictionary<MeshGeometry3D, (Vector3 Min, Vector3 Max)>(ReferenceEqualityComparer.Instance);
+            int clipCount = Math.Min(ClippingPlanes.Count, 8);
+            bool hitAny = false;
+            float bestDistance = float.PositiveInfinity;
+            CadPickResult bestHit = default;
+            uint nextAutoId = 1;
+
+            (Vector3 Min, Vector3 Max) GetLocalBounds(MeshGeometry3D geometry)
+            {
+                if (boundsCache.TryGetValue(geometry, out var cached))
+                {
+                    return cached;
+                }
+                Vector3 min = new(float.PositiveInfinity);
+                Vector3 max = new(float.NegativeInfinity);
+                Vector3[] pos = geometry.Positions;
+                for (int i = 0; i < pos.Length; i++)
+                {
+                    min = Vector3.Min(min, pos[i]);
+                    max = Vector3.Max(max, pos[i]);
+                }
+                var bounds = (min, max);
+                boundsCache[geometry] = bounds;
+                return bounds;
+            }
+
+            bool IsClipped(Vector3 worldPos, bool clipExempt, uint clipMask)
+            {
+                if (clipExempt || clipCount == 0)
+                {
+                    return false;
+                }
+                for (int p = 0; p < clipCount; p++)
+                {
+                    CadClippingPlane plane = ClippingPlanes[p];
+                    if (!plane.Flags.HasFlag(CadSectionPlaneFlags.Enabled))
+                    {
+                        continue;
+                    }
+                    if ((clipMask & (1u << p)) == 0u)
+                    {
+                        continue;
+                    }
+                    if (Vector3.Dot(plane.Normal, worldPos) + plane.Distance < -1e-4f)
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            }
+
+            void TestMeshInstance(
+                Visual3D visual,
+                MeshGeometry3D geometry,
+                int instanceIndex,
+                uint objectId,
+                Matrix4x4 worldTransform,
+                bool clipExempt,
+                uint clipMask)
+            {
+                Vector3[] positions = geometry.Positions;
+                int[] indices = geometry.TriangleIndices;
+                if (positions.Length == 0 || indices.Length < 3)
+                {
+                    return;
+                }
+
+                (Vector3 localMin, Vector3 localMax) = GetLocalBounds(geometry);
+                CadGeometryProcessor.TransformBounds(
+                    localMin,
+                    localMax,
+                    worldTransform,
+                    out Vector3 worldCenter,
+                    out Vector3 worldExtent,
+                    out _);
+
+                if (!IntersectRayAabb(rayOrigin, invRayDir, worldCenter - worldExtent, worldCenter + worldExtent, bestDistance))
+                {
+                    return;
+                }
+
+                if (!Matrix4x4.Invert(worldTransform, out Matrix4x4 invWorld))
+                {
+                    return;
+                }
+
+                Vector3 localOrigin = Vector3.Transform(rayOrigin, invWorld);
+                Vector3 localDir = Vector3.TransformNormal(rayDir, invWorld);
+                if (localDir.LengthSquared() < 1e-16f)
+                {
+                    return;
+                }
+
+                Matrix4x4 normalMatrix = Matrix4x4.Transpose(invWorld);
+                int triCount = indices.Length / 3;
+                for (int t = 0; t < triCount; t++)
+                {
+                    int i0 = indices[t * 3];
+                    int i1 = indices[t * 3 + 1];
+                    int i2 = indices[t * 3 + 2];
+                    if ((uint)i0 >= (uint)positions.Length ||
+                        (uint)i1 >= (uint)positions.Length ||
+                        (uint)i2 >= (uint)positions.Length)
+                    {
+                        continue;
+                    }
+
+                    Vector3 v0 = positions[i0];
+                    Vector3 v1 = positions[i1];
+                    Vector3 v2 = positions[i2];
+                    if (!IntersectRayTriangle(localOrigin, localDir, v0, v1, v2, out float localT))
+                    {
+                        continue;
+                    }
+
+                    Vector3 localHit = localOrigin + localDir * localT;
+                    Vector3 worldHit = Vector3.Transform(localHit, worldTransform);
+                    float worldDist = Vector3.Dot(worldHit - rayOrigin, rayDir);
+                    if (worldDist < 0.0f || worldDist >= bestDistance)
+                    {
+                        continue;
+                    }
+
+                    if (IsClipped(worldHit, clipExempt, clipMask))
+                    {
+                        continue;
+                    }
+
+                    Vector3 localNormal = Vector3.Cross(v1 - v0, v2 - v0);
+                    Vector3 worldNormal = Vector3.TransformNormal(localNormal, normalMatrix);
+                    if (worldNormal.LengthSquared() > 1e-12f)
+                    {
+                        worldNormal = Vector3.Normalize(worldNormal);
+                    }
+                    else
+                    {
+                        worldNormal = -rayDir;
+                    }
+
+                    bestDistance = worldDist;
+                    bestHit = new CadPickResult(
+                        visual,
+                        geometry,
+                        instanceIndex,
+                        objectId,
+                        t,
+                        worldDist,
+                        worldHit,
+                        worldNormal);
+                    hitAny = true;
+                }
+            }
+
+            void PickVisual(Visual3D visual, Matrix4x4 parentTransform)
+            {
+                if (visual is InstancedMeshVisual3D instVisual)
+                {
+                    Matrix4x4 baseTransform = instVisual.Transform * parentTransform;
+                    if (instVisual.Geometry != null && instVisual.Instances.Count > 0)
+                    {
+                        for (int i = 0; i < instVisual.Instances.Count; i++)
+                        {
+                            MeshInstance3D inst = instVisual.Instances[i];
+                            uint objId = inst.ObjectId != 0 ? inst.ObjectId : nextAutoId++;
+                            if (!inst.Flags.HasFlag(CadInstanceFlags.Visible))
+                            {
+                                continue;
+                            }
+                            TestMeshInstance(
+                                instVisual,
+                                instVisual.Geometry,
+                                i,
+                                objId,
+                                inst.Transform * baseTransform,
+                                inst.Flags.HasFlag(CadInstanceFlags.ClipExempt),
+                                inst.ClipPlaneMask);
+                        }
+                    }
+
+                    for (int i = 0; i < instVisual.Children.Count; i++)
+                    {
+                        PickVisual(instVisual.Children[i], baseTransform);
+                    }
+                    return;
+                }
+
+                if (visual is ModelVisual3D modelVisual)
+                {
+                    Matrix4x4 localTransform = parentTransform;
+                    if (modelVisual.Content != null)
+                    {
+                        localTransform = modelVisual.Content.Transform * parentTransform;
+                        if (modelVisual.Content is GeometryModel3D geomModel &&
+                            geomModel.Geometry is MeshGeometry3D mesh)
+                        {
+                            uint objId = nextAutoId++;
+                            TestMeshInstance(
+                                modelVisual,
+                                mesh,
+                                0,
+                                objId,
+                                localTransform,
+                                clipExempt: false,
+                                clipMask: 0xFFu);
+                        }
+                    }
+
+                    for (int i = 0; i < modelVisual.Children.Count; i++)
+                    {
+                        PickVisual(modelVisual.Children[i], localTransform);
+                    }
+                }
+            }
+
+            for (int i = 0; i < Children.Count; i++)
+            {
+                PickVisual(Children[i], Matrix4x4.Identity);
+            }
+
+            if (hitAny)
+            {
+                result = bestHit;
+                return true;
+            }
+            return false;
+        }
+
+        private static bool IntersectRayAabb(
+            Vector3 origin,
+            Vector3 invDir,
+            Vector3 boxMin,
+            Vector3 boxMax,
+            float maxDistance)
+        {
+            float tx1 = (boxMin.X - origin.X) * invDir.X;
+            float tx2 = (boxMax.X - origin.X) * invDir.X;
+            float tmin = MathF.Min(tx1, tx2);
+            float tmax = MathF.Max(tx1, tx2);
+
+            float ty1 = (boxMin.Y - origin.Y) * invDir.Y;
+            float ty2 = (boxMax.Y - origin.Y) * invDir.Y;
+            tmin = MathF.Max(tmin, MathF.Min(ty1, ty2));
+            tmax = MathF.Min(tmax, MathF.Max(ty1, ty2));
+
+            float tz1 = (boxMin.Z - origin.Z) * invDir.Z;
+            float tz2 = (boxMax.Z - origin.Z) * invDir.Z;
+            tmin = MathF.Max(tmin, MathF.Min(tz1, tz2));
+            tmax = MathF.Min(tmax, MathF.Max(tz1, tz2));
+
+            return tmax >= MathF.Max(0.0f, tmin) && tmin <= maxDistance;
+        }
+
+        private static bool IntersectRayTriangle(
+            Vector3 origin,
+            Vector3 dir,
+            Vector3 v0,
+            Vector3 v1,
+            Vector3 v2,
+            out float t)
+        {
+            t = 0.0f;
+            const float eps = 1e-7f;
+            Vector3 e1 = v1 - v0;
+            Vector3 e2 = v2 - v0;
+            Vector3 h = Vector3.Cross(dir, e2);
+            float a = Vector3.Dot(e1, h);
+            if (MathF.Abs(a) < eps)
+            {
+                return false;
+            }
+
+            float f = 1.0f / a;
+            Vector3 s = origin - v0;
+            float u = f * Vector3.Dot(s, h);
+            if (u < -1e-6f || u > 1.0f + 1e-6f)
+            {
+                return false;
+            }
+
+            Vector3 q = Vector3.Cross(s, e1);
+            float v = f * Vector3.Dot(dir, q);
+            if (v < -1e-6f || u + v > 1.0f + 1e-6f)
+            {
+                return false;
+            }
+
+            float hitT = f * Vector3.Dot(e2, q);
+            if (hitT < 0.0f)
+            {
+                return false;
+            }
+
+            t = hitT;
+            return true;
+        }
+
         private void PopulateCadLights(CadViewportPayload payload)
         {
             if (Lights.Count > 0)
             {
-                int count = Math.Min(Lights.Count, 8);
+                int count = Math.Min(Lights.Count, 16);
                 for (int i = 0; i < count; i++)
                 {
                     Light3DCompilationEntry l = Lights[i];

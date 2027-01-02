@@ -253,10 +253,44 @@ fn expandEdgeVertex(
         return output;
     }
 
-    let startClip = uniforms.viewProjection * vec4<f32>(clippedSeg.start, 1.0);
-    let endClip = uniforms.viewProjection * vec4<f32>(clippedSeg.end, 1.0);
-    let safeStartW = select(startClip.w, 0.000001, abs(startClip.w) < 0.000001);
-    let safeEndW = select(endClip.w, 0.000001, abs(endClip.w) < 0.000001);
+    var startClip = uniforms.viewProjection * vec4<f32>(clippedSeg.start, 1.0);
+    var endClip = uniforms.viewProjection * vec4<f32>(clippedSeg.end, 1.0);
+
+    // Clip segment in 4D homogeneous clip space against WebGPU near plane (z >= 0, w >= 1e-4)
+    // before perspective divide so close-up camera zoom never flips edge expansion.
+    if (startClip.z < 0.0 && endClip.z < 0.0) {
+        output.position = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+        output.edgeCoord = 0.0;
+        output.alongPixels = 0.0;
+        output.enabled = 0u;
+        output.instanceIndex = instanceIndex;
+        return output;
+    }
+    if (startClip.z < 0.0 && endClip.z >= 0.0) {
+        let t = clamp(startClip.z / max(startClip.z - endClip.z, 1e-6), 0.0, 1.0);
+        startClip = mix(startClip, endClip, t);
+    } else if (endClip.z < 0.0 && startClip.z >= 0.0) {
+        let t = clamp(startClip.z / max(startClip.z - endClip.z, 1e-6), 0.0, 1.0);
+        endClip = mix(startClip, endClip, t);
+    }
+    if (startClip.w <= 0.0001 && endClip.w <= 0.0001) {
+        output.position = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+        output.edgeCoord = 0.0;
+        output.alongPixels = 0.0;
+        output.enabled = 0u;
+        output.instanceIndex = instanceIndex;
+        return output;
+    }
+    if (startClip.w < 0.0001 && endClip.w >= 0.0001) {
+        let t = clamp((0.0001 - startClip.w) / max(endClip.w - startClip.w, 1e-6), 0.0, 1.0);
+        startClip = mix(startClip, endClip, t);
+    } else if (endClip.w < 0.0001 && startClip.w >= 0.0001) {
+        let t = clamp((0.0001 - startClip.w) / max(endClip.w - startClip.w, 1e-6), 0.0, 1.0);
+        endClip = mix(startClip, endClip, t);
+    }
+
+    let safeStartW = max(startClip.w, 0.0001);
+    let safeEndW = max(endClip.w, 0.0001);
     let viewport = max(uniforms.viewportParams.xy, vec2<f32>(1.0));
     let startScreen = (startClip.xy / safeStartW) * viewport * 0.5;
     let endScreen = (endClip.xy / safeEndW) * viewport * 0.5;
@@ -363,7 +397,8 @@ fn fs_cad_edge_highlight(input: EdgeVertexOutput) -> @location(0) vec4<f32> {
         discard;
     }
     let inst = instances[input.instanceIndex];
-    // Soft CAD selection glow halo across edge width.
+    // Soft CAD selection glow halo modulated by per-instance highlightIntensity.
     let cov = 1.0 - smoothstep(0.35, 1.0, abs(input.edgeCoord));
-    return vec4<f32>(inst.highlightColor.rgb, inst.highlightColor.a * cov);
+    let intensity = clamp(max(inst.highlightIntensity, 0.5), 0.25, 2.0);
+    return vec4<f32>(inst.highlightColor.rgb, clamp(inst.highlightColor.a * cov * intensity, 0.0, 1.0));
 }

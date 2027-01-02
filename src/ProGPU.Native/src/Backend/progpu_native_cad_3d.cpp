@@ -5,6 +5,8 @@
 
 static_assert(sizeof(progpu_native_cad_vertex) == 80, "CadVertex stride must be 80 bytes");
 static_assert(sizeof(progpu_native_cad_clipping_plane) == 48, "CadClippingPlane stride must be 48 bytes");
+static_assert(sizeof(progpu_native_cad_light) == 80, "CadLight stride must be 80 bytes");
+static_assert(sizeof(progpu_native_cad_viewport_uniforms) == 1024, "CadViewportUniforms stride must be 1024 bytes");
 static_assert(sizeof(progpu_native_cad_pbr_material) == 192, "CadPbrMaterial stride must be 192 bytes");
 static_assert(sizeof(progpu_native_cad_mesh_batch) == 64, "CadMeshBatch stride must be 64 bytes");
 static_assert(sizeof(progpu_native_cad_instance) == 224, "CadInstance stride must be 224 bytes");
@@ -49,8 +51,8 @@ PROGPU_NATIVE_API progpu_native_status progpu_native_query_cad_3d_capabilities(
     out_capabilities->supports_weighted_blended_oit = 1u;
     out_capabilities->supports_gpu_wireframe_and_edges = 1u;
     out_capabilities->max_clipping_planes = 8u;
-    out_capabilities->max_bindless_texture_layers = 64u;
-    out_capabilities->max_lights = 8u;
+    out_capabilities->max_bindless_texture_layers = 128u;
+    out_capabilities->max_lights = 16u;
     out_capabilities->gpu_vertex_stride_bytes =
         static_cast<uint32_t>(sizeof(progpu_native_cad_vertex));
     out_capabilities->gpu_material_stride_bytes =

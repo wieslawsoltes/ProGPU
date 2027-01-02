@@ -587,6 +587,345 @@ public sealed class CadViewport3DPipelineTests
         Assert.True(CountNonBackground(wireEdge, 14, 16, 19) > 800);
     }
 
+    [Fact]
+    public void GltfReaderSupportsExtMeshGpuInstancingTransmissionSparseAndLinearDiffuseUpgrade()
+    {
+        // 1. Verify FromDiffuseMaterial converts WinUI sRGB into linear space (0.5 sRGB ~= 0.214 linear).
+        var legacyDiffuse = new DiffuseMaterial { Color = Vector4.One };
+        PbrMaterial3D upgraded = PbrMaterial3D.FromDiffuseMaterial(legacyDiffuse, new Vector4(0.5f, 0.5f, 0.5f, 1.0f));
+        Assert.InRange(upgraded.BaseColorFactor.X, 0.20f, 0.23f);
+
+        // 2. Build binary buffer for 4-vertex quad (sparse overrides vertex 3 -> (1,1,0)),
+        //    plus 3 EXT_mesh_gpu_instancing translations + object IDs, TriangleStrip mode=5,
+        //    KHR_materials_transmission, and omitted `scenes` with parent->child node hierarchy!
+        var bin = new byte[120];
+        int o = 0;
+        Vector3[] basePos = [new(0, 0, 0), new(1, 0, 0), new(0, 1, 0), Vector3.Zero];
+        foreach (Vector3 v in basePos)
+        {
+            BinaryPrimitives.WriteSingleLittleEndian(bin.AsSpan(o, 4), v.X); o += 4;
+            BinaryPrimitives.WriteSingleLittleEndian(bin.AsSpan(o, 4), v.Y); o += 4;
+            BinaryPrimitives.WriteSingleLittleEndian(bin.AsSpan(o, 4), v.Z); o += 4;
+        }
+        int sparseIdxOff = o; // 48
+        BinaryPrimitives.WriteUInt16LittleEndian(bin.AsSpan(o, 2), 3); o += 4; // pad to 4
+        int sparseValOff = o; // 52
+        BinaryPrimitives.WriteSingleLittleEndian(bin.AsSpan(o, 4), 1.0f); o += 4;
+        BinaryPrimitives.WriteSingleLittleEndian(bin.AsSpan(o, 4), 1.0f); o += 4;
+        BinaryPrimitives.WriteSingleLittleEndian(bin.AsSpan(o, 4), 0.0f); o += 4;
+        int instTransOff = o; // 64
+        Vector3[] trans = [new(1, 0, 0), new(3, 0, 0), new(5, 0, 0)];
+        foreach (Vector3 t in trans)
+        {
+            BinaryPrimitives.WriteSingleLittleEndian(bin.AsSpan(o, 4), t.X); o += 4;
+            BinaryPrimitives.WriteSingleLittleEndian(bin.AsSpan(o, 4), t.Y); o += 4;
+            BinaryPrimitives.WriteSingleLittleEndian(bin.AsSpan(o, 4), t.Z); o += 4;
+        }
+        int instIdsOff = o; // 100
+        BinaryPrimitives.WriteUInt32LittleEndian(bin.AsSpan(o, 4), 101u); o += 4;
+        BinaryPrimitives.WriteUInt32LittleEndian(bin.AsSpan(o, 4), 202u); o += 4;
+        BinaryPrimitives.WriteUInt32LittleEndian(bin.AsSpan(o, 4), 303u); o += 4;
+
+        string json = $$"""
+        {
+          "asset": { "version": "2.0" },
+          "nodes": [
+            { "translation": [10.0, 0.0, 0.0], "children": [1] },
+            {
+              "mesh": 0,
+              "extensions": {
+                "EXT_mesh_gpu_instancing": {
+                  "attributes": { "TRANSLATION": 1, "_ID": 2 }
+                }
+              }
+            }
+          ],
+          "materials": [{
+            "name": "TransmissiveGlass",
+            "extensions": {
+              "KHR_materials_transmission": { "transmissionFactor": 0.85 },
+              "KHR_materials_ior": { "ior": 1.52 }
+            }
+          }],
+          "meshes": [{
+            "primitives": [{
+              "mode": 5,
+              "attributes": { "POSITION": 0 },
+              "material": 0
+            }]
+          }],
+          "buffers": [{ "byteLength": {{bin.Length}} }],
+          "bufferViews": [
+            { "buffer": 0, "byteOffset": 0, "byteLength": 48 },
+            { "buffer": 0, "byteOffset": {{sparseIdxOff}}, "byteLength": 2 },
+            { "buffer": 0, "byteOffset": {{sparseValOff}}, "byteLength": 12 },
+            { "buffer": 0, "byteOffset": {{instTransOff}}, "byteLength": 36 },
+            { "buffer": 0, "byteOffset": {{instIdsOff}}, "byteLength": 12 }
+          ],
+          "accessors": [
+            {
+              "bufferView": 0,
+              "componentType": 5126,
+              "count": 4,
+              "type": "VEC3",
+              "sparse": {
+                "count": 1,
+                "indices": { "bufferView": 1, "componentType": 5123 },
+                "values": { "bufferView": 2 }
+              }
+            },
+            { "bufferView": 3, "componentType": 5126, "count": 3, "type": "VEC3" },
+            { "bufferView": 4, "componentType": 5125, "count": 3, "type": "SCALAR" }
+          ]
+        }
+        """;
+
+        LoadedGltfAsset asset = GltfReader.LoadBytes(PackGlb(json, bin), assetName: "instanced.glb");
+        Assert.Single(asset.Geometries);
+        Assert.Equal(6, asset.Geometries[0].TriangleIndices.Length); // TriangleStrip 4 verts -> 2 tris
+        Assert.True(Vector3.Distance(asset.Geometries[0].Positions[3], new Vector3(1f, 1f, 0f)) < 1e-4f);
+
+        PbrMaterial3D glass = Assert.Single(asset.Materials);
+        Assert.InRange(glass.TransmissionFactor, 0.84f, 0.86f);
+        Assert.True(glass.IsTransparent);
+        Assert.InRange(glass.MetallicFactor, 0.99f, 1.01f); // glTF 2.0 default
+        Assert.InRange(glass.RoughnessFactor, 0.99f, 1.01f); // glTF 2.0 default
+        CadPbrMaterialData cadGlass = glass.ToCadMaterialData();
+        Assert.Equal(CadAlphaMode.Blend, cadGlass.AlphaMode);
+        Assert.True(cadGlass.BaseColorFactor.W < 0.30f);
+
+        // Root-only traversal (no duplicate child!) + 3 EXT_mesh_gpu_instancing entries shifted by parent +10 X
+        Assert.Equal(3, asset.TotalInstanceCount);
+        var instVis = Assert.IsType<InstancedMeshVisual3D>(Assert.Single(asset.Visuals));
+        Assert.Equal(3, instVis.Instances.Count);
+        Assert.Equal(101u, instVis.Instances[0].ObjectId);
+        Assert.Equal(202u, instVis.Instances[1].ObjectId);
+        Assert.Equal(303u, instVis.Instances[2].ObjectId);
+        Assert.InRange(instVis.Instances[0].Transform.M41, 10.99f, 11.01f);
+        Assert.InRange(instVis.Instances[1].Transform.M41, 12.99f, 13.01f);
+        Assert.InRange(instVis.Instances[2].Transform.M41, 14.99f, 15.01f);
+    }
+
+    [Fact]
+    public void Viewport3D_TryPickCadInstance_RespectsVisibilityTransformsAndAnalyticClipping()
+    {
+        MeshGeometry3D box = CreateBoxGeometry(1.5f, 1.5f, 1.5f);
+        var instVisual = new InstancedMeshVisual3D
+        {
+            Geometry = box,
+            DefaultMaterial = PbrMaterial3D.CreateMachinedAluminum(),
+        };
+        // Front instance at z = +2.0 (ID 10)
+        instVisual.Instances.Add(new MeshInstance3D
+        {
+            ObjectId = 10u,
+            Transform = Matrix4x4.CreateTranslation(0f, 0f, 2.0f),
+        });
+        // Rear instance at z = -2.0 (ID 20)
+        instVisual.Instances.Add(new MeshInstance3D
+        {
+            ObjectId = 20u,
+            Transform = Matrix4x4.CreateTranslation(0f, 0f, -2.0f),
+        });
+        // Hidden instance even closer at z = +3.5 (ID 30) -> must be ignored!
+        instVisual.Instances.Add(new MeshInstance3D
+        {
+            ObjectId = 30u,
+            Transform = Matrix4x4.CreateTranslation(0f, 0f, 3.5f),
+            Flags = CadInstanceFlags.None,
+        });
+
+        var viewport = new Viewport3D
+        {
+            Size = new Vector2(200f, 200f),
+            Camera = new PerspectiveCamera
+            {
+                Position = new Vector3(0f, 0f, 8f),
+                LookAt = Vector3.Zero,
+                FieldOfView = 45f,
+            }
+        };
+        viewport.Children.Add(instVisual);
+
+        Vector2 center = new(100f, 100f);
+
+        // Without clipping: picks front visible box (ID 10), ignoring hidden box (ID 30)
+        Assert.True(viewport.TryPickCadInstance(center, out CadPickResult hit1));
+        Assert.Equal(10u, hit1.ObjectId);
+        Assert.Equal(0, hit1.InstanceIndex);
+
+        // Add analytic clipping plane keeping z <= 0 -> clips front box (ID 10) so ray strikes rear box (ID 20)!
+        viewport.AddSectionPlane(Vector3.Zero, -Vector3.UnitZ);
+        Assert.True(viewport.TryPickCadInstance(center, out CadPickResult hit2));
+        Assert.Equal(20u, hit2.ObjectId);
+        Assert.Equal(1, hit2.InstanceIndex);
+
+        // Mark front box ClipExempt -> now ray picks front box (ID 10) again!
+        instVisual.Instances[0].IsClipExempt = true;
+        Assert.True(viewport.TryPickCadInstance(center, out CadPickResult hit3));
+        Assert.Equal(10u, hit3.ObjectId);
+
+        // Corner ray misses all boxes
+        Assert.False(viewport.TryPickCadInstance(new Vector2(2f, 2f), out _));
+    }
+
+    [Fact]
+    public void LiveGpu_CadShadedInfernoSortedAlphaAndMirroredTransform_RenderAccurately()
+    {
+        using var window = new HeadlessWindow(96, 96);
+        MeshGeometry3D sphere = CreateSphereGeometry(1.3f, 24, 16);
+
+        var instVisual = new InstancedMeshVisual3D
+        {
+            Geometry = sphere,
+            DefaultMaterial = PbrMaterial3D.CreateMachinedAluminum(),
+        };
+        // Include a negative-determinant mirrored instance to exercise tangent handedness flip
+        instVisual.Instances.Add(new MeshInstance3D
+        {
+            Transform = Matrix4x4.CreateScale(-1f, 1f, 1f),
+        });
+
+        var viewport = new Viewport3D
+        {
+            PipelineMode = Viewport3DPipelineMode.EngineeringCad,
+            CullingMode = CadCullingMode.Frustum,
+            Camera = new PerspectiveCamera
+            {
+                Position = new Vector3(2.2f, 1.8f, 3.6f),
+                LookAt = Vector3.Zero,
+                FieldOfView = 45f,
+            }
+        };
+        viewport.Children.Add(instVisual);
+        window.Content = viewport;
+
+        viewport.VisualizationMode = CadVisualizationMode.PbrRealistic;
+        window.Render();
+        byte[] pbr = window.ReadPixels();
+
+        viewport.VisualizationMode = CadVisualizationMode.CadShaded;
+        viewport.Invalidate();
+        window.Render();
+        byte[] cadShaded = window.ReadPixels();
+
+        viewport.VisualizationMode = CadVisualizationMode.ScalarColormap;
+        viewport.ScientificOptions = viewport.ScientificOptions with { Colormap = CadColormap.Viridis };
+        viewport.Invalidate();
+        window.Render();
+        byte[] viridis = window.ReadPixels();
+
+        viewport.ScientificOptions = viewport.ScientificOptions with { Colormap = CadColormap.Inferno };
+        viewport.Invalidate();
+        window.Render();
+        byte[] inferno = window.ReadPixels();
+
+        Assert.NotEqual(pbr, cadShaded);
+        Assert.NotEqual(viridis, inferno);
+
+        // Now verify SortedAlpha depth-sorted alpha blending produces front-over-back red regardless of input order
+        byte[] RenderSortedAlpha(bool nearFirst)
+        {
+            using var alphaWin = new HeadlessWindow(64, 64);
+            MeshGeometry3D plate = CreateBoxGeometry(2.0f, 2.0f, 0.1f);
+            var redMat = new PbrMaterial3D
+            {
+                BaseColorFactor = new Vector4(1f, 0f, 0f, 0.5f),
+                AlphaMode = CadAlphaMode.Blend,
+                DoubleSided = true,
+                Unlit = true,
+            };
+            var blueMat = new PbrMaterial3D
+            {
+                BaseColorFactor = new Vector4(0f, 0f, 1f, 0.5f),
+                AlphaMode = CadAlphaMode.Blend,
+                DoubleSided = true,
+                Unlit = true,
+            };
+            var plates = new InstancedMeshVisual3D { Geometry = plate, DefaultMaterial = redMat };
+            var nearRed = new MeshInstance3D { Transform = Matrix4x4.CreateTranslation(0f, 0f, 1.0f), Material = redMat };
+            var farBlue = new MeshInstance3D { Transform = Matrix4x4.CreateTranslation(0f, 0f, -1.0f), Material = blueMat };
+            if (nearFirst) { plates.Instances.Add(nearRed); plates.Instances.Add(farBlue); }
+            else { plates.Instances.Add(farBlue); plates.Instances.Add(nearRed); }
+
+            var vp = new Viewport3D
+            {
+                PipelineMode = Viewport3DPipelineMode.EngineeringCad,
+                TransparencyMode = CadTransparencyMode.SortedAlpha,
+                CullingMode = CadCullingMode.Frustum,
+                ClearColor = new Vector4(0f, 0f, 0f, 1f),
+                Camera = new PerspectiveCamera { Position = new Vector3(0f, 0f, 6f), LookAt = Vector3.Zero, FieldOfView = 45f },
+            };
+            vp.Children.Add(plates);
+            alphaWin.Content = vp;
+            alphaWin.Render();
+            Assert.False(vp.LastCadFrameMetrics.UsedOit);
+            return alphaWin.ReadPixels();
+        }
+
+        byte[] sAb = RenderSortedAlpha(nearFirst: true);
+        byte[] sBa = RenderSortedAlpha(nearFirst: false);
+        (byte r1, byte g1, byte b1, _) = SamplePixel(sAb, 64, 32, 32);
+        (byte r2, byte g2, byte b2, _) = SamplePixel(sBa, 64, 32, 32);
+        Assert.True(r1 > b1 + 20, $"SortedAlpha must blend near red over far blue, got ({r1},{g1},{b1})");
+        Assert.True(Math.Abs(r1 - r2) <= 2 && Math.Abs(b1 - b2) <= 2,
+            $"SortedAlpha must be consistent across input order: ({r1},{g1},{b1}) vs ({r2},{g2},{b2})");
+    }
+
+    [Fact]
+    public void LiveGpu_TextureArrayPoolMipmapsAndLruEviction_SustainsBeyond128Textures()
+    {
+        using var window = new HeadlessWindow(64, 64);
+        MeshGeometry3D box = CreateBoxGeometry(1.5f, 1.5f, 1.5f);
+        var model = new ModelVisual3D();
+        var viewport = new Viewport3D
+        {
+            PipelineMode = Viewport3DPipelineMode.EngineeringCad,
+            CullingMode = CadCullingMode.Frustum,
+            Camera = new PerspectiveCamera { Position = new Vector3(0f, 0f, 5f), LookAt = Vector3.Zero, FieldOfView = 45f },
+        };
+        viewport.Children.Add(model);
+        window.Content = viewport;
+
+        // Render 132 distinct textures in batches of 44 across 3 frames to exceed the 128-layer pool and exercise LRU eviction.
+        int texId = 0;
+        for (int frame = 0; frame < 3; frame++)
+        {
+            model.Children.Clear();
+            var batch = new InstancedMeshVisual3D { Geometry = box, DefaultMaterial = PbrMaterial3D.CreateMachinedAluminum() };
+            for (int i = 0; i < 44; i++)
+            {
+                byte[] rgba = new byte[4 * 4 * 4];
+                byte r = (byte)((texId * 37) & 255);
+                byte g = (byte)((texId * 73) & 255);
+                for (int p = 0; p < rgba.Length; p += 4)
+                {
+                    rgba[p] = r;
+                    rgba[p + 1] = g;
+                    rgba[p + 2] = 200;
+                    rgba[p + 3] = 255;
+                }
+                var mat = new PbrMaterial3D
+                {
+                    BaseColorFactor = Vector4.One,
+                    BaseColorTexture = PbrMaterial3D.CreateRgbaTexture(rgba, 4, 4, isSrgb: true, cacheKey: $"lru_tex_{texId}"),
+                };
+                batch.Instances.Add(new MeshInstance3D
+                {
+                    Transform = Matrix4x4.CreateScale(0.15f) * Matrix4x4.CreateTranslation((i % 7 - 3) * 0.4f, (i / 7 - 3) * 0.4f, 0f),
+                    Material = mat,
+                });
+                texId++;
+            }
+            model.Children.Add(batch);
+            viewport.InvalidateScene();
+            window.Render();
+        }
+
+        Assert.Equal((int)CadTextureArrayPool.MaxArrayLayers, viewport.LastCadFrameMetrics.TextureLayerCount);
+        Assert.True(CountNonBackground(window.ReadPixels(), 14, 16, 19) > 100);
+    }
+
     // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------

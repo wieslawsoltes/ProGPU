@@ -28,6 +28,7 @@ namespace Microsoft.UI.Xaml.Media.Media3D
         public float Ior { get; set; } = 1.5f;
         public float ClearcoatFactor { get; set; }
         public float ClearcoatRoughness { get; set; } = 0.1f;
+        public float TransmissionFactor { get; set; }
         public bool Unlit { get; set; }
 
         public CadTextureInput? BaseColorTexture { get; set; }
@@ -45,39 +46,56 @@ namespace Microsoft.UI.Xaml.Media.Media3D
         public CadTextureInput? EmissiveTexture { get; set; }
         public CadTextureUvTransform EmissiveUvTransform { get; set; } = CadTextureUvTransform.Identity;
 
-        public bool IsTransparent => AlphaMode == CadAlphaMode.Blend || BaseColorFactor.W < 0.999f;
+        public bool IsTransparent =>
+            AlphaMode == CadAlphaMode.Blend ||
+            BaseColorFactor.W < 0.999f ||
+            TransmissionFactor > 0.001f;
 
         /// <summary>
         /// Converts this WinUI PBR material into the Scene-layer descriptor consumed
         /// by <see cref="ProGPU.Scene.Extensions.CadViewport3DExtensionPipeline"/>.
         /// </summary>
-        public CadPbrMaterialData ToCadMaterialData() => new()
+        public CadPbrMaterialData ToCadMaterialData()
         {
-            BaseColorFactor = BaseColorFactor,
-            MetallicFactor = Math.Clamp(MetallicFactor, 0.0f, 1.0f),
-            RoughnessFactor = Math.Clamp(RoughnessFactor, 0.04f, 1.0f),
-            NormalScale = NormalScale,
-            OcclusionStrength = Math.Clamp(OcclusionStrength, 0.0f, 1.0f),
-            EmissiveFactor = EmissiveFactor,
-            EmissiveStrength = MathF.Max(0.0f, EmissiveStrength),
-            AlphaMode = AlphaMode,
-            AlphaCutoff = Math.Clamp(AlphaCutoff, 0.0f, 1.0f),
-            DoubleSided = DoubleSided,
-            Ior = Math.Clamp(Ior, 1.0f, 3.0f),
-            ClearcoatFactor = Math.Clamp(ClearcoatFactor, 0.0f, 1.0f),
-            ClearcoatRoughness = Math.Clamp(ClearcoatRoughness, 0.04f, 1.0f),
-            Unlit = Unlit,
-            BaseColorTexture = BaseColorTexture,
-            BaseColorUvTransform = BaseColorUvTransform,
-            MetallicRoughnessTexture = MetallicRoughnessTexture,
-            MetallicRoughnessUvTransform = MetallicRoughnessUvTransform,
-            NormalTexture = NormalTexture,
-            NormalUvTransform = NormalUvTransform,
-            OcclusionTexture = OcclusionTexture,
-            OcclusionUvTransform = OcclusionUvTransform,
-            EmissiveTexture = EmissiveTexture,
-            EmissiveUvTransform = EmissiveUvTransform,
-        };
+            float transmission = Math.Clamp(TransmissionFactor, 0.0f, 1.0f);
+            Vector4 baseColor = BaseColorFactor;
+            CadAlphaMode effectiveAlphaMode = AlphaMode;
+            if (transmission > 0.001f)
+            {
+                // KHR_materials_transmission maps to physical translucent blending while
+                // preserving Fresnel specular reflectance controlled by Ior/Clearcoat.
+                baseColor.W = Math.Clamp(baseColor.W * (1.0f - transmission * 0.92f), 0.06f, 1.0f);
+                effectiveAlphaMode = CadAlphaMode.Blend;
+            }
+
+            return new CadPbrMaterialData
+            {
+                BaseColorFactor = baseColor,
+                MetallicFactor = Math.Clamp(MetallicFactor, 0.0f, 1.0f),
+                RoughnessFactor = Math.Clamp(RoughnessFactor, 0.04f, 1.0f),
+                NormalScale = NormalScale,
+                OcclusionStrength = Math.Clamp(OcclusionStrength, 0.0f, 1.0f),
+                EmissiveFactor = EmissiveFactor,
+                EmissiveStrength = MathF.Max(0.0f, EmissiveStrength),
+                AlphaMode = effectiveAlphaMode,
+                AlphaCutoff = Math.Clamp(AlphaCutoff, 0.0f, 1.0f),
+                DoubleSided = DoubleSided || transmission > 0.001f,
+                Ior = Math.Clamp(Ior, 1.0f, 3.0f),
+                ClearcoatFactor = Math.Clamp(ClearcoatFactor, 0.0f, 1.0f),
+                ClearcoatRoughness = Math.Clamp(ClearcoatRoughness, 0.04f, 1.0f),
+                Unlit = Unlit,
+                BaseColorTexture = BaseColorTexture,
+                BaseColorUvTransform = BaseColorUvTransform,
+                MetallicRoughnessTexture = MetallicRoughnessTexture,
+                MetallicRoughnessUvTransform = MetallicRoughnessUvTransform,
+                NormalTexture = NormalTexture,
+                NormalUvTransform = NormalUvTransform,
+                OcclusionTexture = OcclusionTexture,
+                OcclusionUvTransform = OcclusionUvTransform,
+                EmissiveTexture = EmissiveTexture,
+                EmissiveUvTransform = EmissiveUvTransform,
+            };
+        }
 
         /// <summary>
         /// Creates a <see cref="CadTextureInput"/> from an RGBA8 pixel buffer for bindless
@@ -110,11 +128,15 @@ namespace Microsoft.UI.Xaml.Media.Media3D
         {
             ArgumentNullException.ThrowIfNull(diffuse);
 
-            Vector4 color = resolvedBrushColor ?? Vector4.One;
+            Vector4 srgbColor = resolvedBrushColor ?? Vector4.One;
             float opacity = diffuse.Brush?.Opacity ?? 1.0f;
-            color *= diffuse.Color;
-            opacity = Math.Clamp(opacity * color.W, 0.0f, 1.0f);
-            color.W = opacity;
+            srgbColor *= diffuse.Color;
+            opacity = Math.Clamp(opacity * srgbColor.W, 0.0f, 1.0f);
+            Vector4 linearColor = new(
+                SrgbChannelToLinear(srgbColor.X),
+                SrgbChannelToLinear(srgbColor.Y),
+                SrgbChannelToLinear(srgbColor.Z),
+                opacity);
 
             float roughness = Math.Clamp(MathF.Sqrt(2.0f / (MathF.Max(diffuse.Shininess, 1.0f) + 2.0f)), 0.08f, 0.95f);
             float specLum = Vector3.Dot(diffuse.SpecularColor, new Vector3(0.2126f, 0.7152f, 0.0722f));
@@ -122,11 +144,11 @@ namespace Microsoft.UI.Xaml.Media.Media3D
 
             var pbr = new PbrMaterial3D
             {
-                BaseColorFactor = color,
+                BaseColorFactor = linearColor,
                 MetallicFactor = metallic,
                 RoughnessFactor = roughness,
                 EmissiveFactor = diffuse.SelfIllumination > 0f
-                    ? new Vector3(color.X, color.Y, color.Z) * diffuse.SelfIllumination
+                    ? new Vector3(linearColor.X, linearColor.Y, linearColor.Z) * diffuse.SelfIllumination
                     : Vector3.Zero,
                 AlphaMode = opacity < 0.995f ? CadAlphaMode.Blend : CadAlphaMode.Opaque,
             };
@@ -143,6 +165,12 @@ namespace Microsoft.UI.Xaml.Media.Media3D
             }
 
             return pbr;
+        }
+
+        private static float SrgbChannelToLinear(float c)
+        {
+            c = Math.Clamp(c, 0.0f, 1.0f);
+            return c <= 0.04045f ? c / 12.92f : MathF.Pow((c + 0.055f) / 1.055f, 2.4f);
         }
 
         // Engineering & CAD material presets
