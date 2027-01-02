@@ -86,6 +86,26 @@ use std::{
     time::Instant,
 };
 
+/// GPU memory summary (in bytes) for transient targets and atlases owned by [`NativeEngine`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NativeGpuMemorySummary {
+    /// Bytes allocated for offscreen layer slots (including effect scratch textures).
+    pub layer_bytes: u64,
+    /// Bytes allocated for root destination / snapshot textures used by root advanced blends.
+    pub root_dest_bytes: u64,
+    /// Bytes allocated for the path coverage atlas and coverage compute buffer.
+    pub path_atlas_bytes: u64,
+    /// Bytes allocated for the glyph coverage + color atlases and staging buffers.
+    pub glyph_atlas_bytes: u64,
+}
+
+impl NativeGpuMemorySummary {
+    /// Total GPU bytes tracked by this summary.
+    pub const fn total_bytes(self) -> u64 {
+        self.layer_bytes + self.root_dest_bytes + self.path_atlas_bytes + self.glyph_atlas_bytes
+    }
+}
+
 /// Frame submission parameters matching `progpu_native_scene_frame`.
 #[derive(Clone, Copy, Debug)]
 pub struct NativeEngineFrame {
@@ -468,6 +488,7 @@ enum MaskBinding {
 pub struct NativeEngine {
     device: wgpu::Device,
     queue: wgpu::Queue,
+    device_lost: Option<Arc<std::sync::atomic::AtomicBool>>,
     format: wgpu::TextureFormat,
     _engine_flags: u64,
     owner_thread: ThreadId,
@@ -645,6 +666,7 @@ impl NativeEngine {
         Ok(Self {
             device: device.clone(),
             queue: queue.clone(),
+            device_lost: None,
             format,
             _engine_flags: engine_flags,
             owner_thread: thread::current().id(),
@@ -763,6 +785,19 @@ impl NativeEngine {
             last_scene_metrics: wire::Metrics::default(),
             last_frame_metrics: wire::FrameMetrics::default(),
         })
+    }
+
+    /// Installs an external device-lost flag checked before touching the GPU queue.
+    pub fn set_device_lost_flag(&mut self, flag: Arc<std::sync::atomic::AtomicBool>) {
+        self.device_lost = Some(flag);
+    }
+
+    /// Returns `true` if the host has reported this engine's `wgpu::Device` as lost.
+    #[inline]
+    pub fn is_device_lost(&self) -> bool {
+        self.device_lost
+            .as_ref()
+            .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire))
     }
 
     /// Borrows the shared pipeline cache so sibling engines share compiled shaders and pipelines.
@@ -918,13 +953,54 @@ impl NativeEngine {
         self.last_frame_metrics
     }
 
-    /// Releases temporary CPU/GPU staging buffers and retained scene snapshots while keeping
-    /// device pipelines and atlases warm.
+    /// Returns a breakdown of live GPU texture/atlas bytes currently retained by this engine.
+    pub fn gpu_memory_summary(&self) -> NativeGpuMemorySummary {
+        let slot_bytes = |slot: &LayerSlot| -> u64 {
+            let bpp: u64 = match slot.format {
+                wgpu::TextureFormat::Rgba16Float => 8,
+                wgpu::TextureFormat::R8Unorm => 1,
+                _ => 4,
+            };
+            let mut total = u64::from(slot.tex_width) * u64::from(slot.tex_height) * bpp;
+            for tex in [&slot.scratch_tex, &slot.scratch_tex2, &slot.scratch_src_tex]
+                .into_iter()
+                .flatten()
+            {
+                let ext = tex.size();
+                total += u64::from(ext.width) * u64::from(ext.height) * 4;
+            }
+            total
+        };
+        let layer_bytes: u64 = self.layer_slots.iter().map(slot_bytes).sum::<u64>()
+            + self.group_page_slots.iter().map(slot_bytes).sum::<u64>()
+            + self.mask_slot.as_ref().map_or(0, slot_bytes);
+        let root_dest_bytes: u64 = self.root_dest_slot.as_ref().map_or(0, slot_bytes)
+            + self.dest_snapshot_slot.as_ref().map_or(0, slot_bytes);
+        NativeGpuMemorySummary {
+            layer_bytes,
+            root_dest_bytes,
+            path_atlas_bytes: self.path_atlas.gpu_memory_bytes(),
+            glyph_atlas_bytes: self.glyph_atlas.gpu_memory_bytes(),
+        }
+    }
+
+    /// Releases transient CPU/GPU staging buffers, atlases, layer targets, and retained scene
+    /// snapshots while keeping device pipelines warm.
     pub fn trim_memory(&mut self) {
         self.retained_scenes.clear();
         self.image_cache.clear();
-        self.glyph_atlas.trim_staging();
-        self.path_atlas.trim_staging();
+        self.glyph_atlas.trim_memory();
+        self.path_atlas.trim_memory();
+        self.mask_uniform_buf.trim();
+        self.mask_uniform_bytes.clear();
+        self.mask_uniform_bytes.shrink_to_fit();
+        self.mask_single_bg = None;
+        self.mask_chain_bg = None;
+        self.mask_bg_gen = u64::MAX;
+        self.brush_buf.trim();
+        self.stop_buf.trim();
+        self.style_buf.trim();
+        self.inline_clip_buf.trim();
         self.solid_box_buf.trim();
         self.stroke_buf.trim();
         self.monotone_area_buf.trim();
@@ -937,6 +1013,7 @@ impl NativeEngine {
         self.image_vertex_buf.trim();
         self.image_index_buf.trim();
         self.layer_vertex_buf.trim();
+        self.layer_uniform_staging_buf.trim();
         self.layer_slots.clear();
         self.group_page_slots.clear();
         self.mask_slot = None;
@@ -944,8 +1021,13 @@ impl NativeEngine {
         self.dest_snapshot_slot = None;
         self.scratch.trim();
         self.root_fast_bg = None;
+        self.root_fast_clip_gen = u64::MAX;
         self.root_text_clip_bg = None;
+        self.root_text_style_gen = u64::MAX;
+        self.root_text_clip_gen = u64::MAX;
         self.root_vector_bg = None;
+        self.root_vector_brush_gen = u64::MAX;
+        self.root_vector_stop_gen = u64::MAX;
     }
 
     /// Renders the currently active retained scene (or group tree) to `target_view`.
@@ -1071,6 +1153,10 @@ impl NativeEngine {
         target_view: &wgpu::TextureView,
         target_texture: Option<&wgpu::Texture>,
     ) -> Result<(), Error> {
+        if self.is_device_lost() {
+            self.pending_present_copy = None;
+            return Err(Error::ResourceDomain);
+        }
         let header = parsed.header();
         let frame_start = Instant::now();
         let next_frame_index = self.last_published_counters.frame_index + 1;
@@ -1156,6 +1242,10 @@ impl NativeEngine {
         target_view: &wgpu::TextureView,
         target_texture: Option<&wgpu::Texture>,
     ) -> Result<(), Error> {
+        if self.is_device_lost() {
+            self.pending_present_copy = None;
+            return Err(Error::ResourceDomain);
+        }
         if frame.width == 0
             || frame.height == 0
             || !frame.dpi_scale.is_finite()
@@ -1565,6 +1655,9 @@ impl NativeEngine {
         let encode_ns = encode_start.elapsed().as_nanos() as u64;
 
         let submit_start = Instant::now();
+        if self.is_device_lost() {
+            return;
+        }
         self.queue.submit([encoder.finish()]);
         let finalize_ns = submit_start.elapsed().as_nanos() as u64;
         self.counters.submit_count += 1;

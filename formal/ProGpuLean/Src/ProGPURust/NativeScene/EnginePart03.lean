@@ -186,4 +186,46 @@ theorem align4_bounds_and_div (lo hi : Nat) (_h : lo ≤ hi) :
 
 def HITTEST_BVH_MAX_STACK : Nat := 64
 
+/-- Models `PathAtlas::flush` chunking, `PathAtlas::begin_frame` stale-animation reclaim,
+    and nested-layer `uses_destination_sampling` guard (`atlas.rs`, `compiler.rs`). -/
+def pathChunkMaxBytes : Nat := 16 * 1024 * 1024
+def pathChunkMaxWorkgroups : Nat := 4096
+
+def shouldSplitPathChunk (chunkItems nextBytes nextWgs : Nat) : Bool :=
+  decide (0 < chunkItems) &&
+  (decide (nextBytes > pathChunkMaxBytes) || decide (nextWgs > pathChunkMaxWorkgroups))
+
+def pathChunkExtraSubmits (chunkCount : Nat) : Nat :=
+  if chunkCount ≤ 1 then 0 else chunkCount - 1
+
+def shouldReclaimStalePathAtlas (atlasSize usedRows newArea hitArea liveArea : Nat) : Bool :=
+  let atlasArea := atlasSize * atlasSize
+  decide (atlasSize ≥ 4096) &&
+  decide (newArea > 0) &&
+  decide (newArea > hitArea) &&
+  decide (liveArea * 2 < atlasArea) &&
+  decide (usedRows ≥ atlasSize / 2)
+
+def rustNeedsRootDest (slot : Nat) (needsAdv initBg : Bool) : Bool :=
+  decide (slot = 0) && (needsAdv || initBg)
+
+/-- `atlas.rs` / `compiler.rs`:
+    1. Single-chunk frames emit zero intermediate submits; splitting fires whenever
+       a non-empty chunk would exceed 16 MiB staging or 4096 compute workgroups.
+    2. Static UI frames (`newArea = 0`) never evict cached path atlas tiles, whereas
+       animated frames churning stale tiles at `4096` reclaim in place before growing to `8192`.
+    3. Nested layers (`slot + 1`) never allocate the full-viewport `root_dest_slot`. -/
+theorem path_atlas_chunking_and_stale_reclaim_sound
+    (atlasSize usedRows hitArea liveArea slot : Nat) (needsAdv initBg : Bool) :
+    pathChunkExtraSubmits 1 = 0 ∧
+    shouldSplitPathChunk 1 (pathChunkMaxBytes + 1) 1 = true ∧
+    shouldSplitPathChunk 1 1 (pathChunkMaxWorkgroups + 1) = true ∧
+    shouldReclaimStalePathAtlas atlasSize usedRows 0 hitArea liveArea = false ∧
+    shouldReclaimStalePathAtlas 4096 2048 6000000 0 6000000 = true ∧
+    rustNeedsRootDest (slot + 1) needsAdv initBg = false ∧
+    rustNeedsRootDest 0 true false = true := by
+  unfold pathChunkExtraSubmits shouldSplitPathChunk pathChunkMaxBytes pathChunkMaxWorkgroups
+    shouldReclaimStalePathAtlas rustNeedsRootDest
+  refine ⟨by decide, by decide, by decide, by simp, by decide, by simp, by decide⟩
+
 end ProGpuLean.Src.ProGPURust.NativeScene.EnginePart03

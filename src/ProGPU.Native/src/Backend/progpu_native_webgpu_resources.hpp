@@ -146,13 +146,40 @@ struct pooled_staging_buffer {
 // binding names the bytes its frame wrote, never a buffer's size.
 class raster_staging_pool final {
 public:
-    static constexpr std::uint64_t quiet_submissions = 30U;
-    static constexpr std::size_t free_capacity = 32U;
+    static constexpr std::uint64_t quiet_submissions = 12U;
+    static constexpr std::size_t free_capacity = 16U;
+    // Cap aggregate pooled staging bytes so animated path-heavy pages (e.g. SankeyChart at 4K)
+    // cannot hoard hundreds of MiB of varied-size coverage buffers after animation ends.
+    static constexpr std::uint64_t max_total_bytes = 16ULL * 1024ULL * 1024ULL;
 
     raster_staging_pool() = default;
     raster_staging_pool(const raster_staging_pool&) = delete;
     raster_staging_pool& operator=(const raster_staging_pool&) = delete;
     ~raster_staging_pool() { clear(); }
+
+    bool empty() const noexcept { return free_.empty(); }
+    std::uint64_t total_bytes() const noexcept { return total_bytes_; }
+
+    // Evicts oldest free buffers when a fresh allocation of `incoming_bytes` would push
+    // free + new staging beyond `max_total_bytes`.
+    void evict_for(std::uint64_t incoming_bytes) noexcept {
+        while (!free_.empty() && total_bytes_ + incoming_bytes > max_total_bytes) {
+            std::size_t victim = 0U;
+            for (std::size_t i = 1U; i < free_.size(); ++i) {
+                if (free_[i].free_since < free_[victim].free_since ||
+                    (free_[i].free_since == free_[victim].free_since &&
+                        free_[i].size > free_[victim].size)) {
+                    victim = i;
+                }
+            }
+            const std::uint64_t victim_size = free_[victim].size;
+            total_bytes_ = total_bytes_ >= victim_size ? total_bytes_ - victim_size : 0U;
+            wgpuBufferDestroy(free_[victim].buffer);
+            wgpuBufferRelease(free_[victim].buffer);
+            free_[victim] = free_.back();
+            free_.pop_back();
+        }
+    }
 
     // The size a new buffer is made with.
     static std::uint64_t rounded(std::uint64_t size) noexcept {
@@ -175,6 +202,8 @@ public:
         if (best == free_.size()) {
             return nullptr;
         }
+        const std::uint64_t taken_size = free_[best].size;
+        total_bytes_ = total_bytes_ >= taken_size ? total_bytes_ - taken_size : 0U;
         owned.push_back(free_[best]);
         free_[best] = free_.back();
         free_.pop_back();
@@ -186,23 +215,44 @@ public:
     void give_back(std::vector<pooled_staging_buffer>& owned, std::uint64_t submission) {
         free_.reserve(std::min(free_.size() + owned.size(), free_capacity));
         for (auto& entry : owned) {
-            if (free_.size() < free_capacity) {
-                entry.free_since = submission;
-                free_.push_back(entry);
-            } else {
+            if (entry.size > max_total_bytes) {
                 wgpuBufferDestroy(entry.buffer);
                 wgpuBufferRelease(entry.buffer);
+                continue;
             }
+            while (!free_.empty() &&
+                (free_.size() >= free_capacity || total_bytes_ + entry.size > max_total_bytes)) {
+                // Evict the oldest free entry first (tie-break largest) to stay under budget.
+                std::size_t victim = 0U;
+                for (std::size_t i = 1U; i < free_.size(); ++i) {
+                    if (free_[i].free_since < free_[victim].free_since ||
+                        (free_[i].free_since == free_[victim].free_since &&
+                            free_[i].size > free_[victim].size)) {
+                        victim = i;
+                    }
+                }
+                const std::uint64_t victim_size = free_[victim].size;
+                total_bytes_ = total_bytes_ >= victim_size ? total_bytes_ - victim_size : 0U;
+                wgpuBufferDestroy(free_[victim].buffer);
+                wgpuBufferRelease(free_[victim].buffer);
+                free_[victim] = free_.back();
+                free_.pop_back();
+            }
+            entry.free_since = submission;
+            total_bytes_ += entry.size;
+            free_.push_back(entry);
         }
         owned.clear();
     }
 
     // Releases the free buffers no frame took since `submission` - quiet_submissions.
     void trim(std::uint64_t submission) noexcept {
-        std::erase_if(free_, [submission](const pooled_staging_buffer& entry) {
-            if (submission - entry.free_since < quiet_submissions) {
+        std::erase_if(free_, [this, submission](const pooled_staging_buffer& entry) {
+            if (submission < entry.free_since ||
+                submission - entry.free_since < quiet_submissions) {
                 return false;
             }
+            total_bytes_ = total_bytes_ >= entry.size ? total_bytes_ - entry.size : 0U;
             wgpuBufferDestroy(entry.buffer);
             wgpuBufferRelease(entry.buffer);
             return true;
@@ -215,6 +265,7 @@ public:
             wgpuBufferRelease(entry.buffer);
         }
         free_.clear();
+        total_bytes_ = 0U;
     }
 
     template<class Visitor>
@@ -224,6 +275,7 @@ public:
 
 private:
     std::vector<pooled_staging_buffer> free_;
+    std::uint64_t total_bytes_ = 0U;
 };
 
 struct path_raster_resources {

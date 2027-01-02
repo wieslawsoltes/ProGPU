@@ -263,9 +263,12 @@ bool prepare_semantic_advanced_blend_resources(
     progpu_native_engine& engine,
     std::uint32_t frame_width,
     std::uint32_t frame_height,
+    std::uint32_t output_width,
+    std::uint32_t output_height,
     std::uint32_t source_width,
     std::uint32_t source_height,
     std::uint32_t operation_count,
+    bool needs_root_slot,
     bool needs_layer_coverage,
     float dpi_scale,
     std::uint64_t& uploaded_uniform_bytes) {
@@ -276,12 +279,12 @@ bool prepare_semantic_advanced_blend_resources(
     if (!create_advanced_blend_pipeline(engine) ||
         !ensure_uniform_buffer(engine, operation_count) ||
         (needs_layer_coverage && !ensure_layer_coverage(engine, source_width, source_height)) ||
-        !ensure_semantic_texture_slot(
+        (needs_root_slot && !ensure_semantic_texture_slot(
             engine,
             engine.semantic_root_slot,
             frame_width,
             frame_height,
-            "ProGPU semantic destination-aware root") ||
+            "ProGPU semantic destination-aware root")) ||
         !ensure_semantic_texture_slot(
             engine,
             engine.semantic_advanced_source_slot,
@@ -291,15 +294,20 @@ bool prepare_semantic_advanced_blend_resources(
         !ensure_semantic_texture_slot(
             engine,
             engine.semantic_advanced_output_slot,
-            frame_width,
-            frame_height,
+            output_width,
+            output_height,
             "ProGPU semantic advanced-blend output")) {
         return false;
     }
-    for (semantic_layer_slot* slot : {
-            &engine.semantic_root_slot,
-            &engine.semantic_advanced_source_slot,
-            &engine.semantic_advanced_output_slot}) {
+    const std::array<semantic_layer_slot*, 3U> slots{{
+        needs_root_slot ? &engine.semantic_root_slot : nullptr,
+        &engine.semantic_advanced_source_slot,
+        &engine.semantic_advanced_output_slot
+    }};
+    for (semantic_layer_slot* slot : slots) {
+        if (slot == nullptr) {
+            continue;
+        }
         const gpu_uniforms uniforms = create_uniforms(
             slot->width,
             slot->height,

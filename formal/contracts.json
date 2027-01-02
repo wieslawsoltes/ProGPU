@@ -138,7 +138,7 @@
     {
       "id": "src.native_scene.native_scene_max_size",
       "file": "src/ProGPU.Rust/src/native_scene/engine/atlas.rs",
-      "pattern": "const\\s+MAX_ATLAS_SIZE:\\s*u32\\s*=\\s*(\\d+);",
+      "pattern": "const\\s+MAX_GLYPH_ATLAS_SIZE:\\s*u32\\s*=\\s*(\\d+);",
       "expected": "4096",
       "law": "ProGpuLean.Src.ProGPURust.NativeScene.EngineFiles.engine_atlas_clamp_bounds_and_mono"
     },
@@ -25441,6 +25441,24 @@
       "file": "src/ProGPU.Text/OpenTypeTextShaper.cs",
       "pattern": "private readonly struct DesignUnitShapingCacheKey",
       "law": "ProGpuLean.Src.ProGPUText.Root.open_type_design_unit_cache_admissibility_and_bound"
+    },
+    {
+      "id": "src.pro_gpu_native.backend.raster_staging_pool_budget_and_in_flight_backpressure",
+      "file": "src/ProGPU.Native/src/Backend/progpu_native_webgpu_resources.hpp",
+      "pattern": "static constexpr std::uint64_t max_total_bytes = 16ULL \\* 1024ULL \\* 1024ULL;",
+      "law": "ProGpuLean.Src.ProGPUNative.Backend.Root.raster_staging_pool_budget_and_in_flight_backpressure"
+    },
+    {
+      "id": "src.pro_gpu_native.scene.semantic_root_dest_and_advanced_output_bounds",
+      "file": "src/ProGPU.Native/src/Scene/progpu_native_semantic_state.hpp",
+      "pattern": "std::uint32_t materialized_depth\\(\\) const noexcept \\{ return materialized_depth_; \\}",
+      "law": "ProGpuLean.Src.ProGPUNative.Scene.Root.semantic_root_dest_and_advanced_output_bounds"
+    },
+    {
+      "id": "src.pro_gpu_rust.native_scene.path_atlas_chunking_and_stale_reclaim_sound",
+      "file": "src/ProGPU.Rust/src/native_scene/engine/atlas.rs",
+      "pattern": "const MAX_PATH_CHUNK_STAGING_BYTES: u32 = 16 \\* 1024 \\* 1024;",
+      "law": "ProGpuLean.Src.ProGPURust.NativeScene.EnginePart03.path_atlas_chunking_and_stale_reclaim_sound"
     }
   ]
 }

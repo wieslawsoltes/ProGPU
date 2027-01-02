@@ -404,6 +404,7 @@ public:
         const progpu_native_scene_command& command) noexcept;
 
     scissor current() const noexcept;
+    std::uint32_t materialized_depth() const noexcept { return materialized_depth_; }
 
     progpu_native_scene_presentation current_presentation() const noexcept;
 

@@ -102,4 +102,23 @@ theorem browser_shared_vector_pipeline_routing_sound (masked solidOnly : Bool) :
     usesSplitGradientBoxPipeline false masked = true := by
   cases masked <;> cases solidOnly <;> decide
 
+/-- `progpu_native_semantic_state.hpp` / `progpu_native_semantic_render_execution.cpp`:
+    Root destination snapshots are allocated only at root depth (`materializedDepth = 0`),
+    never for nested `SourceIn` shadow/mask layers (`materializedDepth >= 1`), and
+    `semantic_advanced_output_slot` is sized to `min layerExtent viewportExtent`. -/
+def semanticNeedsRootDestSlot (materializedDepth : Nat) (requiresDst : Bool) : Bool :=
+  decide (materializedDepth = 0) && requiresDst
+
+def boundedAdvancedOutputExtent (layerExtent viewportExtent : Nat) : Nat :=
+  min layerExtent viewportExtent
+
+theorem semantic_root_dest_and_advanced_output_bounds
+    (depth layerW viewportW : Nat) (requiresDst : Bool) :
+    semanticNeedsRootDestSlot (depth + 1) requiresDst = false ∧
+    semanticNeedsRootDestSlot 0 true = true ∧
+    boundedAdvancedOutputExtent layerW viewportW ≤ layerW ∧
+    boundedAdvancedOutputExtent layerW viewportW ≤ viewportW := by
+  unfold semanticNeedsRootDestSlot boundedAdvancedOutputExtent
+  refine ⟨by simp, by decide, Nat.min_le_left _ _, Nat.min_le_right _ _⟩
+
 end ProGpuLean.Src.ProGPUNative.Scene.Root

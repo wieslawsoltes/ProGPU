@@ -1586,7 +1586,7 @@ impl CompilerScratch {
                     let slot = self.dedicated_layer_depth;
                     self.dedicated_layer_depth += 1;
                     self.max_layer_slots = self.max_layer_slots.max(self.dedicated_layer_depth);
-                    if needs_advanced_blend(layer.blend_mode) || init_bg {
+                    if slot == 0 && (needs_advanced_blend(layer.blend_mode) || init_bg) {
                         self.uses_destination_sampling = true;
                     }
                     let (lw, lh, ox, oy) = if perspective {
@@ -3184,9 +3184,49 @@ impl CompilerScratch {
             None
         };
         let clip_packed = self.pack_inline_clips(&state);
-        let first = self.strokes.len() as u32;
-        let mut acc = BoundsAccumulator::default();
         let aa_pad = 0.75 / dpi_scale.max(1.0);
+
+        let mut fast_first = self.strokes.len() as u32;
+        let mut fast_acc = BoundsAccumulator::default();
+        let mut gen_first = self.vector_indices.len() as u32;
+        let mut decoded_aux: Option<(Vec<wire::Point>, Vec<f64>)> = None;
+
+        let flush_fast = |this: &mut Self, first: &mut u32, acc: &mut BoundsAccumulator| {
+            let count = (this.strokes.len() as u32) - *first;
+            if count > 0 {
+                this.push_span_draw(SpanDraw::Stroke {
+                    first: *first,
+                    count,
+                    scissor: state.scissor,
+                    bounds: acc.pixels(dpi_scale),
+                });
+            }
+            *first = this.strokes.len() as u32;
+            *acc = BoundsAccumulator::default();
+        };
+
+        let flush_general = |this: &mut Self, first_index: &mut u32| {
+            let index_count = (this.vector_indices.len() as u32) - *first_index;
+            if index_count > 0 {
+                let bounds = analytic_bounds(
+                    &this.vector_vertices,
+                    &this.vector_indices,
+                    *first_index,
+                    index_count,
+                    dpi_scale,
+                );
+                this.push_span_draw(SpanDraw::AnalyticGeneral {
+                    first_index: *first_index,
+                    index_count,
+                    scissor: state.scissor,
+                    bounds,
+                    inline_clips: state.inline_clips,
+                    inline_clip_count: state.inline_clip_count,
+                    gradient_box_eligible: false,
+                });
+            }
+            *first_index = this.vector_indices.len() as u32;
+        };
 
         for i in 0..stroke_count {
             let st = wire::Stroke::read(&payload[i * wire::Stroke::WIRE_SIZE..])
@@ -3196,34 +3236,119 @@ impl CompilerScratch {
                 continue;
             }
             let t = mul_affine(st.transform, state.transform);
+            let resolved_brush = if let Some(db) = draw_brushes
+                && let Some(b_slice) = brush_payload.get(
+                    wire::DrawBrushes::WIRE_SIZE + i * 4..wire::DrawBrushes::WIRE_SIZE + i * 4 + 4,
+                ) {
+                let local_b = u32::from_le_bytes([b_slice[0], b_slice[1], b_slice[2], b_slice[3]]);
+                Some(self.resolve_brush(stream, db.brush_resource_index, local_b, state.opacity)?)
+            } else {
+                None
+            };
+            let closed = (st.flags & POLYLINE_FLAG_CLOSED) != 0;
+            let is_solid = resolved_brush
+                .as_ref()
+                .is_none_or(|(_, br)| br.kind == SCENE_BRUSH_SOLID);
+            let special_flags = POLYLINE_FLAG_HAIRLINE
+                | POLYLINE_FLAG_FIXED_DEVICE_STROKE
+                | POLYLINE_FLAG_WPF_JOIN_SEMANTICS
+                | POLYLINE_FLAG_CLIP_MITER_AT_LIMIT;
+            let use_fast = st.kind == SCENE_STROKE_POLYLINE
+                && st.dash_interval_count == 0
+                && is_solid
+                && (st.flags & special_flags) == 0
+                && !crate::native_scene::engine_resources::vector::is_affine_stroke(t)
+                && (st.line_join == STROKE_JOIN_ROUND || (!closed && n <= 2));
+
+            if !use_fast {
+                flush_fast(self, &mut fast_first, &mut fast_acc);
+                let (points, doubles) = match decoded_aux.as_ref() {
+                    Some(pair) => pair,
+                    None => {
+                        let mut all_strokes = Vec::with_capacity(stroke_count);
+                        for k in 0..stroke_count {
+                            all_strokes.push(
+                                wire::Stroke::read(&payload[k * wire::Stroke::WIRE_SIZE..])
+                                    .ok_or(Error::InvalidInput)?,
+                            );
+                        }
+                        let (pc, _) =
+                            crate::native_scene::semantic::stroke::layout(&all_strokes, aux.len())
+                                .ok_or(Error::InvalidInput)?;
+                        let split = pc
+                            .checked_mul(wire::Point::WIRE_SIZE)
+                            .ok_or(Error::Capacity)?;
+                        let mut pts = Vec::with_capacity(pc);
+                        for k in 0..pc {
+                            pts.push(
+                                wire::Point::read(&aux[k * wire::Point::WIRE_SIZE..])
+                                    .ok_or(Error::InvalidInput)?,
+                            );
+                        }
+                        let dbytes = &aux[split..];
+                        let dc = dbytes.len() / 8;
+                        let mut dbls = Vec::with_capacity(dc);
+                        for k in 0..dc {
+                            let val = f64::from_le_bytes(
+                                dbytes[k * 8..k * 8 + 8]
+                                    .try_into()
+                                    .map_err(|_| Error::InvalidInput)?,
+                            );
+                            if !val.is_finite() {
+                                return Err(Error::InvalidInput);
+                            }
+                            dbls.push(val);
+                        }
+                        decoded_aux.insert((pts, dbls))
+                    }
+                };
+                let mut world_st = st;
+                world_st.transform = t;
+                let brush_idx = if let Some((packed, br)) = resolved_brush {
+                    if br.kind == SCENE_BRUSH_SOLID {
+                        world_st.color = br.colors[0];
+                    }
+                    packed as f32
+                } else {
+                    // Vector.wgsl evaluates stroke shapes (`useBrushSolidColor = true`) from
+                    // `brushes[brushIndex]`, so synthesize a solid brush for unbrushed strokes.
+                    world_st.color.a *= state.opacity;
+                    let mut solid = wire::Brush {
+                        kind: SCENE_BRUSH_SOLID,
+                        opacity: 1.0,
+                        ..Default::default()
+                    };
+                    solid.colors[0] = world_st.color;
+                    solid.coordinate_transform0[0] = 1.0;
+                    solid.coordinate_transform1[1] = 1.0;
+                    let packed = (self.brush_bytes.len() / wire::Brush::WIRE_SIZE) as u32;
+                    let off = self.brush_bytes.len();
+                    self.brush_bytes.resize(off + wire::Brush::WIRE_SIZE, 0);
+                    let _ = solid.write_into(&mut self.brush_bytes[off..]);
+                    packed as f32
+                };
+                crate::native_scene::engine_resources::vector::append_stroke(
+                    &world_st,
+                    points,
+                    doubles,
+                    brush_idx,
+                    &mut self.vector_vertices,
+                    &mut self.vector_indices,
+                )?;
+                continue;
+            }
+
+            flush_general(self, &mut gen_first);
             let scale = min_singular_scale(t).max(1.0e-4);
             let half_w = (st.stroke_thickness * 0.5) * scale;
             let pad = half_w + aa_pad;
-            let color_rgba8 = if let Some(db) = draw_brushes {
-                let b_off = wire::DrawBrushes::WIRE_SIZE + i * 4;
-                if let Some(b_slice) = brush_payload.get(b_off..b_off + 4) {
-                    let local_b =
-                        u32::from_le_bytes([b_slice[0], b_slice[1], b_slice[2], b_slice[3]]);
-                    let (_, br) = self.resolve_brush(
-                        stream,
-                        db.brush_resource_index,
-                        local_b,
-                        state.opacity,
-                    )?;
-                    pack_rgba8(
-                        br.colors[0].r,
-                        br.colors[0].g,
-                        br.colors[0].b,
-                        br.colors[0].a * br.opacity,
-                    )
-                } else {
-                    pack_rgba8(
-                        st.color.r,
-                        st.color.g,
-                        st.color.b,
-                        st.color.a * state.opacity,
-                    )
-                }
+            let color_rgba8 = if let Some((_, br)) = resolved_brush {
+                pack_rgba8(
+                    br.colors[0].r,
+                    br.colors[0].g,
+                    br.colors[0].b,
+                    br.colors[0].a * br.opacity,
+                )
             } else {
                 pack_rgba8(
                     st.color.r,
@@ -3240,7 +3365,6 @@ impl CompilerScratch {
             } else {
                 0u32
             };
-            let closed = (st.flags & POLYLINE_FLAG_CLOSED) != 0;
             let seg_count = if closed { n } else { n - 1 };
             let pt_base = (st.point_offset as usize) * wire::Point::WIRE_SIZE;
 
@@ -3348,8 +3472,8 @@ impl CompilerScratch {
                                 caps_flags: seg_sc | (seg_ec << 2) | aliased_flag,
                                 clip_packed,
                             });
-                            acc.add(min_x, min_y);
-                            acc.add(max_x, max_y);
+                            fast_acc.add(min_x, min_y);
+                            fast_acc.add(max_x, max_y);
                         }
                         emitted_envelope = true;
                     }
@@ -3393,22 +3517,15 @@ impl CompilerScratch {
                             caps_flags: seg_sc | (seg_ec << 2) | aliased_flag,
                             clip_packed,
                         });
-                        acc.add(min_x, min_y);
-                        acc.add(max_x, max_y);
+                        fast_acc.add(min_x, min_y);
+                        fast_acc.add(max_x, max_y);
                     }
                     prev = next;
                 }
             }
         }
-        let count = (self.strokes.len() as u32) - first;
-        if count > 0 {
-            self.push_span_draw(SpanDraw::Stroke {
-                first,
-                count,
-                scissor: state.scissor,
-                bounds: acc.pixels(dpi_scale),
-            });
-        }
+        flush_fast(self, &mut fast_first, &mut fast_acc);
+        flush_general(self, &mut gen_first);
         Ok(())
     }
 
