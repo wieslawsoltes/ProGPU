@@ -2492,6 +2492,7 @@ impl GpuBufferSlot {
 }
 
 #[cfg(feature = "gpu")]
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 struct GpuResources {
     scene_dirty: bool,
     bvh_dirty: bool,
@@ -2583,6 +2584,7 @@ impl GpuResources {
 /// [`SPATIAL_INDEX_WGSL`], reusing grow-only storage buffers and executing compute dispatches
 /// with staging readback on native targets.
 #[cfg(feature = "gpu")]
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub struct GpuSpatialIndex {
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -5212,6 +5214,7 @@ mod tests {
 
     #[cfg(all(feature = "gpu", not(target_arch = "wasm32")))]
     #[test]
+    #[ignore = "requires an actual GPU device"]
     fn gpu_spatial_index_compute_dispatch_parity_when_adapter_available() {
         let instance = wgpu::Instance::default();
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
