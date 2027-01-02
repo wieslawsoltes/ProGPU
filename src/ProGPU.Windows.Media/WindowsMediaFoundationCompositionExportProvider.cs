@@ -74,6 +74,7 @@ public sealed class WindowsMediaFoundationCompositionExportProvider :
         MediaCompositionEncodingProfile profile =
             request.EncodingProfile;
         if (!isWindows ||
+            request.HasComputeGraph ||
             string.IsNullOrWhiteSpace(request.DestinationPath) ||
             request.TrimmingMode !=
                 MediaCompositionTrimmingMode.Precise ||

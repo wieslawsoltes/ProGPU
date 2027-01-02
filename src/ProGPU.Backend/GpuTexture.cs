@@ -393,7 +393,7 @@ public unsafe class GpuTexture : IDisposable
             BaseMipLevel = 0,
             MipLevelCount = MipLevelCount,
             BaseArrayLayer = 0,
-            ArrayLayerCount = DepthOrArrayLayers,
+            ArrayLayerCount = Dimension == GpuTextureDimension.Dimension3D ? 1u : DepthOrArrayLayers,
             Aspect = TextureAspect.All
         };
 

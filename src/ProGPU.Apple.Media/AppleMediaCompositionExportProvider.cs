@@ -46,6 +46,7 @@ public sealed class AppleMediaCompositionExportProvider :
         ArgumentNullException.ThrowIfNull(request);
         if ((!OperatingSystem.IsIOS() &&
              !OperatingSystem.IsMacOS()) ||
+            request.HasComputeGraph ||
             request.Clips.Count == 0 ||
             !string.Equals(
                 request.EncodingProfile.ContainerSubtype,
@@ -186,6 +187,7 @@ public sealed class AppleMediaCompositionExportProvider :
             request.Composition;
         if ((!OperatingSystem.IsIOS() &&
              !OperatingSystem.IsMacOS()) ||
+            composition.HasComputeGraph ||
             request.Positions.Count == 0 ||
             !Enum.IsDefined(request.Precision) ||
             request.PixelWidth == 0 ||

@@ -100,6 +100,7 @@ public sealed partial class
         MediaCompositionEncodingProfile profile =
             request.EncodingProfile;
         if (!isAndroid ||
+            request.HasComputeGraph ||
             string.IsNullOrWhiteSpace(request.DestinationPath) ||
             request.Clips.Count == 0 ||
             !string.Equals(

@@ -413,6 +413,55 @@ internal sealed unsafe class LinuxWebGpuNv12EncoderFrameSink :
         }
     }
 
+    internal bool TrySubmitRgbaTexture(
+        GpuTexture rgbaSource,
+        TimeSpan presentationTime,
+        V4l2StatefulVideoEncoder encoder)
+    {
+        ArgumentNullException.ThrowIfNull(rgbaSource);
+        ArgumentNullException.ThrowIfNull(encoder);
+        ObjectDisposedException.ThrowIf(
+            Volatile.Read(ref _disposed) != 0,
+            this);
+        if (!encoder.CanQueueFrame)
+        {
+            return false;
+        }
+
+        TargetSlot slot;
+        lock (_gate)
+        {
+            if (_available.Count == 0)
+            {
+                return false;
+            }
+            slot = _slots[_available.Dequeue()];
+        }
+
+        bool submissionStarted = false;
+        try
+        {
+            GpuNv12Processor.ProcessRgbaToNv12(
+                rgbaSource,
+                slot.LumaAccess.Texture,
+                slot.ChromaAccess.Texture,
+                slot.Index);
+            submissionStarted = true;
+            SubmitRenderedSlot(
+                slot,
+                presentationTime,
+                encoder);
+            return true;
+        }
+        finally
+        {
+            if (!submissionStarted)
+            {
+                ReturnAvailable(slot);
+            }
+        }
+    }
+
     private void SubmitRenderedSlot(
         TargetSlot slot,
         TimeSpan presentationTime,
