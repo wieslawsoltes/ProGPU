@@ -113,6 +113,41 @@ bool create_path_resources(progpu_native_engine& engine) {
             engine.path_atlas_bind_group != nullptr) {
             return true;
         }
+        if (engine.path_raster_fallback_shader != nullptr &&
+            engine.path_raster_fallback_layout != nullptr &&
+            engine.path_raster_fallback_pipeline_layout != nullptr &&
+            engine.path_atlas_sampler != nullptr &&
+            engine.path_atlas_texture == nullptr &&
+            engine.path_atlas_texture_view == nullptr &&
+            engine.path_atlas_bind_group == nullptr) {
+            WGPUTextureDescriptor texture_descriptor{};
+            texture_descriptor.label = progpu::native::webgpu::string_view("ProGPU native retained path atlas");
+            texture_descriptor.usage = WGPUTextureUsage_TextureBinding |
+                WGPUTextureUsage_CopyDst | WGPUTextureUsage_CopySrc |
+                WGPUTextureUsage_RenderAttachment;
+            texture_descriptor.dimension = WGPUTextureDimension_2D;
+            texture_descriptor.size = {engine.path_atlas_size, engine.path_atlas_size, 1U};
+            texture_descriptor.format = WGPUTextureFormat_R8Unorm;
+            texture_descriptor.mipLevelCount = 1U;
+            texture_descriptor.sampleCount = 1U;
+            engine.path_atlas_texture = wgpuDeviceCreateTexture(engine.device, &texture_descriptor);
+            if (engine.path_atlas_texture == nullptr) return false;
+            engine.path_atlas_texture_view = wgpuTextureCreateView(engine.path_atlas_texture, nullptr);
+            if (engine.path_atlas_texture_view == nullptr) return false;
+            const std::array<WGPUBindGroupEntry, 2U> atlas_entries{{
+                {nullptr, 0U, nullptr, 0U, 0U, engine.path_atlas_sampler, nullptr},
+                {nullptr, 1U, nullptr, 0U, 0U, nullptr, engine.path_atlas_texture_view}
+            }};
+            WGPUBindGroupDescriptor atlas_descriptor{};
+            atlas_descriptor.label = progpu::native::webgpu::string_view("ProGPU native path atlas bind group");
+            atlas_descriptor.layout = engine.analytic_atlas_layout;
+            atlas_descriptor.entryCount = atlas_entries.size();
+            atlas_descriptor.entries = atlas_entries.data();
+            engine.path_atlas_bind_group = wgpuDeviceCreateBindGroup(engine.device, &atlas_descriptor);
+            if (engine.path_atlas_bind_group == nullptr) return false;
+            ++engine.path_atlas_generation;
+            return true;
+        }
         if (engine.path_raster_fallback_shader != nullptr ||
             engine.path_raster_fallback_layout != nullptr ||
             engine.path_raster_fallback_pipeline_layout != nullptr ||
@@ -127,6 +162,41 @@ bool create_path_resources(progpu_native_engine& engine) {
             engine.path_raster_layout != nullptr &&
             engine.path_raster_pipeline_layout != nullptr &&
             engine.path_atlas_bind_group != nullptr) {
+            return true;
+        }
+        if (engine.path_raster_shader != nullptr &&
+            engine.path_raster_layout != nullptr &&
+            engine.path_raster_pipeline_layout != nullptr &&
+            engine.path_atlas_sampler != nullptr &&
+            engine.path_atlas_texture == nullptr &&
+            engine.path_atlas_texture_view == nullptr &&
+            engine.path_atlas_bind_group == nullptr) {
+            WGPUTextureDescriptor texture_descriptor{};
+            texture_descriptor.label = progpu::native::webgpu::string_view("ProGPU native retained path atlas");
+            texture_descriptor.usage = WGPUTextureUsage_TextureBinding |
+                WGPUTextureUsage_CopyDst | WGPUTextureUsage_CopySrc |
+                WGPUTextureUsage_RenderAttachment;
+            texture_descriptor.dimension = WGPUTextureDimension_2D;
+            texture_descriptor.size = {engine.path_atlas_size, engine.path_atlas_size, 1U};
+            texture_descriptor.format = WGPUTextureFormat_R8Unorm;
+            texture_descriptor.mipLevelCount = 1U;
+            texture_descriptor.sampleCount = 1U;
+            engine.path_atlas_texture = wgpuDeviceCreateTexture(engine.device, &texture_descriptor);
+            if (engine.path_atlas_texture == nullptr) return false;
+            engine.path_atlas_texture_view = wgpuTextureCreateView(engine.path_atlas_texture, nullptr);
+            if (engine.path_atlas_texture_view == nullptr) return false;
+            const std::array<WGPUBindGroupEntry, 2U> atlas_entries{{
+                {nullptr, 0U, nullptr, 0U, 0U, engine.path_atlas_sampler, nullptr},
+                {nullptr, 1U, nullptr, 0U, 0U, nullptr, engine.path_atlas_texture_view}
+            }};
+            WGPUBindGroupDescriptor atlas_descriptor{};
+            atlas_descriptor.label = progpu::native::webgpu::string_view("ProGPU native path atlas bind group");
+            atlas_descriptor.layout = engine.analytic_atlas_layout;
+            atlas_descriptor.entryCount = atlas_entries.size();
+            atlas_descriptor.entries = atlas_entries.data();
+            engine.path_atlas_bind_group = wgpuDeviceCreateBindGroup(engine.device, &atlas_descriptor);
+            if (engine.path_atlas_bind_group == nullptr) return false;
+            ++engine.path_atlas_generation;
             return true;
         }
         if (engine.path_raster_shader != nullptr ||
@@ -752,6 +822,33 @@ bool create_glyph_resources(progpu_native_engine& engine, bool require_vector_ra
         (require_vector_raster && !create_vector_glyph_raster_resources(engine))) return false;
     if (engine.text_atlas_bind_group != nullptr) {
         return create_compiled_text_bindings(engine);
+    }
+    // After trim_memory(), recreate ONLY the trimmed glyph atlas texture & bind group while
+    // keeping pipelines, layouts, and samplers warm.
+    if (engine.glyph_atlas_sampler != nullptr &&
+        engine.glyph_atlas_texture == nullptr &&
+        engine.glyph_atlas_texture_view == nullptr &&
+        engine.text_atlas_bind_group == nullptr) {
+        if (!create_compiled_text_bindings(engine)) {
+            return false;
+        }
+        WGPUTextureDescriptor atlas_descriptor{};
+        atlas_descriptor.label = progpu::native::webgpu::string_view("ProGPU native retained glyph atlas");
+        atlas_descriptor.usage = glyph_atlas_usage(engine.glyph_uses_raster_shader());
+        atlas_descriptor.dimension = WGPUTextureDimension_2D;
+        atlas_descriptor.size = {engine.glyph_atlas_size, engine.glyph_atlas_size, 1U};
+        atlas_descriptor.format = WGPUTextureFormat_R8Unorm;
+        atlas_descriptor.mipLevelCount = 1U;
+        atlas_descriptor.sampleCount = 1U;
+        engine.glyph_atlas_texture = wgpuDeviceCreateTexture(engine.device, &atlas_descriptor);
+        if (engine.glyph_atlas_texture == nullptr) return false;
+        engine.glyph_atlas_texture_view = wgpuTextureCreateView(engine.glyph_atlas_texture, nullptr);
+        if (engine.glyph_atlas_texture_view == nullptr) return false;
+        engine.text_atlas_bind_group = create_text_atlas_bind_group(
+            engine, "ProGPU native text atlas bind group");
+        if (engine.text_atlas_bind_group == nullptr) return false;
+        ++engine.glyph_atlas_generation;
+        return true;
     }
     if (engine.compiled->text_style_buffer != nullptr || engine.compiled->text_uniform_bind_group != nullptr ||
         engine.glyph_atlas_sampler != nullptr || engine.glyph_atlas_texture != nullptr ||

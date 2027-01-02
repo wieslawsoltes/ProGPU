@@ -81,6 +81,32 @@ pub(crate) fn preflight_command(
     page::compile_command(frame, materials, padding, None)
 }
 
+/// Appends analytic vector vertices and indices for a single semantic stroke
+/// (supporting miter/bevel/round joins, caps, dashes, splines, and affine
+/// transforms) directly into caller-owned buffers with zero intermediate copy.
+pub(crate) fn append_stroke(
+    s: &wire::Stroke,
+    points: &[wire::Point],
+    values: &[f64],
+    brush: f32,
+    vertices: &mut Vec<VectorVertex>,
+    indices: &mut Vec<u32>,
+) -> Result<(), Error> {
+    let mut output = Output {
+        vertices: std::mem::take(vertices),
+        indices: std::mem::take(indices),
+    };
+    let result = stroke::append(s, points, values, brush, &mut output);
+    *vertices = output.vertices;
+    *indices = output.indices;
+    result
+}
+
+/// True when `t` is anisotropic or sheared (requires outline-space stroke widening).
+pub(crate) fn is_affine_stroke(t: wire::Affine2d) -> bool {
+    affine_stroke(t)
+}
+
 /// Geometry-mask production uses this same native primitive encoder and brush
 /// slot zero, after the caller has applied the original mask target transform.
 pub(crate) fn compile_mask_geometry(

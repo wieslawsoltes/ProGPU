@@ -451,11 +451,15 @@ progpu_native_status render_scene(
     std::uint32_t semantic_materialized_layer_count = 0U;
     std::uint32_t semantic_perspective_layer_count = 0U;
     std::uint32_t semantic_backdrop_layer_count = 0U;
+    std::uint32_t semantic_root_backdrop_layer_count = 0U;
     std::uint32_t semantic_effected_backdrop_layer_count = 0U;
     std::uint32_t semantic_advanced_layer_count = 0U;
+    std::uint32_t semantic_root_advanced_layer_count = 0U;
     bool semantic_needs_layer_coverage = false;
     std::uint32_t semantic_advanced_source_width = 0U;
     std::uint32_t semantic_advanced_source_height = 0U;
+    std::uint32_t semantic_advanced_target_width = 0U;
+    std::uint32_t semantic_advanced_target_height = 0U;
     std::uint32_t semantic_effect_node_count = 0U;
     std::uint32_t semantic_effect_pass_count = 0U;
     std::uint32_t semantic_shader_effect_count = 0U;
@@ -469,6 +473,7 @@ progpu_native_status render_scene(
             command.kind != PROGPU_NATIVE_SCENE_COMMAND_POP_LAYER) {
             continue;
         }
+        const bool parent_is_root = layer_budget_cursor.materialized_depth() == 0U;
         const auto parent_target_extent = layer_budget_cursor.current();
         const auto target_extent = layer_budget_cursor.advance(command);
         if (command.kind == PROGPU_NATIVE_SCENE_COMMAND_PUSH_LAYER) {
@@ -789,6 +794,7 @@ progpu_native_status render_scene(
                 (layer.flags & (PROGPU_NATIVE_SCENE_LAYER_BACKDROP |
                     PROGPU_NATIVE_SCENE_LAYER_INITIALIZE_FROM_BACKGROUND)) != 0U;
             semantic_backdrop_layer_count += backdrop ? 1U : 0U;
+            semantic_root_backdrop_layer_count += (backdrop && parent_is_root) ? 1U : 0U;
             semantic_effected_backdrop_layer_count +=
                 backdrop && (effected || (layer.flags & PROGPU_NATIVE_SCENE_LAYER_IGNORE_ALPHA) != 0U) ? 1U : 0U;
             if (materialized &&
@@ -796,12 +802,21 @@ progpu_native_status render_scene(
                     replaces_axis_clip_background(layer) ||
                     is_byte_axis_clip(layer))) {
                 ++semantic_advanced_layer_count;
+                if (parent_is_root) {
+                    ++semantic_root_advanced_layer_count;
+                }
                 semantic_advanced_source_width = std::max(
                     semantic_advanced_source_width,
                     target_extent.width);
                 semantic_advanced_source_height = std::max(
                     semantic_advanced_source_height,
                     target_extent.height);
+                semantic_advanced_target_width = std::max(
+                    semantic_advanced_target_width,
+                    parent_target_extent.width);
+                semantic_advanced_target_height = std::max(
+                    semantic_advanced_target_height,
+                    parent_target_extent.height);
             }
             const bool on_group_page = materialized && group_plan.page_of(budget_layer_ordinal) != 0U;
             budget_layer_ordinal += materialized ? 1U : 0U;
@@ -2495,8 +2510,8 @@ progpu_native_status render_scene(
         return true;
     };
     const bool semantic_destination_sampling_active =
-        semantic_advanced_layer_count != 0U ||
-        semantic_backdrop_layer_count != 0U;
+        semantic_root_advanced_layer_count != 0U ||
+        semantic_root_backdrop_layer_count != 0U;
     const bool semantic_partial_replay_supported =
         ((!semantic_has_materialized_layers && !semantic_has_state_masks) ||
             band_cull_active) &&
@@ -2519,33 +2534,40 @@ progpu_native_status render_scene(
             presentation);
     }
     std::uint64_t semantic_destination_frame_bytes = 0U;
+    std::uint64_t semantic_advanced_output_bytes = 0U;
     std::uint64_t semantic_advanced_source_bytes = 0U;
-    const std::uint64_t destination_frame_texture_count =
-        semantic_advanced_layer_count != 0U
-            ? 2U
-            : semantic_destination_sampling_active ? 1U : 0U;
     const bool invalid_destination_pool =
-        (destination_frame_texture_count != 0U &&
+        (semantic_destination_sampling_active &&
             !texture_bytes(
                 frame->width,
                 frame->height,
-                destination_frame_texture_count,
+                1U,
                 semantic_destination_frame_bytes)) ||
         (semantic_advanced_layer_count != 0U &&
-            !texture_bytes(
+            (!texture_bytes(
+                std::max(semantic_advanced_target_width, 1U),
+                std::max(semantic_advanced_target_height, 1U),
+                1U,
+                semantic_advanced_output_bytes) ||
+             !texture_bytes(
                 std::max(semantic_advanced_source_width, 1U),
                 std::max(semantic_advanced_source_height, 1U),
                 semantic_needs_layer_coverage ? 2U : 1U,
-                semantic_advanced_source_bytes)) ||
+                semantic_advanced_source_bytes))) ||
         semantic_destination_frame_bytes >
             PROGPU_NATIVE_SCENE_MAX_LAYER_BYTES ||
+        semantic_advanced_output_bytes >
+            PROGPU_NATIVE_SCENE_MAX_LAYER_BYTES -
+                semantic_destination_frame_bytes ||
         semantic_advanced_source_bytes >
             PROGPU_NATIVE_SCENE_MAX_LAYER_BYTES -
-                semantic_destination_frame_bytes;
+                semantic_destination_frame_bytes -
+                semantic_advanced_output_bytes;
     const std::uint64_t semantic_destination_texture_bytes =
         invalid_destination_pool
             ? std::numeric_limits<std::uint64_t>::max()
             : semantic_destination_frame_bytes +
+                semantic_advanced_output_bytes +
                 semantic_advanced_source_bytes;
     const bool invalid_layer_pool =
         pooled_layer_bytes > PROGPU_NATIVE_SCENE_MAX_LAYER_BYTES ||
@@ -6826,9 +6848,12 @@ progpu_native_status render_scene(
                 *engine,
                 frame->width,
                 frame->height,
+                std::max(semantic_advanced_target_width, 1U),
+                std::max(semantic_advanced_target_height, 1U),
                 std::max(semantic_advanced_source_width, 1U),
                 std::max(semantic_advanced_source_height, 1U),
                 semantic_advanced_layer_count,
+                semantic_root_advanced_layer_count != 0U,
                 semantic_needs_layer_coverage,
                 frame->dpi_scale,
                 advanced_uniform_upload_bytes)) {
@@ -6844,7 +6869,7 @@ progpu_native_status render_scene(
                 *engine,
                 frame->width,
                 frame->height,
-                semantic_backdrop_layer_count,
+                semantic_root_backdrop_layer_count,
                 frame->dpi_scale,
                 backdrop_uniform_upload_bytes)) {
             discard_encoder();
@@ -10821,7 +10846,12 @@ progpu_native_status render_scene(
                 metrics->gradient_stop_upload_bytes = semantic_gradient_stop_upload_bytes;
             }
         }
-        engine->last_error.clear();
+        // Retire completed raster batches and trim idle staging buffers on every frame
+    // even when no new path rasters are emitted (e.g. after chart entrance animations end).
+    if (!engine->semantic_compile_only) {
+        engine->poll_raster_retirement();
+    }
+    engine->last_error.clear();
         return PROGPU_NATIVE_STATUS_SUCCESS;
     }
     if (trace_encode_checkpoints) {
@@ -11832,6 +11862,11 @@ progpu_native_status render_scene(
             PROGPU_NATIVE_BLEND_SRC_OVER;
     }
 
+    // Retire completed raster batches and trim idle staging buffers on every frame
+    // even when no new path rasters are emitted (e.g. after chart entrance animations end).
+    if (!engine->semantic_compile_only) {
+        engine->poll_raster_retirement();
+    }
     engine->last_error.clear();
     if (metrics != nullptr &&
         metrics->struct_size >= legacy_metrics_size) {
@@ -12190,6 +12225,11 @@ progpu_native_status replay_compiled_scenes(
         metrics->submission_count = engine->submission_count - submission_start;
         metrics->uniform_upload_bytes += uniform_upload_bytes;
         metrics->vertex_upload_bytes += own_upload_bytes;
+    }
+    // Retire completed raster batches and trim idle staging buffers on every frame
+    // even when no new path rasters are emitted (e.g. after chart entrance animations end).
+    if (!engine->semantic_compile_only) {
+        engine->poll_raster_retirement();
     }
     engine->last_error.clear();
     return PROGPU_NATIVE_STATUS_SUCCESS;

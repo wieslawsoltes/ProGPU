@@ -221,4 +221,38 @@ theorem prewarm_browser_vs_native_split_vector_guard :
     prewarmIncludesSplitVectorRecipes true = false := by
   decide
 
+/-- Models `raster_staging_pool::give_back` eviction and `acquire_raster_staging`
+    in-flight backpressure (`progpu_native_webgpu_resources.hpp`, `progpu_native_engine.hpp`). -/
+def stagingPoolBudget : Nat := 16 * 1024 * 1024
+def inFlightStagingBudget : Nat := 20 * 1024 * 1024
+
+def stagingPoolAccepts (entrySize : Nat) : Bool :=
+  decide (entrySize ≤ stagingPoolBudget)
+
+def stagingEvictStep (total incoming : Nat) : Nat :=
+  if total + incoming ≤ stagingPoolBudget then total else stagingPoolBudget - incoming
+
+def needsInFlightDrain (inFlight incoming : Nat) : Bool :=
+  decide (inFlight + incoming > inFlightStagingBudget)
+
+/-- `progpu_native_webgpu_resources.hpp` / `progpu_native_engine.hpp`:
+    1. Entries larger than `stagingPoolBudget` (16 MiB) are destroyed rather than pooled.
+    2. Evicting before insertion keeps aggregate pooled staging `<= 16 MiB`.
+    3. Whenever in-flight staging plus `incoming` exceeds `inFlightStagingBudget` (20 MiB),
+       backpressure drains oldest submissions before allocating new multi-MiB staging buffers. -/
+theorem raster_staging_pool_budget_and_in_flight_backpressure
+    (total inFlight incoming : Nat) (hInc : incoming ≤ stagingPoolBudget) :
+    stagingPoolAccepts (stagingPoolBudget + 1) = false ∧
+    stagingPoolAccepts incoming = true ∧
+    stagingEvictStep total incoming + incoming ≤ stagingPoolBudget ∧
+    (inFlight + incoming > inFlightStagingBudget → needsInFlightDrain inFlight incoming = true) ∧
+    (inFlight + incoming ≤ inFlightStagingBudget → needsInFlightDrain inFlight incoming = false) := by
+  unfold stagingPoolAccepts stagingEvictStep needsInFlightDrain stagingPoolBudget inFlightStagingBudget at *
+  refine ⟨by decide, by simp [hInc], ?_, ?_, ?_⟩
+  · split <;> omega
+  · intro hgt; simp [hgt]
+  · intro hle
+    have hnot : ¬ (inFlight + incoming > 20 * 1024 * 1024) := by omega
+    exact decide_eq_false hnot
+
 end ProGpuLean.Src.ProGPUNative.Backend.Root

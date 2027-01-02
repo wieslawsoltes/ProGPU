@@ -1311,6 +1311,201 @@ struct progpu_native_engine {
         free_vec(scratch_span_group_starts);
         scratch_level_grid = {};
         scene.hashes = {};
+
+        // Drain pending GPU submissions and release transient GPU targets, staging buffers,
+        // atlases, and retained group caches while keeping compiled pipelines and layouts warm.
+        if (retained_raster_resources.size() != 0U || !raster_submissions.empty()) {
+            if (last_submission_index != 0U) {
+                (void)progpu::native::webgpu::poll_submission(
+                    instance, device, queue, last_submission_index, true);
+            }
+            raster_submissions.clear();
+            retained_raster_resources.clear();
+        }
+        raster_staging.clear();
+        release_group_compiled();
+        release_semantic_layer_resources();
+        semantic_cached_layer_identities.fill(0U);
+        semantic_picture_mask_cache.clear();
+        semantic_picture_mask_cache.shrink_to_fit();
+        semantic_picture_child_engine.reset();
+        release_semantic_image_textures();
+        release_semantic_external_image_bindings();
+
+        // Release transient layer, group-blend, effect, and clip backing textures (pipelines stay warm).
+        if (layer_texture_bind_group != nullptr) {
+            wgpuBindGroupRelease(layer_texture_bind_group);
+            layer_texture_bind_group = nullptr;
+        }
+        if (layer_texture_view != nullptr) {
+            wgpuTextureViewRelease(layer_texture_view);
+            layer_texture_view = nullptr;
+        }
+        if (layer_texture != nullptr) {
+            wgpuTextureDestroy(layer_texture);
+            wgpuTextureRelease(layer_texture);
+            layer_texture = nullptr;
+        }
+        layer_width = 0U;
+        layer_height = 0U;
+        if (group_blend_bind_group != nullptr) {
+            wgpuBindGroupRelease(group_blend_bind_group);
+            group_blend_bind_group = nullptr;
+        }
+        if (group_blend_source_view != nullptr) {
+            wgpuTextureViewRelease(group_blend_source_view);
+            group_blend_source_view = nullptr;
+        }
+        if (group_blend_source_texture != nullptr) {
+            wgpuTextureDestroy(group_blend_source_texture);
+            wgpuTextureRelease(group_blend_source_texture);
+            group_blend_source_texture = nullptr;
+        }
+        group_blend_source_width = 0U;
+        group_blend_source_height = 0U;
+        group_blend_source_cache_valid = false;
+
+        for (auto& bg : effect_chain_drop_shadow_bind_groups) {
+            if (bg != nullptr) { wgpuBindGroupRelease(bg); bg = nullptr; }
+        }
+        for (auto& bg : effect_chain_blur_vertical_bind_groups) {
+            if (bg != nullptr) { wgpuBindGroupRelease(bg); bg = nullptr; }
+        }
+        for (auto& bg : effect_chain_blur_horizontal_bind_groups) {
+            if (bg != nullptr) { wgpuBindGroupRelease(bg); bg = nullptr; }
+        }
+        for (auto& bg : effect_chain_output_bind_groups) {
+            if (bg != nullptr) { wgpuBindGroupRelease(bg); bg = nullptr; }
+        }
+        for (auto& view : effect_chain_texture_views) {
+            if (view != nullptr) { wgpuTextureViewRelease(view); view = nullptr; }
+        }
+        for (auto& tex : effect_chain_textures) {
+            if (tex != nullptr) { wgpuTextureDestroy(tex); wgpuTextureRelease(tex); tex = nullptr; }
+        }
+        if (effect_drop_shadow_output_bind_group != nullptr) {
+            wgpuBindGroupRelease(effect_drop_shadow_output_bind_group);
+            effect_drop_shadow_output_bind_group = nullptr;
+        }
+        if (effect_drop_shadow_bind_group != nullptr) {
+            wgpuBindGroupRelease(effect_drop_shadow_bind_group);
+            effect_drop_shadow_bind_group = nullptr;
+        }
+        if (effect_output_bind_group != nullptr) {
+            wgpuBindGroupRelease(effect_output_bind_group);
+            effect_output_bind_group = nullptr;
+        }
+        if (effect_blur_vertical_bind_group != nullptr) {
+            wgpuBindGroupRelease(effect_blur_vertical_bind_group);
+            effect_blur_vertical_bind_group = nullptr;
+        }
+        if (effect_blur_horizontal_bind_group != nullptr) {
+            wgpuBindGroupRelease(effect_blur_horizontal_bind_group);
+            effect_blur_horizontal_bind_group = nullptr;
+        }
+        for (auto& view : effect_texture_views) {
+            if (view != nullptr) { wgpuTextureViewRelease(view); view = nullptr; }
+        }
+        for (auto& tex : effect_textures) {
+            if (tex != nullptr) { wgpuTextureDestroy(tex); wgpuTextureRelease(tex); tex = nullptr; }
+        }
+        effect_width = 0U;
+        effect_height = 0U;
+        effect_chain_width = 0U;
+        effect_chain_height = 0U;
+        effect_cache_valid = false;
+        effect_chain_cached_count = 0U;
+        effect_chain_bindings_valid = false;
+        effect_chain_blur_horizontal_uniform_cache_valid.fill(false);
+        effect_chain_blur_vertical_uniform_cache_valid.fill(false);
+        effect_chain_drop_shadow_uniform_cache_valid.fill(false);
+
+        for (auto& bg : layer_clip_mask_bind_groups) {
+            if (bg != nullptr) { wgpuBindGroupRelease(bg); bg = nullptr; }
+        }
+        for (auto& bg : clip_compose_bind_groups) {
+            if (bg != nullptr) { wgpuBindGroupRelease(bg); bg = nullptr; }
+        }
+        if (clip_path_bind_group != nullptr) {
+            wgpuBindGroupRelease(clip_path_bind_group);
+            clip_path_bind_group = nullptr;
+        }
+        for (auto& view : clip_accumulation_views) {
+            if (view != nullptr) { wgpuTextureViewRelease(view); view = nullptr; }
+        }
+        for (auto& tex : clip_accumulation_textures) {
+            if (tex != nullptr) { wgpuTextureDestroy(tex); wgpuTextureRelease(tex); tex = nullptr; }
+        }
+        if (clip_node_view != nullptr) {
+            wgpuTextureViewRelease(clip_node_view);
+            clip_node_view = nullptr;
+        }
+        if (clip_node_texture != nullptr) {
+            wgpuTextureDestroy(clip_node_texture);
+            wgpuTextureRelease(clip_node_texture);
+            clip_node_texture = nullptr;
+        }
+        if (clip_atlas_view != nullptr) {
+            wgpuTextureViewRelease(clip_atlas_view);
+            clip_atlas_view = nullptr;
+        }
+        if (clip_atlas_texture != nullptr) {
+            wgpuTextureDestroy(clip_atlas_texture);
+            wgpuTextureRelease(clip_atlas_texture);
+            clip_atlas_texture = nullptr;
+        }
+        clip_width = 0U;
+        clip_height = 0U;
+        clip_atlas_size = native_initial_atlas_size;
+        clip_cache_valid = false;
+
+        // Release large path and glyph coverage atlases; create_path_resources / create_glyph_resources
+        // lazily recreate ONLY the textures and atlas bind groups while keeping compiled pipelines warm.
+        if (path_atlas_bind_group != nullptr) {
+            wgpuBindGroupRelease(path_atlas_bind_group);
+            path_atlas_bind_group = nullptr;
+        }
+        if (path_atlas_texture_view != nullptr) {
+            wgpuTextureViewRelease(path_atlas_texture_view);
+            path_atlas_texture_view = nullptr;
+        }
+        if (path_atlas_texture != nullptr) {
+            wgpuTextureDestroy(path_atlas_texture);
+            wgpuTextureRelease(path_atlas_texture);
+            path_atlas_texture = nullptr;
+        }
+        path_atlas_cache.clear();
+        path_atlas_size = native_initial_atlas_size;
+        ++path_atlas_generation;
+
+        if (text_atlas_bind_group != nullptr) {
+            wgpuBindGroupRelease(text_atlas_bind_group);
+            text_atlas_bind_group = nullptr;
+        }
+        if (glyph_atlas_texture_view != nullptr) {
+            wgpuTextureViewRelease(glyph_atlas_texture_view);
+            glyph_atlas_texture_view = nullptr;
+        }
+        if (glyph_atlas_texture != nullptr) {
+            wgpuTextureDestroy(glyph_atlas_texture);
+            wgpuTextureRelease(glyph_atlas_texture);
+            glyph_atlas_texture = nullptr;
+        }
+        if (color_glyph_atlas_texture_view != nullptr) {
+            wgpuTextureViewRelease(color_glyph_atlas_texture_view);
+            color_glyph_atlas_texture_view = nullptr;
+        }
+        if (color_glyph_atlas_texture != nullptr) {
+            wgpuTextureDestroy(color_glyph_atlas_texture);
+            wgpuTextureRelease(color_glyph_atlas_texture);
+            color_glyph_atlas_texture = nullptr;
+        }
+        glyph_atlas_cache.clear();
+        glyph_atlas_size = native_initial_atlas_size;
+        color_glyph_atlas_size = 0U;
+        color_glyph_atlas_owner_hash = 0U;
+        glyph_raster_cache_valid = false;
+        ++glyph_atlas_generation;
     }
     std::uint64_t semantic_scene_id = 0U;
     std::uint64_t semantic_scene_generation = 0U;
@@ -1544,8 +1739,14 @@ struct progpu_native_engine {
             retire_raster_resources(submission_count);
         }
 #else
-        if (device_lost || last_submission_index == 0U ||
+        if (device_lost) {
+            return;
+        }
+        if (last_submission_index == 0U ||
             !retained_raster_resources.waits_after(submission_retirement.retired_count())) {
+            if (!raster_staging.empty()) {
+                raster_staging.trim(submission_count);
+            }
             return;
         }
         std::uint64_t completed = submission_retirement.retired_count();
@@ -1568,6 +1769,18 @@ struct progpu_native_engine {
 #endif
     }
 
+    // Aggregate bytes of raster staging buffers currently retained by in-flight submissions.
+    std::uint64_t retained_raster_staging_bytes() const noexcept {
+        std::uint64_t total = 0U;
+        retained_raster_resources.visit_resources(
+            [&](const progpu::native::path_raster_resources& resources) noexcept {
+                for (const auto& entry : resources.pooled) {
+                    total += entry.size;
+                }
+            });
+        return total;
+    }
+
     // A staging buffer of raster work for `size` bytes, from the pool (see
     // raster_staging_pool) and owned by `resources`. It may hold an earlier
     // frame's bytes.
@@ -1588,9 +1801,44 @@ struct progpu_native_engine {
             wgpuBufferAddRef(buffer);
             return buffer;
         }
+#if !defined(PROGPU_NATIVE_BROWSER)
+        // Bound in-flight raster staging memory under heavy animated path workloads
+        // (e.g. 4K SankeyChart ribbons) by draining the oldest in-flight submission so
+        // its staging buffers recycle immediately instead of piling up across 64 frames.
+        constexpr std::uint64_t max_in_flight_raster_staging_bytes =
+            20ULL * 1024ULL * 1024ULL;
+        const std::uint64_t rounded_size = std::min<std::uint64_t>(
+            progpu::native::raster_staging_pool::rounded(size), max_buffer_size);
+        if (!device_lost && !raster_submissions.empty() &&
+            retained_raster_staging_bytes() + rounded_size > max_in_flight_raster_staging_bytes) {
+            while (!raster_submissions.empty() &&
+                   retained_raster_staging_bytes() + rounded_size > max_in_flight_raster_staging_bytes) {
+                const auto [count, index] = raster_submissions.front();
+                raster_submissions.pop_front();
+                if (count > submission_retirement.retired_count()) {
+                    if (!progpu::native::webgpu::poll_submission(
+                            instance, device, queue, index, true)) {
+                        break;
+                    }
+                    submission_retirement.observe_completion(count);
+                    retire_raster_resources(count);
+                }
+                buffer = raster_staging.take(size, key, resources.pooled);
+                if (buffer != nullptr) {
+                    wgpuBufferAddRef(buffer);
+                    return buffer;
+                }
+            }
+        }
+        raster_staging.evict_for(rounded_size);
+#else
+        const std::uint64_t rounded_size = std::min<std::uint64_t>(
+            progpu::native::raster_staging_pool::rounded(size), max_buffer_size);
+        raster_staging.evict_for(rounded_size);
+#endif
         WGPUBufferDescriptor descriptor{};
         descriptor.label = progpu::native::webgpu::string_view(label);
-        descriptor.size = std::min<std::uint64_t>(progpu::native::raster_staging_pool::rounded(size), max_buffer_size);
+        descriptor.size = rounded_size;
         descriptor.usage = usage;
         buffer = wgpuDeviceCreateBuffer(device, &descriptor);
         if (buffer == nullptr) {
