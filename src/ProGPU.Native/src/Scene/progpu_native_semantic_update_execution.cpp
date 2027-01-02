@@ -326,7 +326,58 @@ progpu_native_status commit_scene(
                     fast_hashes.glyph = mix64(base ^ 0x5555555555555555ULL);
                     fast_hashes.image = mix64(base ^ 0x6666666666666666ULL);
                     fast_hashes.three_d = mix64(base ^ 0x7777777777777777ULL);
-                    fast_hashes.hit_test = mix64(base ^ 0x8888888888888888ULL);
+                    {
+                        constexpr std::uint64_t fnv_offset = 14695981039346656037ULL;
+                        std::uint64_t hit_tests = fnv_offset;
+                        const auto* base_bytes = engine->semantic_scene_snapshot.data();
+                        const std::size_t stream_bytes = engine->semantic_scene_snapshot.size();
+                        const std::uint64_t res_offset = header.resource_offset;
+                        const std::uint64_t res_stride = header.resource_stride;
+                        const std::uint64_t res_bytes =
+                            static_cast<std::uint64_t>(header.resource_count) * res_stride;
+                        if (res_stride >= sizeof(progpu_native_scene_resource) &&
+                            res_offset <= stream_bytes &&
+                            res_bytes <= stream_bytes - res_offset) {
+                            for (std::uint32_t i = 0U; i < header.resource_count; ++i) {
+                                progpu_native_scene_resource entry{};
+                                std::memcpy(
+                                    &entry,
+                                    base_bytes + static_cast<std::size_t>(
+                                        res_offset + static_cast<std::uint64_t>(i) * res_stride),
+                                    sizeof(entry));
+                                if (entry.kind == PROGPU_NATIVE_SCENE_RESOURCE_HIT_TEST_INDEX) {
+                                    hit_tests = append_content_hash64(
+                                        hit_tests, &entry.kind, sizeof(entry.kind));
+                                    hit_tests = append_content_hash64(
+                                        hit_tests, &entry.flags, sizeof(entry.flags));
+                                    hit_tests = append_content_hash64(
+                                        hit_tests, &entry.resource_id, sizeof(entry.resource_id));
+                                    hit_tests = append_content_hash64(
+                                        hit_tests, &entry.generation, sizeof(entry.generation));
+                                    hit_tests = append_content_hash64(
+                                        hit_tests, &entry.payload_size, sizeof(entry.payload_size));
+                                    hit_tests = append_content_hash64(
+                                        hit_tests,
+                                        &entry.auxiliary_size,
+                                        sizeof(entry.auxiliary_size));
+                                }
+                            }
+                        }
+                        auto owner_seed = append_content_hash64(
+                            fnv_offset, &header.scene_id, sizeof(header.scene_id));
+                        if (engine->semantic_resource_scope != 0U) {
+                            owner_seed = append_content_hash64(
+                                owner_seed,
+                                &engine->semantic_resource_scope,
+                                sizeof(engine->semantic_resource_scope));
+                        }
+                        const auto ht_hash = append_content_hash64(
+                            append_content_hash64(
+                                owner_seed ^ 0x08U, &fnv_offset, sizeof(fnv_offset)),
+                            &hit_tests,
+                            sizeof(hit_tests));
+                        fast_hashes.hit_test = ht_hash == 0U ? 1U : ht_hash;
+                    }
                     engine->semantic_scene_id = header.scene_id;
                     engine->semantic_scene_generation = header.generation;
                     engine->semantic_scene_hash = base;

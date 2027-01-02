@@ -20,6 +20,8 @@ pub const LAYER_EFFECT_MAX_KERNEL_SIDE: u32 = 5;
 pub const LAYER_EFFECT_MAX_LIGHTS: usize = 8;
 /// Maximum extra image inputs for a custom WGSL effect program.
 pub const LAYER_EFFECT_MAX_PROGRAM_IMAGES: u32 = 8;
+/// Optional filtering linear sampler binding index for custom WGSL effect programs.
+pub const LAYER_EFFECT_PROGRAM_LINEAR_SAMPLER_BINDING: u32 = 11;
 
 /// Input/output views and dimensions for a layer effect pass.
 pub struct LayerEffectTarget<'a> {
@@ -215,6 +217,15 @@ pub struct NativeLayerEffectProgram {
     pass: wgpu::Buffer,
     uniform_size: u32,
     image_count: u32,
+    uses_linear_sampler: bool,
+}
+
+impl NativeLayerEffectProgram {
+    /// Returns whether this program binds a filtering linear sampler at `@group(0) @binding(11)`.
+    #[must_use]
+    pub const fn uses_linear_sampler(&self) -> bool {
+        self.uses_linear_sampler
+    }
 }
 
 /// Device-owned GPU executor for all six built-in split layer effects and custom WGSL programs.
@@ -228,6 +239,7 @@ pub struct NativeLayerEffects {
     uniforms: wgpu::Buffer,
     _empty_texture: wgpu::Texture,
     empty_view: wgpu::TextureView,
+    linear_sampler: wgpu::Sampler,
 }
 
 impl NativeLayerEffects {
@@ -255,8 +267,8 @@ impl NativeLayerEffects {
             label: Some("ProGPU native layer effects layout"),
             entries: &[
                 uniform_entry(0, BLOCK_BYTES),
-                texture_entry(1),
-                texture_entry(2),
+                texture_entry(1, false),
+                texture_entry(2, false),
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -286,6 +298,16 @@ impl NativeLayerEffects {
             texture_binding_view_dimension: None,
         });
         let empty_view = empty_texture.create_view(&Default::default());
+        let linear_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("ProGPU layer effect program linear sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            ..Default::default()
+        });
         Self {
             device: device.clone(),
             queue: queue.clone(),
@@ -296,6 +318,7 @@ impl NativeLayerEffects {
             uniforms,
             _empty_texture: empty_texture,
             empty_view,
+            linear_sampler,
         }
     }
 
@@ -547,6 +570,18 @@ impl NativeLayerEffects {
         uniform_size: u32,
         image_count: u32,
     ) -> Result<NativeLayerEffectProgram, Error> {
+        self.create_program_with_sampler(wgsl, uniform_size, image_count, false)
+    }
+
+    /// Compiles a custom WGSL layer-effect program (`vs_main` / `fs_main`), optionally exposing
+    /// filterable texture bindings and a linear clamp sampler at `@group(0) @binding(11)`.
+    pub fn create_program_with_sampler(
+        &self,
+        wgsl: &str,
+        uniform_size: u32,
+        image_count: u32,
+        uses_linear_sampler: bool,
+    ) -> Result<NativeLayerEffectProgram, Error> {
         if wgsl.is_empty()
             || uniform_size == 0
             || !uniform_size.is_multiple_of(16)
@@ -561,11 +596,17 @@ impl NativeLayerEffects {
                 label: Some("ProGPU layer effect program"),
                 source: wgpu::ShaderSource::Wgsl(wgsl.into()),
             });
-        let mut entries = Vec::with_capacity(3 + image_count as usize);
+        let mut entries =
+            Vec::with_capacity(3 + image_count as usize + usize::from(uses_linear_sampler));
         entries.push(uniform_entry(0, u64::from(uniform_size)));
         entries.push(uniform_entry(1, 16));
         for tex in 0..=image_count {
-            entries.push(texture_entry(2 + tex));
+            entries.push(texture_entry(2 + tex, uses_linear_sampler));
+        }
+        if uses_linear_sampler {
+            entries.push(linear_sampler_entry(
+                LAYER_EFFECT_PROGRAM_LINEAR_SAMPLER_BINDING,
+            ));
         }
         let layout = self
             .device
@@ -628,6 +669,7 @@ impl NativeLayerEffects {
             pass,
             uniform_size,
             image_count,
+            uses_linear_sampler,
         })
     }
 
@@ -653,7 +695,8 @@ impl NativeLayerEffects {
         self.queue.write_buffer(&program.uniforms, 0, uniforms);
         self.queue
             .write_buffer(&program.pass, 0, bytemuck::bytes_of(&pass_block));
-        let mut entries = Vec::with_capacity(3 + image_views.len());
+        let mut entries =
+            Vec::with_capacity(3 + image_views.len() + usize::from(program.uses_linear_sampler));
         entries.push(wgpu::BindGroupEntry {
             binding: 0,
             resource: program.uniforms.as_entire_binding(),
@@ -670,6 +713,12 @@ impl NativeLayerEffects {
             entries.push(wgpu::BindGroupEntry {
                 binding: 3 + i as u32,
                 resource: wgpu::BindingResource::TextureView(view),
+            });
+        }
+        if program.uses_linear_sampler {
+            entries.push(wgpu::BindGroupEntry {
+                binding: LAYER_EFFECT_PROGRAM_LINEAR_SAMPLER_BINDING,
+                resource: wgpu::BindingResource::Sampler(&self.linear_sampler),
             });
         }
         self.submit_pass(
@@ -851,15 +900,24 @@ fn uniform_entry(binding: u32, size: u64) -> wgpu::BindGroupLayoutEntry {
     }
 }
 
-fn texture_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
+fn texture_entry(binding: u32, filterable: bool) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
         visibility: wgpu::ShaderStages::FRAGMENT,
         ty: wgpu::BindingType::Texture {
-            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+            sample_type: wgpu::TextureSampleType::Float { filterable },
             view_dimension: wgpu::TextureViewDimension::D2,
             multisampled: false,
         },
+        count: None,
+    }
+}
+
+fn linear_sampler_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
         count: None,
     }
 }

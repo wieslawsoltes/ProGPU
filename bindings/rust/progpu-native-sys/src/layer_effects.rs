@@ -151,6 +151,10 @@ const _: () = {
     assert!(core::mem::size_of::<progpu_native_layer_material_noise>() == 28);
 };
 
+pub const PROGPU_NATIVE_LAYER_EFFECT_PROGRAM_LINEAR_SAMPLER_BINDING: u32 = 11;
+pub const PROGPU_NATIVE_LAYER_EFFECT_PROGRAM_FLAG_NONE: u32 = 0;
+pub const PROGPU_NATIVE_LAYER_EFFECT_PROGRAM_FLAG_LINEAR_SAMPLER: u32 = 1 << 0;
+
 unsafe extern "C" {
     pub fn progpu_native_layer_effects_create(
         engine: *mut progpu_native_engine,
@@ -195,7 +199,18 @@ unsafe extern "C" {
         image_count: u32,
         program: *mut *mut progpu_native_layer_effect_program,
     ) -> progpu_native_status;
-    pub fn progpu_native_layer_effect_program_destroy(program: *mut progpu_native_layer_effect_program);
+    pub fn progpu_native_layer_effects_create_program_ex(
+        effects: *mut progpu_native_layer_effects,
+        wgsl: *const ::core::ffi::c_char,
+        wgsl_size: usize,
+        uniform_size: u32,
+        image_count: u32,
+        flags: u32,
+        program: *mut *mut progpu_native_layer_effect_program,
+    ) -> progpu_native_status;
+    pub fn progpu_native_layer_effect_program_destroy(
+        program: *mut progpu_native_layer_effect_program,
+    );
     pub fn progpu_native_layer_effects_run_program(
         effects: *mut progpu_native_layer_effects,
         program: *mut progpu_native_layer_effect_program,

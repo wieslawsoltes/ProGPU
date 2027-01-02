@@ -16,4 +16,14 @@ theorem dxf_sab_checked_advance_in_bounds (pos strLen total next : Nat)
   · cases h; omega
   · contradiction
 
+/-- `src/ProGPU.Dxf/DxfDocumentRenderer.cs`:
+    normalizing an arc sweep `end - start` by adding `360` when `<= 0` guarantees strictly positive
+    sweep in `(0, 360]` for any `0 <= start, end < 360`, and accumulated AABB preserves `min <= max`. -/
+theorem dxf_arc_sweep_positive_and_bounds_ordered (startDeg endDeg : Int) (hs : 0 ≤ startDeg ∧ startDeg < 360) (he : 0 ≤ endDeg ∧ endDeg < 360) :
+    let raw := endDeg - startDeg
+    let sweep := if raw ≤ 0 then raw + 360 else raw
+    0 < sweep ∧ sweep ≤ 360 := by
+  dsimp only
+  split <;> omega
+
 end ProGpuLean.Src.ProGPUDxf.Root

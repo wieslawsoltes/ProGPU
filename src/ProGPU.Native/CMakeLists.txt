@@ -146,6 +146,9 @@ set(PROGPU_NATIVE_HIT_TEST_SHADER
 set(PROGPU_NATIVE_HIT_TEST_READBACK_SHADER
     "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/HitTestReadback.wgsl"
     CACHE FILEPATH "Browser-native retained GPU hit-test readback shader source")
+set(PROGPU_NATIVE_SPATIAL_INDEX_SHADER
+    "${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Compute/Shaders/GpuSpatialIndex.wgsl"
+    CACHE FILEPATH "Shared ProGPU persistent spatial index compute shader source")
 set(PROGPU_NATIVE_UNICODE_NORMALIZATION_DATA
     "${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Text/UnicodeNormalizationData.bin"
     CACHE FILEPATH "Shared ProGPU Unicode normalization data")
@@ -262,6 +265,9 @@ if(NOT EXISTS "${PROGPU_NATIVE_HIT_TEST_SHADER}")
 endif()
 if(NOT EXISTS "${PROGPU_NATIVE_HIT_TEST_READBACK_SHADER}")
     message(FATAL_ERROR "The native HitTestReadback.wgsl source is missing")
+endif()
+if(NOT EXISTS "${PROGPU_NATIVE_SPATIAL_INDEX_SHADER}")
+    message(FATAL_ERROR "The shared ProGPU GpuSpatialIndex.wgsl source is missing")
 endif()
 if(NOT EXISTS "${PROGPU_NATIVE_UNICODE_NORMALIZATION_DATA}")
     message(FATAL_ERROR "The shared ProGPU Unicode normalization data is missing")
@@ -1168,6 +1174,81 @@ add_custom_command(
         "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
     COMMENT "Embedding the native fragment group-effect raster fallback shader"
     VERBATIM)
+set(generated_spatial_index_shader
+    "${generated_directory}/GpuSpatialIndexWgsl.generated.hpp")
+add_custom_command(
+    OUTPUT "${generated_spatial_index_shader}"
+    COMMAND "${CMAKE_COMMAND}"
+        "-DINPUT=${PROGPU_NATIVE_SPATIAL_INDEX_SHADER}"
+        "-DOUTPUT=${generated_spatial_index_shader}"
+        "-DSYMBOL=gpu_spatial_index_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    DEPENDS
+        "${PROGPU_NATIVE_SPATIAL_INDEX_SHADER}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    COMMENT "Embedding the shared ProGPU GpuSpatialIndex.wgsl shader"
+    VERBATIM)
+set(generated_native_effect_graph_dual_kawase_shader
+    "${generated_directory}/NativeEffectGraphDualKawaseWgsl.generated.hpp")
+add_custom_command(
+    OUTPUT "${generated_native_effect_graph_dual_kawase_shader}"
+    COMMAND "${CMAKE_COMMAND}"
+        "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeEffectGraphDualKawase.wgsl"
+        "-DOUTPUT=${generated_native_effect_graph_dual_kawase_shader}"
+        "-DSYMBOL=native_effect_graph_dual_kawase_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeEffectGraphDualKawase.wgsl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    COMMENT "Embedding the native unified effect graph Dual-Kawase shader"
+    VERBATIM)
+set(generated_native_effect_graph_acrylic_mica_shader
+    "${generated_directory}/NativeEffectGraphAcrylicMicaWgsl.generated.hpp")
+add_custom_command(
+    OUTPUT "${generated_native_effect_graph_acrylic_mica_shader}"
+    COMMAND "${CMAKE_COMMAND}"
+        "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeEffectGraphAcrylicMica.wgsl"
+        "-DOUTPUT=${generated_native_effect_graph_acrylic_mica_shader}"
+        "-DSYMBOL=native_effect_graph_acrylic_mica_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeEffectGraphAcrylicMica.wgsl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    COMMENT "Embedding the native unified effect graph Acrylic/Mica shader"
+    VERBATIM)
+set(generated_native_effect_graph_liquid_glass_shader
+    "${generated_directory}/NativeEffectGraphLiquidGlassWgsl.generated.hpp")
+add_custom_command(
+    OUTPUT "${generated_native_effect_graph_liquid_glass_shader}"
+    COMMAND "${CMAKE_COMMAND}"
+        "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeEffectGraphLiquidGlass.wgsl"
+        "-DOUTPUT=${generated_native_effect_graph_liquid_glass_shader}"
+        "-DSYMBOL=native_effect_graph_liquid_glass_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeEffectGraphLiquidGlass.wgsl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    COMMENT "Embedding the native unified effect graph Liquid Glass shader"
+    VERBATIM)
+set(generated_native_effect_graph_transition_shader
+    "${generated_directory}/NativeEffectGraphTransitionWgsl.generated.hpp")
+add_custom_command(
+    OUTPUT "${generated_native_effect_graph_transition_shader}"
+    COMMAND "${CMAKE_COMMAND}"
+        "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeEffectGraphTransition.wgsl"
+        "-DOUTPUT=${generated_native_effect_graph_transition_shader}"
+        "-DSYMBOL=native_effect_graph_transition_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeEffectGraphTransition.wgsl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    COMMENT "Embedding the native unified effect graph transition shader"
+    VERBATIM)
 
 # All renderer variants include the same generated headers. Model generation
 # as one target so multi-config generators cannot race two custom commands
@@ -1203,6 +1284,7 @@ add_custom_target(progpu_native_generated_shaders
         "${generated_native_3d_shader}"
         "${generated_hit_test_shader}"
         "${generated_hit_test_readback_shader}"
+        "${generated_spatial_index_shader}"
         "${generated_native_solid_box_shader}"
         "${generated_native_stroke_shader}"
         "${generated_native_monotone_area_shader}"
@@ -1224,6 +1306,10 @@ add_custom_target(progpu_native_generated_shaders
         "${generated_native_layer_effect_lighting_shader}"
         "${generated_native_layer_effect_factor_multiply_shader}"
         "${generated_native_layer_effect_material_noise_shader}"
+        "${generated_native_effect_graph_dual_kawase_shader}"
+        "${generated_native_effect_graph_acrylic_mica_shader}"
+        "${generated_native_effect_graph_liquid_glass_shader}"
+        "${generated_native_effect_graph_transition_shader}"
         "${generated_native_hdr_composite_shader}"
         "${generated_native_fsr_reactive_mask_shader}"
         "${generated_native_color_vision_post_process_shader}"
@@ -1237,6 +1323,8 @@ set(PROGPU_NATIVE_BACKEND_SOURCES
     src/Geometry/progpu_native_path_measure_abi.cpp
     src/Backend/progpu_native_advanced_blend_execution.cpp
     src/Backend/progpu_native_layer_effects.cpp
+    src/Backend/progpu_native_effect_graph.cpp
+    src/Backend/progpu_native_external_texture.cpp
     src/Backend/progpu_native_backdrop_execution.cpp
     src/Backend/progpu_native.cpp
     src/Backend/progpu_native_pipeline_record.cpp
@@ -1296,7 +1384,8 @@ set(PROGPU_NATIVE_BACKEND_SOURCES
     src/Backend/progpu_native_dx12.cpp
     src/Backend/progpu_native_rhi_interop.cpp
     src/HitTesting/progpu_native_hit_testing_execution.cpp
-    src/HitTesting/progpu_native_hit_testing_execution.hpp)
+    src/HitTesting/progpu_native_hit_testing_execution.hpp
+    src/HitTesting/progpu_native_spatial_index.cpp)
 
 set(PROGPU_NATIVE_SCENE_SOURCES
     src/Scene/progpu_native_semantic_glyph_paint.cpp
@@ -1373,6 +1462,9 @@ set(PROGPU_NATIVE_RENDERER_SOURCES
     src/Text/Interop/progpu_native_document_flow_interop.cpp
     src/Text/Interop/progpu_native_edit_word_interop.cpp
     include/progpu_native.h
+    include/progpu_native_effect_graph.h
+    include/progpu_native_external_texture.h
+    include/progpu_native_spatial_index.h
     include/progpu_native_dx12.h
     include/progpu_native_rhi_interop.h
     include/progpu_native_mil.h)
@@ -1874,7 +1966,9 @@ add_library(progpu_native SHARED
     ${PROGPU_NATIVE_RENDERER_SOURCES})
 add_dependencies(progpu_native progpu_native_generated_shaders)
 target_compile_features(progpu_native PRIVATE cxx_std_20)
-target_compile_definitions(progpu_native PRIVATE PROGPU_NATIVE_BUILD=1)
+target_compile_definitions(progpu_native PRIVATE
+    PROGPU_NATIVE_BUILD=1
+    PROGPU_NATIVE_EXTERNAL_TEXTURE_WITH_ENGINE=1)
 target_include_directories(progpu_native
     PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"
     PRIVATE
@@ -1914,7 +2008,8 @@ if(NOT EMSCRIPTEN AND PROGPU_NATIVE_DAWN_WEBGPU_INCLUDE_DIR)
         PRIVATE cxx_std_20)
     target_compile_definitions(progpu_native_dawn PRIVATE
         PROGPU_NATIVE_BUILD=1
-        PROGPU_NATIVE_DAWN_ABI=1)
+        PROGPU_NATIVE_DAWN_ABI=1
+        PROGPU_NATIVE_EXTERNAL_TEXTURE_WITH_ENGINE=1)
     target_include_directories(progpu_native_dawn
         PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"
         PRIVATE
@@ -2150,7 +2245,8 @@ if(EMSCRIPTEN)
         progpu_native_browser_renderer_objects PRIVATE
         PROGPU_NATIVE_BUILD=1
         PROGPU_NATIVE_DAWN_ABI=1
-        PROGPU_NATIVE_BROWSER=1)
+        PROGPU_NATIVE_BROWSER=1
+        PROGPU_NATIVE_EXTERNAL_TEXTURE_WITH_ENGINE=1)
     target_include_directories(
         progpu_native_browser_renderer_objects PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/include"
@@ -2189,7 +2285,8 @@ if(EMSCRIPTEN)
             PROGPU_NATIVE_BUILD=1
             PROGPU_NATIVE_DAWN_ABI=1
             PROGPU_NATIVE_BROWSER=1
-            PROGPU_NATIVE_BROWSER_BRIDGE=1)
+            PROGPU_NATIVE_BROWSER_BRIDGE=1
+            PROGPU_NATIVE_EXTERNAL_TEXTURE_WITH_ENGINE=1)
         target_include_directories(
             progpu_native_browser_bridge_objects PRIVATE
             "${CMAKE_CURRENT_SOURCE_DIR}/include"
@@ -2831,6 +2928,99 @@ if(BUILD_TESTING AND NOT EMSCRIPTEN)
     set_tests_properties(
         progpu_native_hit_testing_tests PROPERTIES TIMEOUT 60)
 
+    add_executable(progpu_native_spatial_index_tests
+        tests/progpu_native_spatial_index_tests.cpp
+        src/HitTesting/progpu_native_spatial_index.cpp)
+    add_dependencies(progpu_native_spatial_index_tests progpu_native_generated_shaders)
+    target_include_directories(progpu_native_spatial_index_tests PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/include"
+        "${generated_directory}")
+    target_compile_features(progpu_native_spatial_index_tests PRIVATE cxx_std_20)
+    target_compile_definitions(progpu_native_spatial_index_tests PRIVATE PROGPU_NATIVE_BUILD=1)
+    progpu_native_enable_warnings(progpu_native_spatial_index_tests)
+    progpu_native_enable_sanitizers(progpu_native_spatial_index_tests)
+    add_test(
+        NAME progpu_native_spatial_index_tests
+        COMMAND progpu_native_spatial_index_tests)
+    set_tests_properties(
+        progpu_native_spatial_index_tests PROPERTIES TIMEOUT 60)
+
+    add_executable(progpu_native_external_texture_tests
+        tests/progpu_native_external_texture_tests.cpp
+        src/Backend/progpu_native_external_texture.cpp
+        src/Backend/progpu_native_rhi.cpp
+        src/Backend/progpu_native_dx12.cpp
+        src/Backend/progpu_native_rhi_interop.cpp)
+    target_compile_features(progpu_native_external_texture_tests PRIVATE cxx_std_20)
+    target_compile_definitions(progpu_native_external_texture_tests PRIVATE PROGPU_NATIVE_BUILD=1)
+    target_include_directories(progpu_native_external_texture_tests PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Backend")
+    progpu_native_enable_warnings(progpu_native_external_texture_tests)
+    progpu_native_enable_sanitizers(progpu_native_external_texture_tests)
+    add_test(
+        NAME progpu_native_external_texture_tests
+        COMMAND progpu_native_external_texture_tests)
+    set_tests_properties(
+        progpu_native_external_texture_tests PROPERTIES TIMEOUT 60)
+
+    add_executable(progpu_native_font_alias_and_group_tests
+        tests/progpu_native_font_alias_and_group_tests.cpp
+        src/Scene/progpu_native_scene.cpp
+        src/Scene/progpu_native_semantic_brush.cpp
+        src/Scene/progpu_native_semantic_color_glyph.cpp
+        src/Scene/progpu_native_semantic_text_style.cpp
+        src/Scene/progpu_native_semantic_state.cpp
+        src/Scene/progpu_native_semantic_group_pages.cpp)
+    target_compile_features(progpu_native_font_alias_and_group_tests PRIVATE cxx_std_20)
+    if(WIN32)
+        target_compile_definitions(progpu_native_font_alias_and_group_tests PRIVATE
+            NOMINMAX WIN32_LEAN_AND_MEAN)
+    endif()
+    target_include_directories(progpu_native_font_alias_and_group_tests PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/include"
+        ${PROGPU_NATIVE_INTERNAL_INCLUDE_DIRECTORIES})
+    target_link_libraries(progpu_native_font_alias_and_group_tests PRIVATE
+        progpu_native_scene_builder
+        progpu_native_text)
+    progpu_native_enable_warnings(progpu_native_font_alias_and_group_tests)
+    progpu_native_enable_sanitizers(progpu_native_font_alias_and_group_tests)
+    add_test(
+        NAME progpu_native_font_alias_and_group_tests
+        COMMAND progpu_native_font_alias_and_group_tests)
+    set_tests_properties(
+        progpu_native_font_alias_and_group_tests PROPERTIES TIMEOUT 60)
+
+    if(TARGET progpu_native_dawn)
+        add_executable(progpu_native_effect_graph_tests
+            tests/progpu_native_effect_graph_tests.cpp)
+        target_compile_features(progpu_native_effect_graph_tests PRIVATE cxx_std_20)
+        target_include_directories(progpu_native_effect_graph_tests PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/include")
+        target_link_libraries(progpu_native_effect_graph_tests PRIVATE progpu_native_dawn)
+        progpu_native_enable_warnings(progpu_native_effect_graph_tests)
+        progpu_native_enable_sanitizers(progpu_native_effect_graph_tests)
+        add_test(
+            NAME progpu_native_effect_graph_tests
+            COMMAND progpu_native_effect_graph_tests)
+        set_tests_properties(
+            progpu_native_effect_graph_tests PROPERTIES TIMEOUT 60)
+    elseif(TARGET progpu_native)
+        add_executable(progpu_native_effect_graph_tests
+            tests/progpu_native_effect_graph_tests.cpp)
+        target_compile_features(progpu_native_effect_graph_tests PRIVATE cxx_std_20)
+        target_include_directories(progpu_native_effect_graph_tests PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/include")
+        target_link_libraries(progpu_native_effect_graph_tests PRIVATE progpu_native)
+        progpu_native_enable_warnings(progpu_native_effect_graph_tests)
+        progpu_native_enable_sanitizers(progpu_native_effect_graph_tests)
+        add_test(
+            NAME progpu_native_effect_graph_tests
+            COMMAND progpu_native_effect_graph_tests)
+        set_tests_properties(
+            progpu_native_effect_graph_tests PROPERTIES TIMEOUT 60)
+    endif()
+
     add_executable(progpu_native_text_tests
         tests/progpu_native_text_tests.cpp)
     target_link_libraries(progpu_native_text_tests PRIVATE
@@ -3402,6 +3592,9 @@ if(NOT EMSCRIPTEN)
         ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
     install(FILES
         include/progpu_native.h
+        include/progpu_native_effect_graph.h
+        include/progpu_native_external_texture.h
+        include/progpu_native_spatial_index.h
         include/progpu_native_com.hpp
         include/progpu_native_direct2d_adapters.hpp
         include/progpu_native_direct2d_compat.hpp

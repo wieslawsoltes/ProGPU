@@ -33,7 +33,8 @@ public sealed unsafe class SceneRingAndEventRingTests
         Assert.Equal(8, sizeof(FerroHostChildOrder));
         Assert.Equal(120, sizeof(FerroHostUiQuad));
         Assert.Equal(120, sizeof(ProGpuUiQuad));
-        Assert.Equal(8 + 76 * sizeof(nint), sizeof(FerroHostApi));
+        Assert.Equal(96, sizeof(FerroHostExternalTextureDesc));
+        Assert.Equal(8 + 80 * sizeof(nint), sizeof(FerroHostApi));
     }
 
     [Fact]
@@ -354,5 +355,194 @@ public sealed unsafe class SceneRingAndEventRingTests
         BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(12, 4), (uint)totalBytes);
         MemoryMarshal.AsBytes(records).CopyTo(buf.AsSpan(16));
         return buf;
+    }
+
+    [Fact]
+    public void TargetHitTestRect_WasmSignatureAndEnumDiscriminantsMatchHostCApiV15()
+    {
+        Assert.Equal(0u, (uint)FerroHostHitTestRectMode.Window);
+        Assert.Equal(1u, (uint)FerroHostHitTestRectMode.Crossing);
+
+        System.Type? wasmSigs = typeof(FerroHostNative).GetNestedType(
+            "WasmInteropSignatures",
+            System.Reflection.BindingFlags.NonPublic);
+        Assert.NotNull(wasmSigs);
+
+        System.Reflection.MethodInfo? sig = wasmSigs!.GetMethod(
+            "Sig_ILFFFFIIII",
+            System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+        Assert.NotNull(sig);
+
+        var dllImport = (DllImportAttribute?)System.Attribute.GetCustomAttribute(sig!, typeof(DllImportAttribute));
+        Assert.NotNull(dllImport);
+        Assert.Equal("ferro_host_target_hit_test_rect", dllImport!.EntryPoint);
+        Assert.Equal(typeof(int), sig!.ReturnType);
+
+        System.Reflection.ParameterInfo[] parms = sig.GetParameters();
+        Assert.Equal(9, parms.Length);
+        Assert.Equal(typeof(ulong), parms[0].ParameterType);
+        Assert.Equal(typeof(float), parms[1].ParameterType);
+        Assert.Equal(typeof(float), parms[2].ParameterType);
+        Assert.Equal(typeof(float), parms[3].ParameterType);
+        Assert.Equal(typeof(float), parms[4].ParameterType);
+        Assert.Equal(typeof(uint), parms[5].ParameterType);
+        Assert.Equal(typeof(void*), parms[6].ParameterType);
+        Assert.Equal(typeof(uint), parms[7].ParameterType);
+        Assert.Equal(typeof(uint*), parms[8].ParameterType);
+
+        Assert.NotNull(typeof(FerroHostNative).GetMethod(nameof(FerroHostNative.TargetHitTestRect)));
+    }
+
+    [ThreadStatic]
+    private static HitTestRectStubCapture s_hitTestCapture;
+
+    private struct HitTestRectStubCapture
+    {
+        public ulong Target;
+        public float X;
+        public float Y;
+        public float Width;
+        public float Height;
+        public uint Mode;
+        public bool HadNullBuffer;
+        public uint Capacity;
+        public int ReturnStatus;
+        public uint SimulatedTotal;
+        public uint ReleasedCount;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void StubReleaseAny(ulong handle)
+    {
+        _ = handle;
+        s_hitTestCapture.ReleasedCount++;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int StubTargetHitTestRect(
+        ulong target,
+        float x,
+        float y,
+        float width,
+        float height,
+        uint mode,
+        FerroHostHitResult* outHits,
+        uint capacity,
+        uint* outTotal)
+    {
+        s_hitTestCapture.Target = target;
+        s_hitTestCapture.X = x;
+        s_hitTestCapture.Y = y;
+        s_hitTestCapture.Width = width;
+        s_hitTestCapture.Height = height;
+        s_hitTestCapture.Mode = mode;
+        s_hitTestCapture.HadNullBuffer = outHits == null;
+        s_hitTestCapture.Capacity = capacity;
+
+        if (s_hitTestCapture.ReturnStatus != (int)FerroHostStatus.Ok)
+        {
+            return s_hitTestCapture.ReturnStatus;
+        }
+
+        uint total = s_hitTestCapture.SimulatedTotal;
+        if (outTotal != null)
+        {
+            *outTotal = total;
+        }
+
+        if (outHits != null)
+        {
+            uint toWrite = total < capacity ? total : capacity;
+            for (uint i = 0; i < toWrite; i++)
+            {
+                outHits[i] = new FerroHostHitResult
+                {
+                    VisualId = 100u + i,
+                    UserTag = 0xABCD_0000UL | i,
+                    LocalX = x + i,
+                    LocalY = y + i,
+                };
+            }
+        }
+
+        return (int)FerroHostStatus.Ok;
+    }
+
+    [Fact]
+    public void FerroRenderTarget_HitTestRect_DispatchesValidatesAndHandlesLegacyAbi()
+    {
+        s_hitTestCapture = new HitTestRectStubCapture
+        {
+            ReturnStatus = (int)FerroHostStatus.Ok,
+            SimulatedTotal = 3u,
+        };
+
+        FerroHostApi api = default;
+        api.AbiVersion = FerroHostConstants.AbiVersion;
+        api.StructSize = (uint)sizeof(FerroHostApi);
+        api.ReleaseAny = &StubReleaseAny;
+        api.TargetHitTestRect = &StubTargetHitTestRect;
+
+        using (var target = new FerroRenderTarget(&api, 0x0042UL))
+        {
+            Assert.True(target.SupportsHitTestRect);
+
+            // Truncated buffer call (capacity 2 < total 3) in Window mode
+            Span<FerroHostHitResult> hits = stackalloc FerroHostHitResult[2];
+            int total = target.HitTestRect(10f, 20f, 150f, 80f, hits);
+            Assert.Equal(3, total);
+            Assert.Equal(0x0042UL, s_hitTestCapture.Target);
+            Assert.Equal(10f, s_hitTestCapture.X);
+            Assert.Equal(20f, s_hitTestCapture.Y);
+            Assert.Equal(150f, s_hitTestCapture.Width);
+            Assert.Equal(80f, s_hitTestCapture.Height);
+            Assert.Equal((uint)FerroHostHitTestRectMode.Window, s_hitTestCapture.Mode);
+            Assert.False(s_hitTestCapture.HadNullBuffer);
+            Assert.Equal(2u, s_hitTestCapture.Capacity);
+            Assert.Equal(100u, hits[0].VisualId);
+            Assert.Equal(0xABCD_0000UL, hits[0].UserTag);
+            Assert.Equal(101u, hits[1].VisualId);
+
+            // Empty buffer count-only query in Crossing mode
+            Assert.True(target.TryHitTestRect(
+                0f, 0f, 0f, 0f, Span<FerroHostHitResult>.Empty, out int emptyTotal, FerroHostHitTestRectMode.Crossing));
+            Assert.Equal(3, emptyTotal);
+            Assert.Equal((uint)FerroHostHitTestRectMode.Crossing, s_hitTestCapture.Mode);
+            Assert.True(s_hitTestCapture.HadNullBuffer);
+            Assert.Equal(0u, s_hitTestCapture.Capacity);
+
+            // Native Unsupported returns false cleanly in TryHitTestRect
+            s_hitTestCapture.ReturnStatus = (int)FerroHostStatus.Unsupported;
+            Assert.False(target.TryHitTestRect(0f, 0f, 10f, 10f, hits, out int unsupTotal));
+            Assert.Equal(0, unsupTotal);
+            s_hitTestCapture.ReturnStatus = (int)FerroHostStatus.Ok;
+
+            // Argument validation rejects non-finite coordinates, negative dimensions, and invalid modes
+            Assert.Throws<ArgumentOutOfRangeException>(() => target.HitTestRect(float.NaN, 0f, 10f, 10f, Span<FerroHostHitResult>.Empty));
+            Assert.Throws<ArgumentOutOfRangeException>(() => target.HitTestRect(0f, float.PositiveInfinity, 10f, 10f, Span<FerroHostHitResult>.Empty));
+            Assert.Throws<ArgumentOutOfRangeException>(() => target.HitTestRect(0f, 0f, -1f, 10f, Span<FerroHostHitResult>.Empty));
+            Assert.Throws<ArgumentOutOfRangeException>(() => target.HitTestRect(0f, 0f, 10f, -0.5f, Span<FerroHostHitResult>.Empty));
+            Assert.Throws<ArgumentOutOfRangeException>(() => target.HitTestRect(0f, 0f, float.NaN, 10f, Span<FerroHostHitResult>.Empty));
+            Assert.Throws<ArgumentOutOfRangeException>(() => target.HitTestRect(0f, 0f, 10f, float.NegativeInfinity, Span<FerroHostHitResult>.Empty));
+            Assert.Throws<ArgumentOutOfRangeException>(() => target.HitTestRect(0f, 0f, 10f, 10f, Span<FerroHostHitResult>.Empty, (FerroHostHitTestRectMode)2));
+        }
+        Assert.Equal(1u, s_hitTestCapture.ReleasedCount);
+
+        // Disposed target throws ObjectDisposedException
+        var disposedTarget = new FerroRenderTarget(&api, 0x0043UL);
+        disposedTarget.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => disposedTarget.HitTestRect(0f, 0f, 10f, 10f, Span<FerroHostHitResult>.Empty));
+
+        // Legacy v1.4 table (76 slots) degrades gracefully
+        FerroHostApi legacyApi = api;
+        legacyApi.StructSize = (uint)(8 + 76 * sizeof(nint));
+        using (var legacyTarget = new FerroRenderTarget(&legacyApi, 0x0044UL))
+        {
+            Assert.False(legacyTarget.SupportsHitTestRect);
+            Assert.False(legacyTarget.TryHitTestRect(0f, 0f, 10f, 10f, Span<FerroHostHitResult>.Empty, out int legacyTotal));
+            Assert.Equal(0, legacyTotal);
+            var ex = Assert.Throws<FerroHostException>(() => legacyTarget.HitTestRect(0f, 0f, 10f, 10f, Span<FerroHostHitResult>.Empty));
+            Assert.Equal(FerroHostStatus.Unsupported, ex.Status);
+        }
     }
 }

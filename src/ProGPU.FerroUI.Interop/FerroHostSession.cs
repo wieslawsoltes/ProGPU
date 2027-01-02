@@ -772,7 +772,7 @@ public sealed unsafe class FerroWindow : FerroHostHandleBase
 /// <summary>
 /// High-level wrapper around a native multi-backend renderer (Vello, Skia, Direct2D, Quartz, ProGPU, ProGPU.Rust).
 /// </summary>
-public sealed unsafe class FerroRenderer : FerroHostHandleBase
+public sealed unsafe class FerroRenderer : FerroHostHandleBase, IFerroExternalTextureHost
 {
     private FerroRenderer(FerroHostApi* api, ulong handle) : base(api, handle)
     {
@@ -914,6 +914,152 @@ public sealed unsafe class FerroRenderer : FerroHostHandleBase
                 "Loaded ferroui_host_capi predates bitmap_update_rgba (slot 75).");
         }
     }
+
+    /// <summary>
+    /// Returns <see langword="true"/> when the loaded native <c>ferroui_host_capi</c> supports
+    /// Host C ABI v1.5 zero-copy external texture import, lease update, and release (slots 77..79).
+    /// </summary>
+    public bool SupportsExternalTextures
+        => FerroHostLibraryLoader.TryResolveExternalTextureFunctions(Api, out _, out _, out _);
+
+    /// <summary>
+    /// Attempts to import a native external GPU texture directly into the host renderer with zero CPU readback.
+    /// Returns <see langword="false"/> cleanly if the loaded <c>ferroui_host_capi</c> predates v1.5 or
+    /// returns <see cref="FerroHostStatus.Unsupported"/>.
+    /// </summary>
+    public bool TryImportExternalTexture(in FerroHostExternalTextureDesc desc, out ulong bitmapHandle)
+    {
+        bitmapHandle = FerroHostConstants.HandleNull;
+        if (!FerroHostLibraryLoader.TryResolveExternalTextureFunctions(Api, out var importFn, out _, out _))
+        {
+            return false;
+        }
+
+        FerroHostExternalTextureDesc copy = desc;
+        if (copy.StructSize == 0)
+        {
+            copy.StructSize = FerroHostExternalTextureDesc.ExpectedStructSize;
+        }
+
+        ulong rendererHandle = Handle;
+        ulong handle = FerroHostConstants.HandleNull;
+        var status = (FerroHostStatus)importFn(rendererHandle, &copy, &handle);
+        if (status == FerroHostStatus.Unsupported)
+        {
+            return false;
+        }
+
+        FerroHostLibraryLoader.ThrowIfFailed(status, Api, "external_texture_import");
+        if (handle == FerroHostConstants.HandleNull)
+        {
+            throw new FerroHostException(
+                FerroHostStatus.BackendError,
+                "external_texture_import",
+                "Native external_texture_import returned Ok with a null bitmap handle.");
+        }
+
+        bitmapHandle = handle;
+        return true;
+    }
+
+    /// <summary>Imports a native external GPU texture into the host renderer with zero CPU readback.</summary>
+    public ulong ImportExternalTexture(in FerroHostExternalTextureDesc desc)
+    {
+        if (!TryImportExternalTexture(desc, out ulong bitmapHandle))
+        {
+            throw new FerroHostException(
+                FerroHostStatus.Unsupported,
+                "external_texture_import",
+                "Loaded ferroui_host_capi predates external_texture_import (v1.5, slot 77).");
+        }
+        return bitmapHandle;
+    }
+
+    /// <summary>
+    /// Updates an existing zero-copy external texture bitmap handle in place with a new native frame/fence lease.
+    /// Returns <see langword="false"/> cleanly if the loaded <c>ferroui_host_capi</c> predates v1.5 or
+    /// returns <see cref="FerroHostStatus.Unsupported"/>.
+    /// </summary>
+    public bool TryUpdateExternalTextureLease(ulong bitmapHandle, in FerroHostExternalTextureDesc desc)
+    {
+        if (bitmapHandle == FerroHostConstants.HandleNull)
+        {
+            throw new ArgumentException("External texture bitmap handle must not be null (0).", nameof(bitmapHandle));
+        }
+
+        if (!FerroHostLibraryLoader.TryResolveExternalTextureFunctions(Api, out _, out var updateFn, out _))
+        {
+            return false;
+        }
+
+        FerroHostExternalTextureDesc copy = desc;
+        if (copy.StructSize == 0)
+        {
+            copy.StructSize = FerroHostExternalTextureDesc.ExpectedStructSize;
+        }
+
+        var status = (FerroHostStatus)updateFn(Handle, bitmapHandle, &copy);
+        if (status == FerroHostStatus.Unsupported)
+        {
+            return false;
+        }
+
+        FerroHostLibraryLoader.ThrowIfFailed(status, Api, "external_texture_update_lease");
+        return true;
+    }
+
+    /// <summary>Updates an existing zero-copy external texture bitmap handle in place with a new frame lease.</summary>
+    public void UpdateExternalTextureLease(ulong bitmapHandle, in FerroHostExternalTextureDesc desc)
+    {
+        if (!TryUpdateExternalTextureLease(bitmapHandle, desc))
+        {
+            throw new FerroHostException(
+                FerroHostStatus.Unsupported,
+                "external_texture_update_lease",
+                "Loaded ferroui_host_capi predates external_texture_update_lease (v1.5, slot 78).");
+        }
+    }
+
+    /// <summary>
+    /// Releases an imported external texture bitmap handle on the host renderer.
+    /// Safe to call with a null handle (no-op). Falls back to <c>release_any</c> if v1.5 release returns Unsupported.
+    /// </summary>
+    public bool TryReleaseExternalTexture(ulong bitmapHandle)
+    {
+        if (bitmapHandle == FerroHostConstants.HandleNull)
+        {
+            return true;
+        }
+
+        if (IsDisposed)
+        {
+            if (Api != null && Api->ReleaseAny != null)
+            {
+                Api->ReleaseAny(bitmapHandle);
+            }
+            return true;
+        }
+
+        if (FerroHostLibraryLoader.TryResolveExternalTextureFunctions(Api, out _, out _, out var releaseFn))
+        {
+            var status = (FerroHostStatus)releaseFn(Handle, bitmapHandle);
+            if (status == FerroHostStatus.Ok)
+            {
+                return true;
+            }
+            if (status != FerroHostStatus.Unsupported)
+            {
+                FerroHostLibraryLoader.ThrowIfFailed(status, Api, "external_texture_release");
+            }
+        }
+
+        Api->ReleaseAny(bitmapHandle);
+        return true;
+    }
+
+    /// <summary>Releases an imported external texture bitmap handle on the host renderer.</summary>
+    public void ReleaseExternalTexture(ulong bitmapHandle)
+        => _ = TryReleaseExternalTexture(bitmapHandle);
 
     public FerroBitmap DecodeBitmap(ReadOnlySpan<byte> encodedBytes)
     {
@@ -1483,6 +1629,116 @@ public sealed unsafe class FerroRenderTarget : FerroHostHandleBase
 
         FerroHostLibraryLoader.ThrowIfFailed(status, Api, "target_hit_test_point");
         return (int)count;
+    }
+
+    /// <summary>
+    /// Returns <see langword="true"/> when the loaded native <c>ferroui_host_capi</c> supports
+    /// marquee rectangle hit-testing (<c>target_hit_test_rect</c>, Host C ABI v1.5 slot 80).
+    /// </summary>
+    public bool SupportsHitTestRect => FerroHostLibraryLoader.HasHitTestRectSlot(Api);
+
+    /// <summary>
+    /// Attempts native front-to-back marquee rectangle hit-testing in logical coordinates,
+    /// writing up to <paramref name="buffer"/>.Length matches with zero heap allocations and setting
+    /// <paramref name="totalMatches"/> to the total number of matching visuals.
+    /// Returns <see langword="false"/> cleanly if the loaded host library predates slot 80 or returns
+    /// <see cref="FerroHostStatus.Unsupported"/>.
+    /// </summary>
+    public bool TryHitTestRect(
+        float x,
+        float y,
+        float width,
+        float height,
+        Span<FerroHostHitResult> buffer,
+        out int totalMatches,
+        FerroHostHitTestRectMode mode = FerroHostHitTestRectMode.Window)
+    {
+        ValidateHitTestRectArgs(x, y, width, height, mode);
+        ulong h = Handle;
+        if (!FerroHostLibraryLoader.HasHitTestRectSlot(Api))
+        {
+            totalMatches = 0;
+            return false;
+        }
+
+        uint total = 0;
+        FerroHostStatus status;
+        fixed (FerroHostHitResult* ptr = buffer)
+        {
+            status = (FerroHostStatus)Api->TargetHitTestRect(
+                h,
+                x,
+                y,
+                width,
+                height,
+                (uint)mode,
+                buffer.IsEmpty ? null : ptr,
+                (uint)buffer.Length,
+                &total);
+        }
+
+        if (status == FerroHostStatus.Unsupported)
+        {
+            totalMatches = 0;
+            return false;
+        }
+
+        FerroHostLibraryLoader.ThrowIfFailed(status, Api, "target_hit_test_rect");
+        totalMatches = checked((int)total);
+        return true;
+    }
+
+    /// <summary>
+    /// Performs native front-to-back marquee rectangle hit-testing in logical coordinates,
+    /// writing up to <paramref name="buffer"/>.Length matches with zero heap allocations and
+    /// returning the total number of matching visuals.
+    /// </summary>
+    public int HitTestRect(
+        float x,
+        float y,
+        float width,
+        float height,
+        Span<FerroHostHitResult> buffer,
+        FerroHostHitTestRectMode mode = FerroHostHitTestRectMode.Window)
+    {
+        if (!TryHitTestRect(x, y, width, height, buffer, out int totalMatches, mode))
+        {
+            throw new FerroHostException(
+                FerroHostStatus.Unsupported,
+                "target_hit_test_rect",
+                "Loaded ferroui_host_capi predates target_hit_test_rect (v1.5, slot 80).");
+        }
+
+        return totalMatches;
+    }
+
+    private static void ValidateHitTestRectArgs(
+        float x,
+        float y,
+        float width,
+        float height,
+        FerroHostHitTestRectMode mode)
+    {
+        if (!float.IsFinite(x))
+        {
+            throw new ArgumentOutOfRangeException(nameof(x), x, "Hit-test rectangle X must be finite.");
+        }
+        if (!float.IsFinite(y))
+        {
+            throw new ArgumentOutOfRangeException(nameof(y), y, "Hit-test rectangle Y must be finite.");
+        }
+        if (!float.IsFinite(width) || width < 0f)
+        {
+            throw new ArgumentOutOfRangeException(nameof(width), width, "Hit-test rectangle width must be finite and non-negative.");
+        }
+        if (!float.IsFinite(height) || height < 0f)
+        {
+            throw new ArgumentOutOfRangeException(nameof(height), height, "Hit-test rectangle height must be finite and non-negative.");
+        }
+        if (mode is not (FerroHostHitTestRectMode.Window or FerroHostHitTestRectMode.Crossing))
+        {
+            throw new ArgumentOutOfRangeException(nameof(mode), mode, "Hit-test rectangle mode must be Window (0) or Crossing (1).");
+        }
     }
 }
 

@@ -70,6 +70,7 @@ def shaderChunk3 : List ShaderCatalogEntry := [
   ⟨"src/ProGPU.Compute/Shaders/DropShadow.wgsl", false, .effectsFilters, 0, 256, 1, "ProGpuLean.Src.ProGPUCompute.ShadersPart02.drop_shadow_fixed_always_positive"⟩,
   ⟨"src/ProGPU.Compute/Shaders/GaussianBlurHorizontal.wgsl", false, .effectsFilters, 0, 256, 1, "ProGpuLean.Src.ProGPUCompute.ShadersPart01.gaussian_blur_recurrence_exact"⟩,
   ⟨"src/ProGPU.Compute/Shaders/GaussianBlurVertical.wgsl", false, .effectsFilters, 0, 256, 1, "ProGpuLean.Src.ProGPUCompute.ShadersPart01.gaussian_blur_recurrence_exact"⟩,
+  ⟨"src/ProGPU.Compute/Shaders/GpuSpatialIndex.wgsl", false, .vectorPath, 1, 64, 9, "ProGpuLean.Src.ProGPUCompute.SpatialIndex.compute_gpu_spatial_index_wgsl_bindings_and_workgroup"⟩,
   ⟨"src/ProGPU.Compute/Shaders/GroupDropShadowCompose.wgsl", false, .effectsFilters, 0, 256, 1, "ProGpuLean.Src.ProGPUCompute.ShadersPart01.pd_src_over_valid"⟩,
   ⟨"src/ProGPU.Compute/Shaders/ImageBlend.wgsl", false, .blendColor, 0, 256, 1, "ProGpuLean.Src.ProGPUCompute.ShadersPart01.pd_src_over_valid"⟩,
   ⟨"src/ProGPU.Compute/Shaders/ImageLighting.wgsl", false, .effectsFilters, 0, 256, 1, "ProGpuLean.Src.ProGPUCompute.ShadersPart03.image_lighting_fixed_always_safe"⟩

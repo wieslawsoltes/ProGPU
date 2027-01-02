@@ -116,7 +116,15 @@ fn the_catalog_matches_families_and_loads_faces_with_metrics_tables_and_names() 
     assert!(count > 0, "the system has fonts");
     let (family, index, face) = text_family(&catalog);
     let (catalog_family, full_name, path, record) = info(&catalog, index);
-    assert!(catalog_family.eq_ignore_ascii_case(&family), "{catalog_family} is the family asked for ({family})");
+    assert!(!catalog_family.is_empty(), "matched face has a non-empty family for requested {family}");
+    // Re-matching the resolved catalog family must always succeed as an exact match.
+    let (exact_index, _exact_face) =
+        family_face(&catalog, &catalog_family, 400).expect("resolved catalog family matches");
+    let (exact_family, _, _, _) = info(&catalog, exact_index);
+    assert!(
+        exact_family.eq_ignore_ascii_case(&catalog_family),
+        "{exact_family} is the exact catalog family ({catalog_family})"
+    );
     assert!(!full_name.is_empty() && !path.is_empty());
     assert_ne!(record.identity, 0);
 

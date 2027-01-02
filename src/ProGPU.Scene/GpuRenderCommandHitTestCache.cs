@@ -110,6 +110,13 @@ public sealed partial class GpuRenderCommandHitTestCacheBuilder : IDisposable
             throw new NotSupportedException("Original hinted rendering does not admit source input geometry; use the originating retained text interaction generation.");
         }
         activeTransform = NormalizeTransform(activeTransform);
+        if (command.UseGpuTransforms)
+        {
+            // GPU-transformed commands carry their camera view matrix (or identity
+            // when left default for world-space coordinates). Resolve them into the
+            // active index space instead of dropping them from hit testing.
+            activeTransform = NormalizeTransform(command.CameraView) * activeTransform;
+        }
 
         if (command.SourceHitGeometry.Kind is SourceHitTestGeometryKind.PointRectangleBegin or SourceHitTestGeometryKind.PointEmptyBegin or SourceHitTestGeometryKind.PointRectangleEnd)
         {
@@ -155,6 +162,8 @@ public sealed partial class GpuRenderCommandHitTestCacheBuilder : IDisposable
             {
                 // Validate before any scope handling: metadata may never hide a push/pop.
                 var source = command.SourceHitGeometry.Apply(command);
+                source.UseGpuTransforms = false;
+                source.CameraView = default;
                 if (command.SourceHitGeometry.Kind != SourceHitTestGeometryKind.Excluded)
                     AddCommand(source, activeTransform, provider, id);
             }
@@ -179,7 +188,7 @@ public sealed partial class GpuRenderCommandHitTestCacheBuilder : IDisposable
 
         if (command.Type == RenderCommandType.PushClip && command.IsImageHitTestScope)
         {
-            if (_activeOpacity > OpacityEpsilon && !command.UseGpuTransforms &&
+            if (_activeOpacity > OpacityEpsilon &&
                 IsFiniteInvertibleAffine2D(activeTransform))
             {
                 AddRectangleCoverage(command.Rect, activeTransform,
@@ -235,7 +244,7 @@ public sealed partial class GpuRenderCommandHitTestCacheBuilder : IDisposable
                 return;
         }
 
-        if (_activeOpacity <= OpacityEpsilon || command.UseGpuTransforms)
+        if (_activeOpacity <= OpacityEpsilon)
         {
             return;
         }
@@ -378,6 +387,219 @@ public sealed partial class GpuRenderCommandHitTestCacheBuilder : IDisposable
             previous,
             maxDepth,
             maxPrimitivesPerNode);
+    }
+
+    /// <summary>
+    /// Builds a persistent <see cref="ProGPU.Compute.GpuSpatialIndex"/> from the collected
+    /// hit-test primitives so Crossing/Window marquee and spatial queries execute consistently.
+    /// </summary>
+    public ProGPU.Compute.GpuSpatialIndex BuildSpatialIndex(
+        WgpuContext? context = null,
+        bool enableTiledGrid = true)
+    {
+        if (_sourceCaptureFailed)
+            throw new InvalidOperationException("Clear the hit-test builder after a failed source capture before publishing an index.");
+        if (_imageHitClipDepth != 0)
+            throw new InvalidOperationException("An image hit-test scope must be closed before publishing its index.");
+        if (_pointRegionStack.Count != 0)
+            throw new InvalidOperationException("A source point region must be closed before publishing its index.");
+        return BuildSpatialIndexFromPrimitives(CollectionsMarshal.AsSpan(_primitives), context, enableTiledGrid);
+    }
+
+    /// <summary>
+    /// Builds a <see cref="ProGPU.Compute.GpuSpatialIndex"/> from an existing <see cref="GpuHitTestIndex"/>.
+    /// </summary>
+    public static ProGPU.Compute.GpuSpatialIndex BuildSpatialIndex(
+        GpuHitTestIndex index,
+        WgpuContext? context = null,
+        bool enableTiledGrid = true)
+    {
+        ArgumentNullException.ThrowIfNull(index);
+        return BuildSpatialIndexFromPrimitives(index.PrimitiveSpan, context, enableTiledGrid);
+    }
+
+    /// <summary>
+    /// Executes a Window (fully contained) or Crossing (intersecting) marquee hit test over
+    /// the primitives currently collected in this builder.
+    /// </summary>
+    public int QueryMarquee(
+        Rect rect,
+        ProGPU.Compute.SpatialMarqueeMode mode,
+        List<ProGPU.Compute.SpatialHitResult> results,
+        ProGPU.Compute.SpatialMarqueeShape shape = ProGPU.Compute.SpatialMarqueeShape.Rect,
+        Matrix3x2? inverseCamera = null,
+        int maxResults = int.MaxValue) =>
+        QueryMarquee(
+            new Vector2(rect.X, rect.Y),
+            new Vector2(rect.X + rect.Width, rect.Y + rect.Height),
+            mode,
+            results,
+            shape,
+            inverseCamera,
+            maxResults);
+
+    /// <summary>
+    /// Executes a Window (fully contained) or Crossing (intersecting) marquee hit test over
+    /// the primitives currently collected in this builder.
+    /// </summary>
+    public int QueryMarquee(
+        Vector2 min,
+        Vector2 max,
+        ProGPU.Compute.SpatialMarqueeMode mode,
+        List<ProGPU.Compute.SpatialHitResult> results,
+        ProGPU.Compute.SpatialMarqueeShape shape = ProGPU.Compute.SpatialMarqueeShape.Rect,
+        Matrix3x2? inverseCamera = null,
+        int maxResults = int.MaxValue)
+    {
+        ArgumentNullException.ThrowIfNull(results);
+        using var spatialIndex = BuildSpatialIndex(context: null, enableTiledGrid: false);
+        return spatialIndex.QueryMarquee(min, max, mode, results, shape, filterMask: 0, inverseCamera, maxResults);
+    }
+
+    /// <summary>
+    /// Executes a Window (fully contained) or Crossing (intersecting) marquee hit test over
+    /// an existing <see cref="GpuHitTestIndex"/>.
+    /// </summary>
+    public static int QueryMarquee(
+        GpuHitTestIndex index,
+        Rect rect,
+        ProGPU.Compute.SpatialMarqueeMode mode,
+        List<ProGPU.Compute.SpatialHitResult> results,
+        ProGPU.Compute.SpatialMarqueeShape shape = ProGPU.Compute.SpatialMarqueeShape.Rect,
+        Matrix3x2? inverseCamera = null,
+        int maxResults = int.MaxValue) =>
+        QueryMarquee(
+            index,
+            new Vector2(rect.X, rect.Y),
+            new Vector2(rect.X + rect.Width, rect.Y + rect.Height),
+            mode,
+            results,
+            shape,
+            inverseCamera,
+            maxResults);
+
+    /// <summary>
+    /// Executes a Window (fully contained) or Crossing (intersecting) marquee hit test over
+    /// an existing <see cref="GpuHitTestIndex"/>.
+    /// </summary>
+    public static int QueryMarquee(
+        GpuHitTestIndex index,
+        Vector2 min,
+        Vector2 max,
+        ProGPU.Compute.SpatialMarqueeMode mode,
+        List<ProGPU.Compute.SpatialHitResult> results,
+        ProGPU.Compute.SpatialMarqueeShape shape = ProGPU.Compute.SpatialMarqueeShape.Rect,
+        Matrix3x2? inverseCamera = null,
+        int maxResults = int.MaxValue)
+    {
+        ArgumentNullException.ThrowIfNull(index);
+        ArgumentNullException.ThrowIfNull(results);
+        using var spatialIndex = BuildSpatialIndexFromPrimitives(index.PrimitiveSpan, context: null, enableTiledGrid: false);
+        return spatialIndex.QueryMarquee(min, max, mode, results, shape, filterMask: 0, inverseCamera, maxResults);
+    }
+
+    private static ProGPU.Compute.GpuSpatialIndex BuildSpatialIndexFromPrimitives(
+        ReadOnlySpan<GpuHitTestPrimitive> primitives,
+        WgpuContext? context,
+        bool enableTiledGrid)
+    {
+        const GpuHitTestPrimitiveFlags requiredFlags =
+            GpuHitTestPrimitiveFlags.Visible | GpuHitTestPrimitiveFlags.HitTestVisible;
+
+        var entities = new List<ProGPU.Compute.SpatialEntity>(primitives.Length);
+        var spans = new List<ProGPU.Compute.SpatialEntitySpan>(primitives.Length);
+        var segments = new List<ProGPU.Compute.SpatialSegment>();
+
+        for (int i = 0; i < primitives.Length; i++)
+        {
+            ref readonly var prim = ref primitives[i];
+            if ((prim.Flags & requiredFlags) != requiredFlags)
+            {
+                continue;
+            }
+            if ((prim.Flags & GpuHitTestPrimitiveFlags.PointOnly) != 0)
+            {
+                continue;
+            }
+            if (!IsFinite(prim.BoundsMin) || !IsFinite(prim.BoundsMax))
+            {
+                continue;
+            }
+
+            uint entityId = unchecked((uint)prim.Id);
+            uint zOrder = (uint)i;
+
+            if (prim.Kind == GpuHitTestPrimitiveKind.LineStroke &&
+                TryResolvePrimitiveLineEndpoints(in prim, out var p0, out var p1, out float halfWidth))
+            {
+                uint eidx = (uint)entities.Count;
+                uint firstSeg = (uint)segments.Count;
+                segments.Add(ProGPU.Compute.SpatialSegment.CreateLine(p0, p1, eidx, halfWidth));
+                entities.Add(new ProGPU.Compute.SpatialEntity(
+                    prim.BoundsMin,
+                    prim.BoundsMax,
+                    entityId,
+                    0,
+                    zOrder,
+                    ProGPU.Compute.SpatialEntityKind.Line,
+                    ProGPU.Compute.SpatialEntityFlags.HasSegments));
+                spans.Add(new ProGPU.Compute.SpatialEntitySpan(firstSeg, 1, halfWidth));
+                continue;
+            }
+
+            var kind = prim.Kind == GpuHitTestPrimitiveKind.EllipseFill
+                ? ProGPU.Compute.SpatialEntityKind.Ellipse
+                : ProGPU.Compute.SpatialEntityKind.Rect;
+            entities.Add(new ProGPU.Compute.SpatialEntity(
+                prim.BoundsMin,
+                prim.BoundsMax,
+                entityId,
+                0,
+                zOrder,
+                kind));
+            spans.Add(ProGPU.Compute.SpatialEntitySpan.Empty);
+        }
+
+        var spatialIndex = new ProGPU.Compute.GpuSpatialIndex(context);
+        spatialIndex.UploadEntities(
+            CollectionsMarshal.AsSpan(entities),
+            CollectionsMarshal.AsSpan(spans),
+            CollectionsMarshal.AsSpan(segments));
+        spatialIndex.BuildOrRefit(refitOnly: false, enableTiledGrid: enableTiledGrid);
+        return spatialIndex;
+    }
+
+    private static bool TryResolvePrimitiveLineEndpoints(
+        in GpuHitTestPrimitive prim,
+        out Vector2 worldStart,
+        out Vector2 worldEnd,
+        out float worldHalfWidth)
+    {
+        var inv = new Matrix3x2(
+            prim.InverseTransform0.X, prim.InverseTransform1.X,
+            prim.InverseTransform0.Y, prim.InverseTransform1.Y,
+            prim.InverseTransform0.Z, prim.InverseTransform1.Z);
+        if (!Matrix3x2.Invert(inv, out var toWorld) ||
+            !float.IsFinite(toWorld.M11) || !float.IsFinite(toWorld.M12) ||
+            !float.IsFinite(toWorld.M21) || !float.IsFinite(toWorld.M22) ||
+            !float.IsFinite(toWorld.M31) || !float.IsFinite(toWorld.M32))
+        {
+            worldStart = default;
+            worldEnd = default;
+            worldHalfWidth = 0f;
+            return false;
+        }
+
+        var localStart = new Vector2(prim.Data0.X, prim.Data0.Y);
+        var localEnd = new Vector2(prim.Data0.Z, prim.Data0.W);
+        worldStart = Vector2.Transform(localStart, toWorld);
+        worldEnd = Vector2.Transform(localEnd, toWorld);
+        float sx = MathF.Sqrt(toWorld.M11 * toWorld.M11 + toWorld.M12 * toWorld.M12);
+        float sy = MathF.Sqrt(toWorld.M21 * toWorld.M21 + toWorld.M22 * toWorld.M22);
+        float scale = MathF.Max(MathF.Max(sx, sy), 1e-6f);
+        float localHw = MathF.Max(0f, MathF.Abs(prim.Data1.X) * 0.5f + MathF.Max(0f, prim.Data1.Y));
+        worldHalfWidth = localHw * scale;
+        return IsFinite(worldStart) && IsFinite(worldEnd) && float.IsFinite(worldHalfWidth);
     }
 
     private void AddRect(RenderCommand command, Matrix4x4 transform, int id, float zIndex)

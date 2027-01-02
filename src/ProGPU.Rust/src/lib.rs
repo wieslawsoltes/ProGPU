@@ -15,6 +15,7 @@ pub use progpu_core::CoreError;
 
 pub mod canvas;
 pub mod composition;
+pub mod effect_graph;
 pub mod effects;
 pub mod font;
 pub mod geometry;

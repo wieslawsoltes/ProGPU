@@ -5,10 +5,12 @@
 //! image module.
 //!
 //! The sources are `PROGPU_SOURCE_DIR`, or the ProGPU checkout this crate is part of
-//! (`bindings/rust/progpu-native-sys`, as in a git submodule of ProGPU). The engine is built with
-//! CMake (Ninja when present) into `OUT_DIR`, incrementally, against the pinned `webgpu.h` and
-//! `wgpu.h` (SHA-256 verified). Crates that compile C or C++ against the engine read
-//! `DEP_PROGPU_NATIVE_INCLUDE` and `DEP_PROGPU_NATIVE_SDK`.
+//! (`bindings/rust/progpu-native-sys`, as in a git submodule of ProGPU). Alternatively, set
+//! `PROGPU_NATIVE_PREBUILT_SDK_DIR` to a prebuilt verified SDK layout (`include/` and `sdk/`) to
+//! skip CMake/Clang entirely. When building from source, the engine is built with CMake (Ninja
+//! when present) into `OUT_DIR`, incrementally, against the vendored `headers/webgpu.h` (SHA-256
+//! verified, falling back to a cached download only if absent). Crates that compile C or C++
+//! against the engine read `DEP_PROGPU_NATIVE_INCLUDE` and `DEP_PROGPU_NATIVE_SDK`.
 
 use sha2::{Digest, Sha256};
 use std::env;
@@ -17,7 +19,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const VERSION: &str = "0.1.0-preview.70";
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// A pinned file of a source repository.
 struct PinnedFile {
@@ -47,11 +49,17 @@ const SDK_LIBRARIES: [&str; 9] = [
     "progpu_native_compression",
 ];
 
+fn is_size_opt() -> bool {
+    matches!(env::var("OPT_LEVEL").as_deref(), Ok("s" | "z"))
+}
+
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-env-changed=PROGPU_SOURCE_DIR");
+    println!("cargo:rerun-if-env-changed=PROGPU_NATIVE_PREBUILT_SDK_DIR");
     println!("cargo:rerun-if-env-changed=PROGPU_NATIVE_CACHE");
     println!("cargo:rerun-if-env-changed=PROGPU_NATIVE_CXX_COMPILER");
+    println!("cargo:rerun-if-env-changed=OPT_LEVEL");
 
     let browser = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("emscripten");
     let rid = runtime_identifier();
@@ -59,10 +67,28 @@ fn main() {
         // No engine for this target.
         return;
     }
+    if !browser {
+        if let Some(dir) = env::var_os("PROGPU_NATIVE_PREBUILT_SDK_DIR").filter(|value| !value.is_empty()) {
+            let rid = rid.expect("a desktop target");
+            let root = validate_prebuilt_sdk(Path::new(&dir), rid).unwrap_or_else(|error| {
+                panic!(
+                    "PROGPU_NATIVE_PREBUILT_SDK_DIR ({}) is invalid for {rid}: {error}",
+                    Path::new(&dir).display()
+                )
+            });
+            let include = root.join("include");
+            let sdk = root.join("sdk");
+            println!("cargo:include={}", include.display());
+            println!("cargo:sdk={}", sdk.display());
+            compile_native_abis(&include, &sdk);
+            return;
+        }
+    }
     let Some(source) = source_checkout() else {
         panic!(
-            "progpu-native-sys {VERSION} builds the engine from the ProGPU sources: build it inside a ProGPU \
-             checkout (a git submodule of ProGPU) or set PROGPU_SOURCE_DIR to one"
+            "progpu-native-sys {VERSION} builds the engine from the ProGPU sources or consumes a prebuilt SDK: \
+             build it inside a ProGPU checkout (a git submodule of ProGPU), set PROGPU_SOURCE_DIR to one, \
+             or set PROGPU_NATIVE_PREBUILT_SDK_DIR to a directory with include/ and sdk/"
         );
     };
     if browser {
@@ -129,13 +155,20 @@ fn build_browser(source: &Path) -> Result<(), String> {
     let wasm_eh = target_features.split(',').any(|feature| feature == "exception-handling")
         || emcc_cflags.split_whitespace().any(|flag| flag == "-fwasm-exceptions")
         || cxx_flags.split_whitespace().any(|flag| flag == "-fwasm-exceptions");
-    let build_dir_name = match (threads, external_js, wasm_eh) {
+    let size_opt = is_size_opt();
+    let cmake_build_type = if size_opt { "MinSizeRel" } else { "Release" };
+    let build_dir_base = match (threads, external_js, wasm_eh) {
         (true, _, true) => "progpu-native-browser-bridge-threads-wasmeh",
         (true, _, false) => "progpu-native-browser-bridge-threads",
         (false, true, true) => "progpu-native-browser-bridge-extjs-wasmeh",
         (false, true, false) => "progpu-native-browser-bridge-extjs",
         (false, false, true) => "progpu-native-browser-bridge-wasmeh",
         (false, false, false) => "progpu-native-browser-bridge",
+    };
+    let build_dir_name = if size_opt {
+        format!("{build_dir_base}-minsize")
+    } else {
+        build_dir_base.to_string()
     };
     let build = PathBuf::from(env::var("OUT_DIR").unwrap()).join(build_dir_name);
     fs::create_dir_all(&build).map_err(|error| error.to_string())?;
@@ -146,8 +179,8 @@ fn build_browser(source: &Path) -> Result<(), String> {
         configure.args(["-G", "Ninja"]);
     }
     configure
+        .arg(format!("-DCMAKE_BUILD_TYPE={cmake_build_type}"))
         .args([
-            "-DCMAKE_BUILD_TYPE=Release",
             "-DBUILD_TESTING=OFF",
             "-DPROGPU_NATIVE_BUILD_SAMPLE=OFF",
             "-DPROGPU_NATIVE_MINIFY_SHADERS=ON",
@@ -162,6 +195,10 @@ fn build_browser(source: &Path) -> Result<(), String> {
     if wasm_eh {
         c_flags.push("-fwasm-exceptions");
         cxx_extra_flags.push("-fwasm-exceptions");
+    }
+    if size_opt {
+        c_flags.extend(["-ffunction-sections", "-fdata-sections"]);
+        cxx_extra_flags.extend(["-ffunction-sections", "-fdata-sections", "-fno-rtti"]);
     }
     if external_js {
         cxx_extra_flags.push("-DPROGPU_NATIVE_BROWSER_BRIDGE_EXTERNAL_JS=1");
@@ -200,6 +237,9 @@ fn build_browser(source: &Path) -> Result<(), String> {
     if wasm_eh {
         abis.flag("-fwasm-exceptions");
     }
+    if size_opt {
+        abis.flag("-ffunction-sections").flag("-fdata-sections").flag("-fno-rtti");
+    }
     for name in [
         "progpu_native_scene_builder_c",
         "progpu_native_font_c",
@@ -231,6 +271,12 @@ fn compile_native_abis(include: &Path, sdk: &Path) {
     }
     if env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("msvc") {
         build.flag("-fvisibility=hidden").pic(true);
+        if is_size_opt() {
+            build.flag("-ffunction-sections").flag("-fdata-sections").flag("-fno-rtti");
+            if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
+                build.flag("-fno-asynchronous-unwind-tables").flag("-fno-unwind-tables");
+            }
+        }
     }
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
         // Link the static C++ runtime and ABI *after* the static SDK libraries below so lld
@@ -356,6 +402,48 @@ fn strip_verbatim_prefix(path: PathBuf) -> PathBuf {
     path
 }
 
+/// Validates an explicit prebuilt SDK directory (`include/` and `sdk/` containing every static
+/// archive in `SDK_LIBRARIES`) so downstream crates.io or CI builds do not require CMake or Clang.
+fn validate_prebuilt_sdk(dir: &Path, rid: &str) -> Result<PathBuf, String> {
+    let root = strip_verbatim_prefix(
+        dir.canonicalize()
+            .map_err(|error| format!("directory cannot be resolved: {error}"))?,
+    );
+    if !root.is_dir() {
+        return Err("path is not a directory".to_string());
+    }
+    let include = root.join("include");
+    if !include.is_dir() {
+        return Err(format!("missing include directory {}", include.display()));
+    }
+    for header in [
+        "progpu_native.h",
+        "progpu_native_scene_builder.hpp",
+        "progpu_native_text.hpp",
+        "progpu_native_image.hpp",
+    ] {
+        let path = include.join(header);
+        if !path.is_file() {
+            return Err(format!("missing required header {}", path.display()));
+        }
+        println!("cargo:rerun-if-changed={}", path.display());
+    }
+    let sdk = root.join("sdk");
+    if !sdk.is_dir() {
+        return Err(format!("missing sdk directory {}", sdk.display()));
+    }
+    let windows = rid.starts_with("win-");
+    for library in SDK_LIBRARIES {
+        let name = if windows { format!("{library}.lib") } else { format!("lib{library}.a") };
+        let archive = sdk.join(&name);
+        if !archive.is_file() {
+            return Err(format!("missing static archive {}", archive.display()));
+        }
+        println!("cargo:rerun-if-changed={}", archive.display());
+    }
+    Ok(root)
+}
+
 /// Builds the engine of the checkout at `source` for `rid` (in `OUT_DIR`, incrementally) as static
 /// archives: the engine of the standard `webgpu.h` (`progpu_native_dawn`, whose WebGPU calls go
 /// through the procedures a host resolves) and the archives it is made of. Returns the SDK layout
@@ -380,9 +468,18 @@ fn build_from_source(source: &Path, rid: &str) -> Result<PathBuf, String> {
     let out = PathBuf::from(env::var("OUT_DIR").unwrap()).join("progpu-native");
     let webgpu = out.join("webgpu");
     fs::create_dir_all(&webgpu).map_err(|error| error.to_string())?;
-    let cached = fetch_file(&cache_root().join("webgpu-headers"), &WEBGPU_HEADER)?;
-    fs::copy(&cached, webgpu.join(WEBGPU_HEADER.name)).map_err(|error| error.to_string())?;
+    let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
+    let vendored_webgpu = manifest_dir.join("headers").join(WEBGPU_HEADER.name);
+    println!("cargo:rerun-if-changed={}", vendored_webgpu.display());
+    let webgpu_source = if vendored_webgpu.is_file() {
+        verify_text_lf(&vendored_webgpu, WEBGPU_HEADER.sha256)?;
+        vendored_webgpu
+    } else {
+        fetch_file(&cache_root().join("webgpu-headers"), &WEBGPU_HEADER)?
+    };
+    fs::copy(&webgpu_source, webgpu.join(WEBGPU_HEADER.name)).map_err(|error| error.to_string())?;
     let windows = rid.starts_with("win-");
+    let linux = rid.starts_with("linux-");
     let crt_static = windows
         && env::var("CARGO_CFG_TARGET_FEATURE")
             .unwrap_or_default()
@@ -390,8 +487,16 @@ fn build_from_source(source: &Path, rid: &str) -> Result<PathBuf, String> {
             .any(|feature| feature == "crt-static");
     let ios = rid.starts_with("ios");
     let android = rid.starts_with("android-");
+    let size_opt = is_size_opt();
+    let cmake_build_type = if size_opt { "MinSizeRel" } else { "Release" };
 
-    let build = out.join(if crt_static { "build-mt" } else { "build" });
+    let build_dir_name = match (crt_static, size_opt) {
+        (true, true) => "build-mt-minsize",
+        (true, false) => "build-mt",
+        (false, true) => "build-minsize",
+        (false, false) => "build",
+    };
+    let build = out.join(build_dir_name);
     let mut configure = Command::new("cmake");
     configure.arg("-S").arg(&native).arg("-B").arg(&build);
     if !build.join("CMakeCache.txt").is_file() {
@@ -423,7 +528,7 @@ fn build_from_source(source: &Path, rid: &str) -> Result<PathBuf, String> {
         }
     }
     configure
-        .arg("-DCMAKE_BUILD_TYPE=Release")
+        .arg(format!("-DCMAKE_BUILD_TYPE={cmake_build_type}"))
         .arg("-DCMAKE_POSITION_INDEPENDENT_CODE=ON")
         .arg(format!("-DPROGPU_NATIVE_DAWN_WEBGPU_INCLUDE_DIR={}", webgpu.display()))
         .args([
@@ -435,6 +540,17 @@ fn build_from_source(source: &Path, rid: &str) -> Result<PathBuf, String> {
             "-DPROGPU_NATIVE_ENABLE_CPP_MODULES=OFF",
             "-DBUILD_TESTING=OFF",
         ]);
+    if size_opt && !windows {
+        let mut c_flags = vec!["-ffunction-sections", "-fdata-sections"];
+        let mut cxx_flags = vec!["-ffunction-sections", "-fdata-sections", "-fno-rtti"];
+        if linux {
+            c_flags.extend(["-fno-asynchronous-unwind-tables", "-fno-unwind-tables"]);
+            cxx_flags.extend(["-fno-asynchronous-unwind-tables", "-fno-unwind-tables"]);
+        }
+        configure
+            .arg(format!("-DCMAKE_C_FLAGS={}", c_flags.join(" ")))
+            .arg(format!("-DCMAKE_CXX_FLAGS={}", cxx_flags.join(" ")));
+    }
     if crt_static {
         configure.arg("-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded");
     }
@@ -465,7 +581,7 @@ fn build_from_source(source: &Path, rid: &str) -> Result<PathBuf, String> {
     }
     run(&mut configure)?;
     let mut compile = Command::new("cmake");
-    compile.arg("--build").arg(&build).args(["--config", "Release"]);
+    compile.arg("--build").arg(&build).args(["--config", cmake_build_type]);
     for library in SDK_LIBRARIES {
         compile.args(["--target", library]);
     }
@@ -475,7 +591,7 @@ fn build_from_source(source: &Path, rid: &str) -> Result<PathBuf, String> {
     run(&mut compile)?;
 
     // The SDK layout: the engine's headers with the WebGPU header, and the archives.
-    let root = out.join("sdk-layout");
+    let root = out.join(if size_opt { "sdk-layout-minsize" } else { "sdk-layout" });
     let _ = fs::remove_dir_all(&root);
     for dir in ["include", "sdk"] {
         fs::create_dir_all(root.join(dir)).map_err(|error| error.to_string())?;
@@ -485,7 +601,7 @@ fn build_from_source(source: &Path, rid: &str) -> Result<PathBuf, String> {
     let built = if build.join(if windows { "progpu_native_dawn.lib" } else { "libprogpu_native_dawn.a" }).is_file() {
         build.clone()
     } else {
-        build.join("Release")
+        build.join(cmake_build_type)
     };
     for library in SDK_LIBRARIES {
         let name = if windows { format!("{library}.lib") } else { format!("lib{library}.a") };
@@ -557,6 +673,45 @@ fn verify(path: &Path, sha256: &str) -> Result<(), String> {
     let digest: String = hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
     if digest != sha256 {
         return Err(format!("{} has SHA-256 {digest}, expected {sha256}", path.display()));
+    }
+    Ok(())
+}
+
+/// Checks the SHA-256 of a text file after normalizing CRLF (`\r\n`) to LF (`\n`) so vendored
+/// headers hash identically on LF and CRLF checkouts (e.g. Git for Windows `core.autocrlf=true`).
+fn verify_text_lf(path: &Path, sha256: &str) -> Result<(), String> {
+    let mut hasher = Sha256::new();
+    let mut file = fs::File::open(path).map_err(|error| error.to_string())?;
+    let mut buffer = vec![0u8; 1 << 20];
+    let mut normalized = Vec::with_capacity(1 << 20);
+    let mut pending_cr = false;
+    loop {
+        let read = file.read(&mut buffer).map_err(|error| error.to_string())?;
+        if read == 0 {
+            break;
+        }
+        normalized.clear();
+        for &byte in &buffer[..read] {
+            if pending_cr {
+                if byte != b'\n' {
+                    normalized.push(b'\r');
+                }
+                pending_cr = false;
+            }
+            if byte == b'\r' {
+                pending_cr = true;
+            } else {
+                normalized.push(byte);
+            }
+        }
+        hasher.update(&normalized);
+    }
+    if pending_cr {
+        hasher.update([b'\r']);
+    }
+    let digest: String = hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
+    if digest != sha256 {
+        return Err(format!("{} has LF-normalized SHA-256 {digest}, expected {sha256}", path.display()));
     }
     Ok(())
 }

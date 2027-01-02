@@ -20,13 +20,16 @@ struct HitTestResult {
 @group(0) @binding(0) var<storage, read> results: array<HitTestResult>;
 @group(0) @binding(1) var output: texture_storage_2d<rgba32uint, write>;
 
-const RESULT_COUNT: u32 = 65u;
+const RESULT_COUNT: u32 = 257u;
 const TEXEL_COUNT: u32 = RESULT_COUNT * 2u;
 
 @compute @workgroup_size(64)
 fn cs_main(@builtin(global_invocation_id) global_id: vec3<u32>) {
     let texel_index = global_id.x;
-    if (texel_index >= TEXEL_COUNT) {
+    let available_texels = min(
+        TEXEL_COUNT,
+        min(arrayLength(&results) * 2u, textureDimensions(output).x));
+    if (texel_index >= available_texels) {
         return;
     }
 

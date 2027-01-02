@@ -56,6 +56,13 @@ mergeInto(LibraryManager.library, {
     var bridge = globalThis.__ferrouiProGpuBridge;
     return (bridge && typeof bridge.supportsCompute === 'function' && !bridge.supportsCompute()) ? 0 : 1;
   },
+  progpu_browser_js_supports_external_texture: function () {
+    var bridge = globalThis.__ferrouiProGpuBridge;
+    if (bridge && typeof bridge.supportsExternalTexture === 'function') {
+      return bridge.supportsExternalTexture() ? 1 : 0;
+    }
+    return globalThis.__progpuBrowserSupportsExternalTexture ? 1 : 0;
+  },
   progpu_browser_read_texture_rgba8: function (textureHandle, width, height, dstPtr) {
     var bridge = globalThis.__ferrouiProGpuBridge;
     if (!bridge || typeof bridge.readTextureRgba8 !== 'function') {

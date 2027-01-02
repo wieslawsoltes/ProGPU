@@ -3,6 +3,7 @@ import ProGpuLean.Src.ProGPURust.Browser
 import ProGpuLean.Src.ProGPURust.Canvas
 import ProGpuLean.Src.ProGPURust.Composition
 import ProGpuLean.Src.ProGPURust.Core
+import ProGpuLean.Src.ProGPURust.EffectGraph
 import ProGpuLean.Src.ProGPURust.Effects
 import ProGpuLean.Src.ProGPURust.Font
 import ProGpuLean.Src.ProGPURust.FreeType

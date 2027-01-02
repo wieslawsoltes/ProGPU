@@ -6,6 +6,7 @@ use bytemuck::{Pod, Zeroable};
 mod gpu;
 #[cfg(feature = "gpu")]
 pub use gpu::{GpuHitIndex, HitQueryMetrics, HitQueryOutput, HitQueryWork};
+pub mod spatial_index;
 
 /// Maximum ordered output capacity, excluding the summary record.
 pub const MAX_HIT_RESULTS: usize = 256;

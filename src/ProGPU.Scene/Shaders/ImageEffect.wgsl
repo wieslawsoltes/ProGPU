@@ -258,12 +258,97 @@ fn project_source_coordinate(texCoord: vec2<f32>) -> vec2<f32> {
         equirectangular * effect.sphericalUvRect.zw;
 }
 
+fn apply_external_uv_orientation(texCoord: vec2<f32>, extFlags: u32) -> vec2<f32> {
+    let orientation = extFlags & 31u;
+    if (orientation == 0u) {
+        return texCoord;
+    }
+    let rot = (orientation >> 3u) & 3u;
+    var uv = texCoord;
+    if (rot == 1u) {
+        uv = vec2<f32>(texCoord.y, 1.0 - texCoord.x);
+    } else if (rot == 2u) {
+        uv = vec2<f32>(1.0 - texCoord.x, 1.0 - texCoord.y);
+    } else if (rot == 3u) {
+        uv = vec2<f32>(1.0 - texCoord.y, texCoord.x);
+    }
+    if ((orientation & 2u) != 0u) {
+        uv.x = 1.0 - uv.x;
+    }
+    let flipY = (orientation & 4u) != 0u;
+    let originBottomLeft = (orientation & 1u) != 0u;
+    if (flipY != originBottomLeft) {
+        uv.y = 1.0 - uv.y;
+    }
+    return uv;
+}
+
+fn st2084_pq_to_linear_nits(pq: vec3<f32>) -> vec3<f32> {
+    let v = clamp(pq, vec3<f32>(0.0), vec3<f32>(1.0));
+    let invM1 = 1.0 / 0.1593017578125;
+    let invM2 = 1.0 / 78.84375;
+    let c1 = 0.8359375;
+    let c2 = 18.8515625;
+    let c3 = 18.6875;
+    let vp = select(
+        vec3<f32>(0.0),
+        pow(max(v, vec3<f32>(0.000001)), vec3<f32>(invM2)),
+        v > vec3<f32>(0.0));
+    let num = max(vp - vec3<f32>(c1), vec3<f32>(0.0));
+    let den = max(vec3<f32>(c2) - c3 * vp, vec3<f32>(0.000001));
+    let ratio = num / den;
+    let linearNorm = select(
+        vec3<f32>(0.0),
+        pow(max(ratio, vec3<f32>(0.000001)), vec3<f32>(invM1)),
+        ratio > vec3<f32>(0.0));
+    return linearNorm * 10000.0;
+}
+
+fn bt2020_to_linear_srgb(rgb2020: vec3<f32>) -> vec3<f32> {
+    return max(
+        vec3<f32>(
+            1.6604910 * rgb2020.r - 0.5876411 * rgb2020.g - 0.0728499 * rgb2020.b,
+            -0.1245505 * rgb2020.r + 1.1328999 * rgb2020.g - 0.0083494 * rgb2020.b,
+            -0.0181508 * rgb2020.r - 0.1005789 * rgb2020.g + 1.1187297 * rgb2020.b),
+        vec3<f32>(0.0));
+}
+
+fn linear_to_srgb_channel(c: f32) -> f32 {
+    let v = clamp(c, 0.0, 1.0);
+    if (v <= 0.0031308) {
+        return v * 12.92;
+    }
+    return 1.055 * pow(v, 1.0 / 2.4) - 0.055;
+}
+
+fn hdr10_pq_bt2020_to_srgb(pqRgb: vec3<f32>, maxCllNits: f32) -> vec3<f32> {
+    let nits2020 = st2084_pq_to_linear_nits(pqRgb);
+    let linearNits709 = bt2020_to_linear_srgb(nits2020);
+    // Normalize relative to ITU-R BT.2408 HDR reference white (203 nits).
+    let hdrLinear = linearNits709 / 203.0;
+    let effectiveMaxCll = select(1000.0, maxCllNits, maxCllNits > 0.0);
+    let peak = max(effectiveMaxCll / 203.0, 1.0);
+    let lum = dot(hdrLinear, vec3<f32>(0.2126, 0.7152, 0.0722));
+    var mapped = vec3<f32>(0.0);
+    if (lum > 0.000001) {
+        let mappedLum = (lum * (1.0 + lum / (peak * peak))) / (1.0 + lum);
+        mapped = hdrLinear * (mappedLum / lum);
+    }
+    let clamped = clamp(mapped, vec3<f32>(0.0), vec3<f32>(1.0));
+    return vec3<f32>(
+        linear_to_srgb_channel(clamped.r),
+        linear_to_srgb_channel(clamped.g),
+        linear_to_srgb_channel(clamped.b));
+}
+
 fn render_image_effect(
     input: VertexOutput,
     maskAlpha: f32) -> vec4<f32> {
     var color = vec4<f32>(0.0);
-    let sourceCoordinate =
-        project_source_coordinate(input.texCoord);
+    let extFlags = u32(max(effect.yuvBlue.w, 0.0) + 0.5);
+    let sourceCoordinate = apply_external_uv_orientation(
+        project_source_coordinate(input.texCoord),
+        extFlags);
 
     let sigma = effect.effects1.z;
     if (sigma > 0.01) {
@@ -289,12 +374,19 @@ fn render_image_effect(
     }
 
     var straightColor = color;
-    if (effect.texture0.z > 0.5) {
+    let sourcePremultiplied = effect.texture0.z > 0.5 || ((extFlags & 64u) != 0u);
+    if (sourcePremultiplied) {
         if (straightColor.a > 0.00001) {
             straightColor = vec4<f32>(straightColor.rgb / straightColor.a, straightColor.a);
         } else {
             straightColor = vec4<f32>(0.0);
         }
+    }
+
+    if ((extFlags & 32u) != 0u) {
+        straightColor = vec4<f32>(
+            hdr10_pq_bt2020_to_srgb(straightColor.rgb, effect.yuvRed.w),
+            straightColor.a);
     }
 
     // Apply brightness

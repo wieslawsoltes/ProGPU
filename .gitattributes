@@ -11,6 +11,8 @@ eng/directx-graphics-samples/*.patch text eol=lf whitespace=-blank-at-eol
 
 # Dependency lock verification hashes the reviewed bytes on Windows as well.
 eng/wgpu-dxc/Cargo.lock text eol=lf
+# Vendored WebGPU header is SHA-256 verified by progpu-native-sys/build.rs.
+bindings/rust/progpu-native-sys/headers/webgpu.h text eol=lf
 # A unified patch retains leading-space blank context lines, including at its end.
 eng/wgpu-hlsl/*.patch text eol=lf whitespace=-blank-at-eol,-blank-at-eof
 

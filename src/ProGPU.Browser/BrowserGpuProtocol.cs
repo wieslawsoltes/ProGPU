@@ -52,7 +52,8 @@ public enum BrowserGpuOpcode : ushort
     QueueWriteBuffer = 71,
     QueueWriteTexture = 72,
     BufferUnmap = 73,
-    CopyExternalMediaFrame = 74
+    CopyExternalMediaFrame = 74,
+    ImportExternalTexture = 75
 }
 
 [Flags]

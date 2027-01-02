@@ -1,1 +1,2 @@
+import ProGpuLean.Src.ProGPUFerroUIInterop.ExternalTextureBridge
 import ProGpuLean.Src.ProGPUFerroUIInterop.Root

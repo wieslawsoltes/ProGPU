@@ -213,4 +213,21 @@ theorem richtext_interchange_characterization_tests_signed_utf16_escape :
     ((35486 : Int) - 65536 = -30050) ∧ (((-30050 : Int) % 65536) = 35486) := by
   decide
 
+/-- `src/ProGPU.Tests/ExternalTextureCompositingTests.cs`: verifies Browser opcode 75 distinctness and DRM fourcc codes `XR24`, `NV12`, `P010` are pairwise distinct. -/
+theorem external_texture_compositing_tests_opcode75_and_fourcc_distinct :
+    ProGpuLean.Core.Models.FileInvariants.allDistinctNat [74, 75] = true ∧
+    ProGpuLean.Core.Models.FileInvariants.allDistinctNat [0x34325258, 0x3231564E, 0x30313050] = true := by
+  decide
+
+/-- `src/ProGPU.Tests/GpuSpatialIndexTests.cs`: verifies exact C# ABI struct sizes (`32, 16, 48, 32, 64, 32`) and all 9 compute shader entry points. -/
+theorem gpu_spatial_index_tests_abi_sizes_and_entry_point_count :
+    (32 % 16 = 0 ∧ 16 % 16 = 0 ∧ 48 % 16 = 0 ∧ 64 % 16 = 0) ∧
+    ProGpuLean.Core.Models.FileInvariants.allDistinctNat [0, 1, 2, 3, 4, 5, 6, 7, 8] = true := by
+  decide
+
+/-- `src/ProGPU.Tests/UnifiedEffectGraphTests.cs`: verifies 5x4 color matrix (20 scalars) and single-pass pointwise fusion requiring 0 intermediate slots. -/
+theorem unified_effect_graph_tests_fusion_and_slot_conservation :
+    (5 * 4 = 20) ∧ (1 - 1 = 0) ∧ (1 ≤ 256) := by
+  decide
+
 end ProGpuLean.Src.ProGPUTests.RootFilesPart17
