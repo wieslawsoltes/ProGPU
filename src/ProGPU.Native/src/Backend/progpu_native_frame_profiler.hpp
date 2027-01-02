@@ -18,11 +18,15 @@ inline constexpr std::size_t kPgfcPassRecordSize = 64U;
 inline constexpr std::size_t kPgfcMemoryRecordSize = 80U;
 inline constexpr std::size_t kPgfcTrailerSize = 64U;
 inline constexpr std::uint32_t kPgfcMaxPasses = 4096U;
+/// Maximum passes with hardware WebGPU timestamp pairs in a single query set (WebGPU cap: 4096 queries).
+inline constexpr std::uint32_t kPgfcMaxTimestampedPasses = 2048U;
+inline constexpr std::uint32_t kPgfcMaxTimestampQueries = kPgfcMaxTimestampedPasses * 2U;
 inline constexpr std::uint32_t kPgfcMaxLabelBytes = 1024U * 1024U;
 inline constexpr std::uint32_t kPgfcMaxCommandStreamBytes = 512U * 1024U * 1024U;
 inline constexpr std::uint32_t kPgfcMaxOverdrawPixels = 64U * 1024U * 1024U;
 inline constexpr std::uint32_t kPgfcNoParentPass = 0xffffffffU;
 inline constexpr std::uint32_t kPgfcNoTimestampSlot = 0xffffffffU;
+inline constexpr std::uint32_t kOverdrawBoxFlagDisabled = 2U;
 
 inline constexpr std::uint64_t kFnv1aOffsetBasis = 0xcbf29ce484222325ULL;
 inline constexpr std::uint64_t kFnv1aPrime = 0x00000100000001b3ULL;
@@ -243,6 +247,8 @@ struct frame_replay_verification_report final {
     std::uint32_t height,
     const std::uint8_t* grid,
     std::size_t grid_size);
+
+void finalize_capture_trailer(frame_graph_capture& capture) noexcept;
 
 [[nodiscard]] bool encode_pgfc(
     const frame_graph_capture& capture,

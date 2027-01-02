@@ -3634,6 +3634,12 @@ public unsafe partial class Compositor : IDisposable
             _currentDpiScale = (float)DisplayScaleResolver.ResolveWindowDisplayScale(_context.Window);
         }
 
+        GetRootRenderTargetSize(width, height, out uint profilerRenderWidth, out uint profilerRenderHeight);
+        bool autoFrameCapture = BeginAutomaticFrameCapture(profilerRenderWidth, profilerRenderHeight, _currentDpiScale);
+        bool autoFrameCaptureCompleted = false;
+        try
+        {
+
         long totalStarted =
             System.Diagnostics.Stopwatch.GetTimestamp();
         long compileStarted = totalStarted;
@@ -4955,6 +4961,19 @@ SceneStateUploadComplete:
             GpuHitTestingEnabled = Options.EnableGpuHitTesting,
             SceneCacheMissReason = reuseCompiledScene ? null : _currentSceneCacheMissReason
         };
+        autoFrameCaptureCompleted = true;
+        }
+        finally
+        {
+            if (autoFrameCapture)
+            {
+                EndAutomaticFrameCapture(
+                    profilerRenderWidth,
+                    profilerRenderHeight,
+                    offscreenTarget: null,
+                    completedNormally: autoFrameCaptureCompleted);
+            }
+        }
     }
 
     private void EvictUnusedBindGroups()
@@ -16550,6 +16569,7 @@ CompilePathStroke:
 
         lock (_context.RenderLock)
         {
+            DisposeOwnedFrameProfiler();
             ReleaseCompiledRenderBundle();
             _wavefrontEngine?.Dispose();
             _wavefrontEngine = null;
@@ -19385,6 +19405,12 @@ CompilePathStroke:
         CommandEncoder* encoder = null;
         int preparedExtensionDrawCallRestoreStart = -1;
         var extensionFrameEnded = false;
+        bool autoFrameCapture = _offscreenRenderDepth == 1 &&
+            BeginAutomaticFrameCapture(
+                Math.Max(1u, targetTexture.Width),
+                Math.Max(1u, targetTexture.Height),
+                _currentDpiScale);
+        bool autoFrameCaptureCompleted = false;
         try
         {
 
@@ -20135,6 +20161,7 @@ CompilePathStroke:
         ReturnPendingMaskTexturesToPool();
 
         EvictUnusedBindGroups();
+        autoFrameCaptureCompleted = true;
         }
         catch (PathAtlasCapacityExceededException)
         {
@@ -20143,6 +20170,15 @@ CompilePathStroke:
         }
         finally
         {
+            if (autoFrameCapture)
+            {
+                EndAutomaticFrameCapture(
+                    Math.Max(1u, targetTexture.Width),
+                    Math.Max(1u, targetTexture.Height),
+                    offscreenTarget: targetTexture,
+                    completedNormally: autoFrameCaptureCompleted);
+            }
+
             RestorePreparedExtensionDrawCalls(
                 preparedExtensionDrawCallRestoreStart);
             preparedExtensionDrawCallRestoreStart = -1;

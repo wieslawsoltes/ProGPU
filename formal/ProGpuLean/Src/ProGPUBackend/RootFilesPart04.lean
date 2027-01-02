@@ -261,13 +261,13 @@ theorem frame_capture_archive_pgfc_layout_and_alignment_sound
   have hOdvd := ProGpuLean.Core.Models.FileInvariants.align_up_dvd (n := overdrawBytes) (a := 8) (by decide)
   omega
 
-/-- `src/ProGPU.Backend/FrameGraphProfiler.cs` (L1-L220): WebGPU timestamp query slot pairs `(2*p, 2*p+1)` for distinct passes `< maxPasses ≤ 4096` are strictly disjoint and bounded `< 8192`. -/
+/-- `src/ProGPU.Backend/FrameGraphProfiler.cs` (L1-L220): WebGPU timestamp query slot pairs `(2*p, 2*p+1)` for distinct passes `< maxPasses ≤ 2048` are strictly disjoint and bounded `< 4096`. -/
 theorem frame_graph_profiler_timestamp_pair_disjoint_and_bounded
-    (p1 p2 maxPasses : Nat) (h1 : p1 < maxPasses) (h2 : p2 < maxPasses) (hcap : maxPasses ≤ 4096) :
+    (p1 p2 maxPasses : Nat) (h1 : p1 < maxPasses) (h2 : p2 < maxPasses) (hcap : maxPasses ≤ 2048) :
     2 * p1 < 2 * p1 + 1 ∧
     2 * p1 + 1 < 2 * maxPasses ∧
     2 * p2 + 1 < 2 * maxPasses ∧
-    2 * maxPasses ≤ 8192 ∧
+    2 * maxPasses ≤ 4096 ∧
     (p1 ≠ p2 → 2 * p1 ≠ 2 * p2 ∧ 2 * p1 ≠ 2 * p2 + 1 ∧ 2 * p1 + 1 ≠ 2 * p2) := by
   omega
 

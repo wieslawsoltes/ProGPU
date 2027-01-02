@@ -592,6 +592,143 @@ fn pgs1_deterministic_stream_capture_and_chrome_trace() {
     let trace = export_chrome_trace_json(&c1);
     assert!(trace.contains("\"traceEvents\":["));
     assert!(trace.contains("ProGPU::MainRenderPass"));
+    assert!(trace.contains("\"ProGPU Memory\""));
+    assert!(trace.contains("\"ph\":\"C\""));
     assert!(trace.contains("\"progpuFrameSummary\""));
     assert_eq!(align_up_8(13), Some(16));
+
+    // Automatic PGS1 overdraw extraction (empty explicit box list) must detect overlapping draws.
+    let auto_cap = capture_pgs1_stream_deterministic(
+        &stream,
+        2,
+        64,
+        64,
+        1.0,
+        22,
+        policy,
+        &[],
+        0xCAFE_1234,
+        0xCAFE_0001,
+        0xBEEF_0002,
+    )
+    .expect("auto PGS1 capture");
+    let auto_stats = auto_cap.overdraw_stats();
+    assert!(auto_stats.covered_pixels > 0);
+    assert!(auto_stats.max_overdraw >= 1);
+}
+
+#[test]
+fn hardening_enforces_2048_cap_rejects_corrupt_wire_and_detects_live_tamper() {
+    use progpu::native_scene::frame_profiler::{
+        OVERDRAW_BOX_FLAG_DISABLED, PGFC_MAX_TIMESTAMPED_PASSES,
+    };
+
+    // 1. WebGPU 4096-query / 2048-pass cap
+    assert_eq!(PGFC_MAX_TIMESTAMPED_PASSES, 2048);
+    assert_eq!(try_allocate_timestamp_pair(2047, 2048), Some((4094, 4095)));
+    assert_eq!(try_allocate_timestamp_pair(2048, 2048), None);
+    assert_eq!(try_allocate_timestamp_pair(0, 2049), None);
+
+    // 2. Disabled overdraw box flag is skipped cleanly.
+    let boxes = [
+        FrameOverdrawBox {
+            min_x: 0,
+            min_y: 0,
+            max_x: 4,
+            max_y: 4,
+            weight: 1,
+            pass_index: 0,
+            flags: 1,
+            reserved: 0,
+        },
+        FrameOverdrawBox {
+            min_x: 0,
+            min_y: 0,
+            max_x: 4,
+            max_y: 4,
+            weight: 5,
+            pass_index: 0,
+            flags: OVERDRAW_BOX_FLAG_DISABLED,
+            reserved: 0,
+        },
+    ];
+    let grid = rasterize_overdraw_grid(4, 4, &boxes).expect("rasterize");
+    assert_eq!(grid, vec![1u8; 16]);
+
+    // Helper to re-sign whole-archive checksum after mutating raw wire bytes so decoder checks
+    // exercise structural validation rather than checksum rejection.
+    let resign = |buf: &mut [u8]| {
+        let len = buf.len();
+        let csum = compute_fnv1a64(&buf[..len - 8], FNV1A_OFFSET_BASIS);
+        buf[len - 8..].copy_from_slice(&csum.to_le_bytes());
+    };
+
+    // 3. Build an archive with non-8-aligned label length ("A" -> 3 bytes -> 5 padding bytes)
+    //    and non-8-aligned command stream (3 bytes -> 5 padding bytes) and verify non-zero padding
+    //    and invalid UTF-8 are rejected even with valid checksums!
+    let mut cap = build_canonical_capture(1500, 4200, 0x1111, 0x2222, &boxes[..1], 65_536, 4_096);
+    cap.passes.truncate(1);
+    cap.passes[0].label = "A".to_string();
+    cap.command_stream = vec![0x50, 0x47, 0x53];
+    let encoded = encode_pgfc(&cap).expect("encode compact");
+    assert!(decode_pgfc(&encoded).is_ok());
+
+    // Header(64) + 1*Pass(64) + Mem(80) = 208 -> label table: [1, 0, 'A', pad, pad, pad, pad, pad]
+    let mut bad_pad = encoded.clone();
+    bad_pad[208 + 3] = 0xAA;
+    resign(&mut bad_pad);
+    assert!(decode_pgfc(&bad_pad).is_err());
+
+    // Invalid UTF-8 in label byte (0xFF) with valid checksum -> must reject.
+    let mut bad_utf8 = encoded.clone();
+    bad_utf8[208 + 2] = 0xFF;
+    resign(&mut bad_utf8);
+    assert!(decode_pgfc(&bad_utf8).is_err());
+
+    // Non-zero reserved dword in memory record (offset 64 + 64 + 76 = 204) -> must reject.
+    let mut bad_mem_res = encoded.clone();
+    bad_mem_res[204] = 1;
+    resign(&mut bad_mem_res);
+    assert!(decode_pgfc(&bad_mem_res).is_err());
+
+    // 4. Fail-closed dropped framebuffer_hash = 0 (even without require_formal_attestation)
+    let policy = FrameMemoryBudgetPolicy {
+        max_gpu_bytes: 16 * 1024 * 1024,
+        max_staging_bytes: 4 * 1024 * 1024,
+        suspend_target_bytes: 4 * 1024 * 1024,
+        max_frame_gpu_duration_ns: 16_000_000,
+        max_overdraw_depth: 6,
+        max_mean_overdraw_milli: 4000,
+    };
+    let baseline = build_canonical_capture(1500, 4200, 0x1111, 0x2222, &boxes[..1], 65_536, 4_096);
+    let mut dropped_fb = baseline.clone();
+    dropped_fb.trailer.framebuffer_hash = 0;
+    let fb_rep = verify_deterministic_replay(&baseline, &dropped_fb, policy, false);
+    assert!(!fb_rep.passed);
+    assert!(!fb_rep.framebuffer_matched);
+
+    // 5. Live payload tamper detection: mutating command_stream or overdraw_grid in memory
+    //    WITHOUT changing trailer must STILL fail closed!
+    let mut tampered_stream = baseline.clone();
+    tampered_stream.command_stream[0] ^= 0xFF;
+    let stream_rep = verify_deterministic_replay(&baseline, &tampered_stream, policy, true);
+    assert!(!stream_rep.passed);
+    assert!(!stream_rep.command_stream_matched);
+
+    let mut tampered_od = baseline.clone();
+    tampered_od.overdraw_grid[0] = tampered_od.overdraw_grid[0].wrapping_add(1);
+    let od_rep = verify_deterministic_replay(&baseline, &tampered_od, policy, true);
+    assert!(!od_rep.passed);
+    assert!(!od_rep.overdraw_matched);
+
+    // 6. RFC 8259 control character escaping (< 0x20) + ProGPU Memory counter in Chrome Trace JSON.
+    let mut ctrl_cap = baseline.clone();
+    ctrl_cap.passes[0].label = "Pass\"\x01\x1f\t\n\\End".to_string();
+    let trace = export_chrome_trace_json(&ctrl_cap);
+    assert!(trace.contains("\\u0001"));
+    assert!(trace.contains("\\u001f"));
+    assert!(trace.contains("\\t\\n\\\\End"));
+    assert!(trace.contains("\"name\":\"ProGPU Memory\""));
+    assert!(trace.contains("\"ph\":\"C\""));
+    assert!(!trace.bytes().any(|b| b < 0x20));
 }

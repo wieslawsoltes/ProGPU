@@ -995,32 +995,106 @@ fn differential_adapter_policy_against_lean_oracle() {
 #[test]
 fn lean_oracle_frame_capture_profiler_parity() {
     use crate::native_scene::frame_profiler::{
-        FrameMemoryBudgetPolicy, FrameOverdrawBox, OverdrawHeatmapStats, classify_overdraw_bucket,
-        compute_timestamp_duration_ns, evaluate_memory_budget, rasterize_overdraw_grid,
-        try_allocate_timestamp_pair,
+        FrameDeterminismTrailer, FrameGraphCapture, FrameMemoryBudgetPolicy, FrameOverdrawBox,
+        FramePassKind, FramePassRecord, OverdrawHeatmapStats, classify_overdraw_bucket,
+        compute_timestamp_duration_ns, decode_pgfc, encode_pgfc, evaluate_memory_budget,
+        rasterize_overdraw_grid, try_allocate_timestamp_pair, verify_deterministic_replay,
     };
 
     let mut queries = Vec::new();
     let mut expected = Vec::new();
 
-    // 1. PGFC archive total bytes (canonical 2-pass 664B fixture + edge sizes)
-    for &(passes, labels, stream, od) in
-        &[(0u32, 0u32, 0u32, 0u32), (2, 52, 16, 256), (5, 13, 25, 100)]
-    {
-        let al = |v: u64| (v + 7) & !7;
-        let rust_total = 64
-            + u64::from(passes) * 64
-            + 80
-            + al(u64::from(labels))
-            + al(u64::from(stream))
-            + al(u64::from(od))
-            + 64;
-        queries.push(format!("pgfc_total_bytes {passes} {labels} {stream} {od}"));
-        expected.push(rust_total.to_string());
-    }
+    // 1. PGFC archive total bytes verified directly against real `encode_pgfc(&capture).len()`
+    let draft_cap = FrameGraphCapture {
+        frame_index: 7,
+        viewport_width: 16,
+        viewport_height: 16,
+        dpi_scale: 1.0,
+        target_format: 22,
+        flags: 0x07,
+        passes: vec![
+            FramePassRecord {
+                pass_index: 0,
+                kind: FramePassKind::Compute,
+                parent_pass_index: u32::MAX,
+                draw_calls: 0,
+                dispatch_calls: 1,
+                primitive_count: 4,
+                begin_timestamp_slot: 0,
+                end_timestamp_slot: 1,
+                gpu_begin_ticks: 100,
+                gpu_end_ticks: 200,
+                gpu_duration_ns: 1000,
+                cpu_encode_ns: 500,
+                label: "ProGPU::GlyphRasterCompute".to_string(),
+            },
+            FramePassRecord {
+                pass_index: 1,
+                kind: FramePassKind::Render,
+                parent_pass_index: u32::MAX,
+                draw_calls: 3,
+                dispatch_calls: 0,
+                primitive_count: 12,
+                begin_timestamp_slot: 2,
+                end_timestamp_slot: 3,
+                gpu_begin_ticks: 300,
+                gpu_end_ticks: 450,
+                gpu_duration_ns: 1500,
+                cpu_encode_ns: 700,
+                label: "ProGPU::MainRenderPass".to_string(),
+            },
+        ],
+        memory_budget: evaluate_memory_budget(
+            FrameMemoryBudgetPolicy::default(),
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            OverdrawHeatmapStats::default(),
+            1.0,
+        )
+        .expect("default memory budget"),
+        command_stream: vec![
+            0x50, 0x47, 0x53, 0x31, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
+        ],
+        overdraw_width: 16,
+        overdraw_height: 16,
+        overdraw_grid: vec![1u8; 256],
+        trailer: FrameDeterminismTrailer {
+            command_stream_hash: 0,
+            pass_graph_hash: 0,
+            overdraw_hash: 0,
+            framebuffer_hash: 0x1122_3344_5566_7788,
+            text_proof_digest: 0xAAAA_BBBB,
+            geometry_proof_digest: 0xCCCC_DDDD,
+            gate_flags: 0,
+            archive_checksum: 0,
+        },
+    };
+    let encoded = encode_pgfc(&draft_cap).expect("encode_pgfc");
+    let real_cap = decode_pgfc(&encoded).expect("decode_pgfc");
+    let label_bytes: usize = real_cap.passes.iter().map(|p| 2 + p.label.len()).sum();
+    queries.push(format!(
+        "pgfc_total_bytes {} {} {} {}",
+        real_cap.passes.len(),
+        label_bytes,
+        real_cap.command_stream.len(),
+        real_cap.overdraw_grid.len()
+    ));
+    expected.push(encoded.len().to_string());
 
-    // 2. WebGPU timestamp slot pair allocation
-    for &(p, max_p) in &[(0u32, 16u32), (7, 16), (16, 16), (4095, 4096), (0, 4097)] {
+    // 2. WebGPU timestamp slot pair allocation (2048-pass = 4096-slot WebGPU limit)
+    for &(p, max_p) in &[
+        (0u32, 16u32),
+        (7, 16),
+        (16, 16),
+        (2047, 2048),
+        (2048, 2048),
+        (0, 2049),
+    ] {
         queries.push(format!("timestamp_pair {p} {max_p}"));
         match try_allocate_timestamp_pair(p, max_p) {
             Some((b, e)) => expected.push(format!("{b} {e}")),
@@ -1028,15 +1102,17 @@ fn lean_oracle_frame_capture_profiler_parity() {
         }
     }
 
-    // 3. Timestamp nanosecond duration conversion (exact integer periods)
-    for &(b, e, period) in &[
-        (1000u64, 1150u64, 10u64),
-        (2000, 2420, 10),
-        (500, 500, 10),
-        (600, 500, 10),
+    // 3. Timestamp nanosecond duration conversion (integer + fractional 25/2 = 12.5 periods)
+    for &(b, e, p_num, p_den) in &[
+        (1000u64, 1150u64, 10u64, 1u64),
+        (2000, 2420, 10, 1),
+        (100, 250, 25, 2),
+        (500, 500, 10, 1),
+        (600, 500, 10, 1),
     ] {
-        queries.push(format!("timestamp_dur_ns {b} {e} {period} 1"));
-        let rust_ns = compute_timestamp_duration_ns(b, e, period as f32);
+        queries.push(format!("timestamp_dur_ns {b} {e} {p_num} {p_den}"));
+        let period = (p_num as f32) / (p_den as f32);
+        let rust_ns = compute_timestamp_duration_ns(b, e, period);
         expected.push(rust_ns.to_string());
     }
 
@@ -1073,7 +1149,7 @@ fn lean_oracle_frame_capture_profiler_parity() {
         expected.push(format!("{depth} {bucket}"));
     }
 
-    // 5. Memory budget utilization in basis points
+    // 5. Memory budget utilization + full `budget_within_limits` parity
     for &(owned, max_gpu) in &[
         (86_016u64, 16 * 1024 * 1024),
         (1024, 1024),
@@ -1099,6 +1175,88 @@ fn lean_oracle_frame_capture_profiler_parity() {
         .expect("eval budget");
         queries.push(format!("budget_util_bps {owned} {max_gpu}"));
         expected.push(rec.utilization_bps.to_string());
+    }
+
+    let budget_policy = FrameMemoryBudgetPolicy {
+        max_gpu_bytes: 16 * 1024 * 1024,
+        max_staging_bytes: 4 * 1024 * 1024,
+        suspend_target_bytes: 4 * 1024 * 1024,
+        max_frame_gpu_duration_ns: 16_000_000,
+        max_overdraw_depth: 6,
+        max_mean_overdraw_milli: 3500,
+    };
+    for &(owned, stg, dur, max_od, mean_od) in &[
+        (86_016u64, 16_384u64, 5_700u64, 3u32, 1500u32),
+        (20_000_000, 16_384, 5_700, 3, 1500),
+        (86_016, 16_384, 5_700, 9, 1500),
+    ] {
+        let rec = evaluate_memory_budget(
+            budget_policy,
+            owned,
+            0,
+            stg,
+            owned,
+            1,
+            0,
+            dur,
+            OverdrawHeatmapStats {
+                max_overdraw: max_od,
+                mean_overdraw_milli: mean_od,
+                ..Default::default()
+            },
+            1.0,
+        )
+        .expect("eval budget_within_limits");
+        queries.push(format!(
+            "budget_within_limits {} {} {} {} {} {} {} {} {} {} {}",
+            budget_policy.max_gpu_bytes,
+            budget_policy.max_staging_bytes,
+            budget_policy.suspend_target_bytes,
+            budget_policy.max_frame_gpu_duration_ns,
+            budget_policy.max_overdraw_depth,
+            budget_policy.max_mean_overdraw_milli,
+            owned,
+            stg,
+            dur,
+            max_od,
+            mean_od
+        ));
+        expected.push(if rec.is_within_budget() { "1" } else { "0" }.to_string());
+    }
+
+    // 6. Fail-closed `replay_gate_passes` differential check (matching + dropped framebufferHash + dropped proof)
+    let mut rep_same = real_cap.clone();
+    rep_same.passes[0].gpu_duration_ns = 9999; // timing jitter ignored
+    let mut rep_dropped_fb = real_cap.clone();
+    rep_dropped_fb.trailer.framebuffer_hash = 0;
+    let mut rep_missing_proof = real_cap.clone();
+    rep_missing_proof.trailer.text_proof_digest = 0;
+    let unbound_policy = FrameMemoryBudgetPolicy::default();
+    for (rep, req_formal) in [
+        (&rep_same, true),
+        (&rep_dropped_fb, false),
+        (&rep_missing_proof, true),
+    ] {
+        let report = verify_deterministic_replay(&real_cap, rep, unbound_policy, req_formal);
+        let bt = &real_cap.trailer;
+        let rt = &rep.trailer;
+        queries.push(format!(
+            "replay_gate_passes {} {} {} {} {} {} {} {} {} {} {} {} 1 {}",
+            bt.command_stream_hash,
+            bt.pass_graph_hash,
+            bt.overdraw_hash,
+            bt.framebuffer_hash,
+            bt.text_proof_digest,
+            bt.geometry_proof_digest,
+            rt.command_stream_hash,
+            rt.pass_graph_hash,
+            rt.overdraw_hash,
+            rt.framebuffer_hash,
+            rt.text_proof_digest,
+            rt.geometry_proof_digest,
+            if req_formal { 1 } else { 0 }
+        ));
+        expected.push(if report.passed { "1" } else { "0" }.to_string());
     }
 
     if let Some(lines) = query_lean_oracle(&queries) {

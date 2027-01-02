@@ -2,6 +2,7 @@
 #include "progpu_native_frame_profiler.hpp"
 
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -127,6 +128,120 @@ bool test_overdraw_and_replay_gate() {
     const std::string trace = progpu::profiler::export_chrome_trace_json(baseline);
     CHECK(trace.find("\"traceEvents\":[") != std::string::npos);
     CHECK(trace.find("ProGPU::MainRenderPass") != std::string::npos);
+    CHECK(trace.find("\"name\":\"ProGPU Memory\"") != std::string::npos);
+    CHECK(trace.find("\"ph\":\"C\"") != std::string::npos);
+    return true;
+}
+
+bool test_hardening_and_edge_cases() {
+    // 1. WebGPU 4096-query / 2048-pass cap.
+    std::uint32_t b = 0U, e = 0U;
+    CHECK(progpu::profiler::kPgfcMaxTimestampedPasses == 2048U);
+    CHECK(progpu::profiler::try_allocate_timestamp_pair(2047U, 2048U, b, e));
+    CHECK(b == 4094U && e == 4095U);
+    CHECK(!progpu::profiler::try_allocate_timestamp_pair(2048U, 2048U, b, e));
+    CHECK(!progpu::profiler::try_allocate_timestamp_pair(0U, 2049U, b, e));
+
+    // 2. Disabled overdraw box flag skipped cleanly.
+    const progpu::profiler::frame_overdraw_box boxes[2] = {
+        {0U, 0U, 4U, 4U, 1U, 0U, 1U, 0U},
+        {0U, 0U, 4U, 4U, 5U, 0U, progpu::profiler::kOverdrawBoxFlagDisabled, 0U},
+    };
+    std::vector<std::uint8_t> grid;
+    CHECK(progpu::profiler::rasterize_overdraw_grid(4U, 4U, boxes, 2U, grid));
+    CHECK(grid.size() == 16U);
+    for (const std::uint8_t px : grid) {
+        CHECK(px == 1U);
+    }
+
+    // 3. Overflow-free portable 128-bit utilization_bps for large byte counts.
+    progpu::profiler::frame_memory_budget_policy huge_pol{};
+    huge_pol.max_gpu_bytes = (1ULL << 55U);
+    progpu::profiler::frame_memory_budget_record huge_rec{};
+    CHECK(progpu::profiler::evaluate_memory_budget(
+        huge_pol, (1ULL << 54U), 0ULL, 0ULL, (1ULL << 54U), 1U, 0U, 0ULL, {}, 1.0f, huge_rec));
+    CHECK(huge_rec.utilization_bps == 5000U);
+
+    progpu::profiler::frame_memory_budget_policy tiny_pol{};
+    tiny_pol.max_gpu_bytes = 1ULL;
+    progpu::profiler::frame_memory_budget_record sat_rec{};
+    CHECK(progpu::profiler::evaluate_memory_budget(
+        tiny_pol, (1ULL << 50U), 0ULL, 0ULL, (1ULL << 50U), 1U, 0U, 0ULL, {}, 1.0f, sat_rec));
+    CHECK(sat_rec.utilization_bps == 0xFFFFFFFFU);
+
+    // Helper to re-sign whole-archive checksum so structural checks are exercised directly.
+    auto resign = [](std::vector<std::uint8_t>& buf) {
+        const std::uint64_t csum = progpu::profiler::compute_fnv1a64(buf.data(), buf.size() - 8U);
+        for (std::size_t i = 0; i < 8U; ++i) {
+            buf[buf.size() - 8U + i] = static_cast<std::uint8_t>((csum >> (i * 8U)) & 0xFFU);
+        }
+    };
+
+    // 4. Reject non-zero padding, invalid UTF-8 labels, and non-zero reserved words even with valid checksums.
+    auto compact = progpu::profiler::build_canonical_cross_language_fixture(
+        0x1111ULL, 0x2222ULL, 1500ULL, 4200ULL);
+    compact.passes.resize(1U);
+    compact.passes[0].label = "A";
+    compact.command_stream = {0x50U, 0x47U, 0x53U};
+    std::vector<std::uint8_t> encoded;
+    CHECK(progpu::profiler::encode_pgfc(compact, encoded));
+    progpu::profiler::frame_graph_capture decoded{};
+    CHECK(progpu::profiler::decode_pgfc(encoded.data(), encoded.size(), decoded));
+
+    auto bad_pad = encoded;
+    bad_pad[208U + 3U] = 0xAAU;
+    resign(bad_pad);
+    CHECK(!progpu::profiler::decode_pgfc(bad_pad.data(), bad_pad.size(), decoded));
+
+    auto bad_utf8 = encoded;
+    bad_utf8[208U + 2U] = 0xFFU;
+    resign(bad_utf8);
+    CHECK(!progpu::profiler::decode_pgfc(bad_utf8.data(), bad_utf8.size(), decoded));
+
+    auto bad_mem_res = encoded;
+    bad_mem_res[204U] = 1U;
+    resign(bad_mem_res);
+    CHECK(!progpu::profiler::decode_pgfc(bad_mem_res.data(), bad_mem_res.size(), decoded));
+
+    // 5. Fail-closed dropped framebuffer_hash = 0 and live payload tamper detection.
+    const auto baseline = progpu::profiler::build_canonical_cross_language_fixture(
+        0x1111222233334444ULL, 0x5555666677778888ULL, 1500ULL, 4200ULL);
+    progpu::profiler::frame_memory_budget_policy policy{};
+    policy.max_gpu_bytes = 16ULL * 1024ULL * 1024ULL;
+    policy.max_staging_bytes = 4ULL * 1024ULL * 1024ULL;
+    policy.suspend_target_bytes = 4ULL * 1024ULL * 1024ULL;
+    policy.max_frame_gpu_duration_ns = 16000000ULL;
+    policy.max_overdraw_depth = 6U;
+    policy.max_mean_overdraw_milli = 4000U;
+
+    auto dropped_fb = baseline;
+    dropped_fb.trailer.framebuffer_hash = 0ULL;
+    const auto fb_rep = progpu::profiler::verify_deterministic_replay(baseline, dropped_fb, policy, false);
+    CHECK(!fb_rep.passed);
+    CHECK(!fb_rep.framebuffer_matched);
+
+    auto tampered_stream = baseline;
+    tampered_stream.command_stream[0] ^= 0xFFU;
+    const auto stream_rep = progpu::profiler::verify_deterministic_replay(baseline, tampered_stream, policy, true);
+    CHECK(!stream_rep.passed);
+    CHECK(!stream_rep.command_stream_matched);
+
+    auto tampered_od = baseline;
+    tampered_od.overdraw_grid[0] = static_cast<std::uint8_t>(tampered_od.overdraw_grid[0] + 1U);
+    const auto od_rep = progpu::profiler::verify_deterministic_replay(baseline, tampered_od, policy, true);
+    CHECK(!od_rep.passed);
+    CHECK(!od_rep.overdraw_matched);
+
+    // 6. RFC 8259 control character escaping (< 0x20) in Chrome Trace JSON.
+    auto ctrl_cap = baseline;
+    ctrl_cap.passes[0].label = std::string("Pass\"\x01\x1f\t\n\\End", 13U);
+    const std::string ctrl_trace = progpu::profiler::export_chrome_trace_json(ctrl_cap);
+    CHECK(ctrl_trace.find("\\u0001") != std::string::npos);
+    CHECK(ctrl_trace.find("\\u001f") != std::string::npos);
+    CHECK(ctrl_trace.find("\\t\\n\\\\End") != std::string::npos);
+    for (const unsigned char ch : ctrl_trace) {
+        CHECK(ch >= 0x20U);
+    }
     return true;
 }
 
@@ -227,10 +342,17 @@ int main(int argc, char** argv) {
 
     // Default CTest unit test suite
     static_assert(sizeof(progpu_native_frame_capture_options) == 72U);
+    static_assert(offsetof(progpu_native_frame_capture_options, max_gpu_bytes) == 24U);
+    static_assert(offsetof(progpu_native_frame_capture_options, text_proof_digest) == 56U);
+    static_assert(offsetof(progpu_native_frame_capture_options, geometry_proof_digest) == 64U);
     static_assert(sizeof(progpu_native_frame_capture_summary) == 136U);
+    static_assert(offsetof(progpu_native_frame_capture_summary, total_gpu_duration_ns) == 48U);
+    static_assert(offsetof(progpu_native_frame_capture_summary, command_stream_hash) == 80U);
+    static_assert(offsetof(progpu_native_frame_capture_summary, archive_checksum) == 128U);
     if (!test_pgfc_roundtrip_and_tamper() ||
         !test_timestamps_and_memory_budget() ||
-        !test_overdraw_and_replay_gate()) {
+        !test_overdraw_and_replay_gate() ||
+        !test_hardening_and_edge_cases()) {
         return 1;
     }
     std::printf("progpu_native_frame_profiler_tests: ALL PASSED\n");

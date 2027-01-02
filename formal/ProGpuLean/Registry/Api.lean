@@ -42,7 +42,8 @@ def laws : List LawEntry := [
   LawEntry.mk "ProGpuLean.Api.NativeCoreCApi.native_dx12_adapter_and_frames_in_flight" "Api/NativeCAbi" "src/ProGPU.Native/include/progpu_native_dx12.h" "L1-L150" "DX12 adapter ABI v1, 3-frame ring slot indexing, 6 disjoint feature bitmasks, and 8 distinct resource states.",
   LawEntry.mk "ProGpuLean.Api.NativeCoreCApi.native_rhi_interop_and_custom_spi_gate" "Api/NativeCAbi" "src/ProGPU.Native/include/progpu_native_rhi_interop.h" "L1-L220" "Vulkan/Metal external command-buffer ABI v1 and Closed-Console Partner Custom RHI SPI v1 fail-closed vtable validation.",
   LawEntry.mk "ProGpuLean.Api.ManagedNativeContractApi.managed_native_frame_capture_contract_layouts_exact" "Api/ManagedNativeContract" "src/ProGPU.Backend.Native/Generated/NativeContract.g.cs" "L1295-L1350" "Generated FrameCaptureOptions (72B) and FrameCaptureSummary (136B) are 8-byte aligned with disjoint capture/replay bitmasks.",
-  LawEntry.mk "ProGpuLean.Api.NativeCoreCApi.native_core_frame_capture_abi_v5_parity" "Api/NativeCAbi" "src/ProGPU.Native/include/progpu_native.h" "L4940-L5030" "Additive ABI v5 PGFC magic, 72B options, 136B summary, disjoint flag masks, and 6 distinct pass kinds."
+  LawEntry.mk "ProGpuLean.Api.NativeCoreCApi.native_core_frame_capture_abi_v5_parity" "Api/NativeCAbi" "src/ProGPU.Native/include/progpu_native.h" "L4940-L5030" "Additive ABI v5 PGFC magic, 72B options, 136B summary, disjoint flag masks, and 6 distinct pass kinds.",
+  LawEntry.mk "ProGpuLean.Api.RustBindingsApi.rust_frame_capture_ffi_abi_parity" "Api/RustBindings" "bindings/rust/progpu-native/src/gaming.rs" "L480-L790" "Rust progpu-native-sys & progpu-native frame capture 72B/136B #[repr(C)] structs and two-pass FFI export bounds."
 ]
 
 end ProGpuLean.Registry.Api

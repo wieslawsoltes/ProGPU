@@ -1,4 +1,5 @@
 import ProGpuLean.Core.Models.FileInvariants
+import ProGpuLean.Api.NativeCoreCApi
 
 /-!
   # ProGPU Managed C# <-> Native C-ABI Generated Contract Proofs
@@ -78,12 +79,14 @@ theorem managed_native_text_styles_run_slice_safe
     ProGpuLean.Core.Models.FileInvariants.sliceSafe (scalarStart + subOff) subLen total :=
   ProGpuLean.Core.Models.FileInvariants.subslice_safe h1 h2
 
-/-- `NativeContract.g.cs` & `NativeMethods.cs`: `FrameCaptureOptions` (`72B`) and
-    `FrameCaptureSummary` (`136B`) are 8-byte aligned and match the additive C-ABI v5
-    capture (`5` flags) and replay-gate (`7` flags) bitmasks without collision. -/
+/-- `NativeContract.g.cs`, `NativeMethods.cs`, `NativeDawnMethods.cs`, and `NativeCompositor.cs`:
+    `FrameCaptureOptions` (`72B`) and `FrameCaptureSummary` (`136B`) match the exact
+    `AbiLayout.layoutStruct`-verified C-ABI v5 layouts and capture/replay-gate bitmasks. -/
 theorem managed_native_frame_capture_contract_layouts_exact :
-    72 % 8 = 0 ∧
-    136 % 8 = 0 ∧
+    ProGpuLean.Api.NativeCoreCApi.frameCaptureOptionsSize = 72 ∧
+    ProGpuLean.Api.NativeCoreCApi.frameCaptureSummarySize = 136 ∧
+    ProGpuLean.Api.NativeCoreCApi.frameCaptureOptionsSize % 8 = 0 ∧
+    ProGpuLean.Api.NativeCoreCApi.frameCaptureSummarySize % 8 = 0 ∧
     ProGpuLean.Core.Models.FileInvariants.pairwiseDisjointMasks [1, 2, 4, 8, 16] = true ∧
     ProGpuLean.Core.Models.FileInvariants.pairwiseDisjointMasks [1, 2, 4, 8, 16, 32, 64] = true := by
   decide

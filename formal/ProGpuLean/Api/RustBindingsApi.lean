@@ -1,13 +1,16 @@
 import ProGpuLean.Core.Models.FileInvariants
+import ProGpuLean.Api.NativeCoreCApi
 
 /-!
   # ProGPU Safe Rust Bindings Public API Proofs
-  Covers `bindings/rust/progpu-native` (`SceneWriter`, `SceneWriteError`, `submit_scene_stream`)
-  and `bindings/rust/progpu-native-sys` FFI contracts.
+  Covers `bindings/rust/progpu-native` (`SceneWriter`, `SceneWriteError`, `submit_scene_stream`,
+  and safe frame-capture/profiler/replay FFI wrappers) and `bindings/rust/progpu-native-sys`
+  ABI v5 FFI contracts.
 -/
 
 namespace ProGpuLean.Api.RustBindingsApi
 open ProGpuLean.Core.Models.FileInvariants
+open ProGpuLean.Api.NativeCoreCApi
 
 /-- Safe Rust `SceneWriter` stream buffer model: 8-byte aligned records, monotonic cursor,
     and bounded capacity ceiling. -/
@@ -42,5 +45,24 @@ theorem rust_submit_scene_stream_abi_gate (abiVersion byteLen : Nat) :
       abiVersion = 5 ∧ 0 < byteLen ∧ byteLen ≤ maxSceneStreamBytes) := by
   unfold canSubmitStream
   refine ⟨by simp, by simp⟩
+
+/-- Two-pass FFI export buffer sizing (`export_frame_capture`, Chrome Trace, Overdraw RGBA8):
+    when the second pass writes `written ≤ required`, truncating a buffer of length `required`
+    preserves exact output length without out-of-bounds access. -/
+def twoPassExportLength (required written : Nat) : Nat := min written required
+
+/-- `bindings/rust/progpu-native` & `bindings/rust/progpu-native-sys` frame capture ABI v5 parity:
+    `#[repr(C)]` `progpu_native_frame_capture_options` (72B) and `progpu_native_frame_capture_summary`
+    (136B) match the C ABI layout verbatim, and two-pass FFI export sizing never exceeds capacity. -/
+theorem rust_frame_capture_ffi_abi_parity (required written : Nat) :
+    frameCaptureOptionsSize = 72 ∧
+    frameCaptureSummarySize = 136 ∧
+    frameCaptureOptionsSize % 8 = 0 ∧
+    frameCaptureSummarySize % 8 = 0 ∧
+    twoPassExportLength required written ≤ required ∧
+    twoPassExportLength required written ≤ written := by
+  have hCore := native_core_frame_capture_abi_v5_parity
+  unfold twoPassExportLength
+  refine ⟨hCore.2.1, hCore.2.2.1, ?_, ?_, Nat.min_le_right _ _, Nat.min_le_left _ _⟩ <;> omega
 
 end ProGpuLean.Api.RustBindingsApi

@@ -4767,3 +4767,59 @@ public readonly record struct NativeRendererInfo(
     uint BackendAbi,
     NativeRendererCapabilities Capabilities,
     string Name);
+
+[Flags]
+public enum NativeFrameCaptureOptionFlags : uint
+{
+    None = 0,
+    Enable = 1U << 0,
+    Timestamps = 1U << 1,
+    Overdraw = 1U << 2,
+    RequireFormal = 1U << 3
+}
+
+public readonly record struct NativeFrameCaptureOptions(
+    NativeFrameCaptureOptionFlags Flags,
+    uint MaxProfiledPasses = 256,
+    uint MaxOverdrawDepth = 0,
+    uint MaxMeanOverdrawMilli = 0,
+    ulong MaxGpuBytes = 0,
+    ulong MaxStagingBytes = 0,
+    ulong SuspendTargetBytes = 0,
+    ulong MaxFrameGpuDurationNs = 0,
+    ulong TextProofDigest = 0,
+    ulong GeometryProofDigest = 0);
+
+public readonly record struct NativeFrameCaptureSummary(
+    uint Flags,
+    ulong FrameIndex,
+    uint ViewportWidth,
+    uint ViewportHeight,
+    uint PassCount,
+    uint BudgetFlags,
+    uint UtilizationBps,
+    uint MaxOverdraw,
+    uint MeanOverdrawMilli,
+    uint GateFlags,
+    ulong TotalGpuDurationNs,
+    ulong TotalCpuEncodeNs,
+    ulong OwnedGpuBytes,
+    ulong ArchiveByteSize,
+    ulong CommandStreamHash,
+    ulong PassGraphHash,
+    ulong OverdrawHash,
+    ulong FramebufferHash,
+    ulong TextProofDigest,
+    ulong GeometryProofDigest,
+    ulong ArchiveChecksum);
+
+public readonly record struct NativeFrameCaptureReplayResult(
+    bool Passed,
+    uint GateFlags,
+    uint BudgetViolations,
+    NativeFrameCaptureSummary? ReplaySummary = null);
+
+public readonly record struct NativeOverdrawRgba8Image(
+    uint Width,
+    uint Height,
+    byte[] Pixels);

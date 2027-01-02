@@ -375,4 +375,64 @@ internal static unsafe partial class NativeDawnMethods
     [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_wait_prewarm")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     internal static partial NativeRendererStatus WaitPrewarm(nint engine);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_set_frame_capture_options")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus SetFrameCaptureOptions(
+        nint engine,
+        NativeMethods.FrameCaptureOptions* options);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_get_frame_capture_summary")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus GetFrameCaptureSummary(
+        nint engine,
+        NativeMethods.FrameCaptureSummary* summary);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_export_frame_capture")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus ExportFrameCapture(
+        nint engine,
+        byte* destination,
+        nuint destinationCapacity,
+        nuint* writtenBytes);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_verify_frame_capture_replay")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus VerifyFrameCaptureReplay(
+        nint engine,
+        byte* baselinePgfc,
+        nuint baselinePgfcSize,
+        uint requireFormalAttestation,
+        uint* outGateFlags,
+        uint* outBudgetViolations);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_replay_frame_capture")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus ReplayFrameCapture(
+        nint engine,
+        NativeMethods.SceneFrame* frame,
+        byte* baselinePgfc,
+        nuint baselinePgfcSize,
+        uint requireFormalAttestation,
+        uint* outGateFlags,
+        uint* outBudgetViolations,
+        NativeMethods.FrameCaptureSummary* outReplaySummary);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_export_frame_capture_chrome_trace")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus ExportFrameCaptureChromeTrace(
+        nint engine,
+        byte* destination,
+        nuint destinationCapacity,
+        nuint* writtenBytes);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_export_frame_capture_overdraw_rgba8")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus ExportFrameCaptureOverdrawRgba8(
+        nint engine,
+        byte* destination,
+        nuint destinationCapacity,
+        uint* outWidth,
+        uint* outHeight,
+        nuint* writtenBytes);
 }

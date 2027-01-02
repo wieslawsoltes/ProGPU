@@ -537,3 +537,112 @@ extern "C" {
         user_data: *mut c_void,
     ) -> progpu_native_status;
 }
+
+// Deterministic Frame Capture, WebGPU Timestamp Profiler & PGFC v1 Replay Gate API (ABI v5).
+pub const PROGPU_NATIVE_FRAME_CAPTURE_MAGIC: u32 = 0x4346_4750;
+pub const PROGPU_NATIVE_FRAME_CAPTURE_VERSION: u32 = 1;
+pub const PROGPU_NATIVE_FRAME_CAPTURE_FLAG_HAS_TIMESTAMPS: u32 = 1 << 0;
+pub const PROGPU_NATIVE_FRAME_CAPTURE_FLAG_HAS_OVERDRAW: u32 = 1 << 1;
+pub const PROGPU_NATIVE_FRAME_CAPTURE_FLAG_HAS_COMMAND_STREAM: u32 = 1 << 2;
+pub const PROGPU_NATIVE_FRAME_CAPTURE_FLAG_HAS_FRAMEBUFFER_HASH: u32 = 1 << 3;
+pub const PROGPU_NATIVE_FRAME_CAPTURE_FLAG_HAS_FORMAL_ATTESTATION: u32 = 1 << 4;
+pub const PROGPU_NATIVE_FRAME_CAPTURE_OPT_ENABLE: u32 = 1 << 0;
+pub const PROGPU_NATIVE_FRAME_CAPTURE_OPT_TIMESTAMPS: u32 = 1 << 1;
+pub const PROGPU_NATIVE_FRAME_CAPTURE_OPT_OVERDRAW: u32 = 1 << 2;
+pub const PROGPU_NATIVE_FRAME_CAPTURE_OPT_REQUIRE_FORMAL: u32 = 1 << 3;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct progpu_native_frame_capture_options {
+    pub struct_size: u32,
+    pub flags: u32,
+    pub max_profiled_passes: u32,
+    pub max_overdraw_depth: u32,
+    pub max_mean_overdraw_milli: u32,
+    pub reserved0: u32,
+    pub max_gpu_bytes: u64,
+    pub max_staging_bytes: u64,
+    pub suspend_target_bytes: u64,
+    pub max_frame_gpu_duration_ns: u64,
+    pub text_proof_digest: u64,
+    pub geometry_proof_digest: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct progpu_native_frame_capture_summary {
+    pub struct_size: u32,
+    pub flags: u32,
+    pub frame_index: u64,
+    pub viewport_width: u32,
+    pub viewport_height: u32,
+    pub pass_count: u32,
+    pub budget_flags: u32,
+    pub utilization_bps: u32,
+    pub max_overdraw: u32,
+    pub mean_overdraw_milli: u32,
+    pub gate_flags: u32,
+    pub total_gpu_duration_ns: u64,
+    pub total_cpu_encode_ns: u64,
+    pub owned_gpu_bytes: u64,
+    pub archive_byte_size: u64,
+    pub command_stream_hash: u64,
+    pub pass_graph_hash: u64,
+    pub overdraw_hash: u64,
+    pub framebuffer_hash: u64,
+    pub text_proof_digest: u64,
+    pub geometry_proof_digest: u64,
+    pub archive_checksum: u64,
+}
+
+const _: [(); 72] = [(); core::mem::size_of::<progpu_native_frame_capture_options>()];
+const _: [(); 136] = [(); core::mem::size_of::<progpu_native_frame_capture_summary>()];
+
+extern "C" {
+    pub fn progpu_native_engine_set_frame_capture_options(
+        engine: *mut progpu_native_engine,
+        options: *const progpu_native_frame_capture_options,
+    ) -> progpu_native_status;
+    pub fn progpu_native_engine_get_frame_capture_summary(
+        engine: *const progpu_native_engine,
+        summary: *mut progpu_native_frame_capture_summary,
+    ) -> progpu_native_status;
+    pub fn progpu_native_engine_export_frame_capture(
+        engine: *const progpu_native_engine,
+        destination: *mut u8,
+        destination_capacity: usize,
+        written_bytes: *mut usize,
+    ) -> progpu_native_status;
+    pub fn progpu_native_engine_verify_frame_capture_replay(
+        engine: *const progpu_native_engine,
+        baseline_pgfc: *const u8,
+        baseline_pgfc_size: usize,
+        require_formal_attestation: u32,
+        out_gate_flags: *mut u32,
+        out_budget_violations: *mut u32,
+    ) -> progpu_native_status;
+    pub fn progpu_native_engine_replay_frame_capture(
+        engine: *mut progpu_native_engine,
+        frame: *const super::progpu::progpu_native_scene_frame,
+        baseline_pgfc: *const u8,
+        baseline_pgfc_size: usize,
+        require_formal_attestation: u32,
+        out_gate_flags: *mut u32,
+        out_budget_violations: *mut u32,
+        out_replay_summary: *mut progpu_native_frame_capture_summary,
+    ) -> progpu_native_status;
+    pub fn progpu_native_engine_export_frame_capture_chrome_trace(
+        engine: *const progpu_native_engine,
+        destination: *mut u8,
+        destination_capacity: usize,
+        written_bytes: *mut usize,
+    ) -> progpu_native_status;
+    pub fn progpu_native_engine_export_frame_capture_overdraw_rgba8(
+        engine: *const progpu_native_engine,
+        destination: *mut u8,
+        destination_capacity: usize,
+        out_width: *mut u32,
+        out_height: *mut u32,
+        written_bytes: *mut usize,
+    ) -> progpu_native_status;
+}

@@ -1177,4 +1177,34 @@ internal static unsafe partial class NativeMethods
         uint requireFormalAttestation,
         uint* outGateFlags,
         uint* outBudgetViolations);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_replay_frame_capture")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus ReplayFrameCapture(
+        nint engine,
+        SceneFrame* frame,
+        byte* baselinePgfc,
+        nuint baselinePgfcSize,
+        uint requireFormalAttestation,
+        uint* outGateFlags,
+        uint* outBudgetViolations,
+        FrameCaptureSummary* outReplaySummary);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_export_frame_capture_chrome_trace")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus ExportFrameCaptureChromeTrace(
+        nint engine,
+        byte* destination,
+        nuint destinationCapacity,
+        nuint* writtenBytes);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_export_frame_capture_overdraw_rgba8")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus ExportFrameCaptureOverdrawRgba8(
+        nint engine,
+        byte* destination,
+        nuint destinationCapacity,
+        uint* outWidth,
+        uint* outHeight,
+        nuint* writtenBytes);
 }

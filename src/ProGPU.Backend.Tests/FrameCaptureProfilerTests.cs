@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Numerics;
 using System.Text.Json;
 using ProGPU.Backend;
@@ -10,22 +11,15 @@ namespace ProGPU.Backend.Tests;
 
 public unsafe sealed class FrameCaptureProfilerTests
 {
-    private sealed class MockTimestampWebGpuApi :
-        IWebGpuApi,
-        IWebGpuRenderBundleApi,
-        IWebGpuRenderPassExtendedApi,
-        IWebGpuTimestampQueryApi
+    private class MockBaseWebGpuApi : IWebGpuApi
     {
         private nuint _nextHandle = 0x1000;
-        public int QuerySetsCreated { get; private set; }
-        public int QuerySetsResolved { get; private set; }
-        public uint LastResolvedFirstQuery { get; private set; }
-        public uint LastResolvedQueryCount { get; private set; }
         public int RenderPassesWithTimestamps { get; private set; }
         public int ComputePassesWithTimestamps { get; private set; }
         public int BufferCopies { get; private set; }
+        public int BuffersReleased { get; private set; }
 
-        private nuint Alloc() => _nextHandle += 0x10;
+        protected nuint Alloc() => _nextHandle += 0x10;
 
         public BindGroup* DeviceCreateBindGroup(Device* device, BindGroupDescriptor* descriptor) => (BindGroup*)Alloc();
         public BindGroupLayout* DeviceCreateBindGroupLayout(Device* device, BindGroupLayoutDescriptor* descriptor) => (BindGroupLayout*)Alloc();
@@ -100,7 +94,7 @@ public unsafe sealed class FrameCaptureProfilerTests
 
         public void BindGroupRelease(BindGroup* value) { }
         public void BindGroupLayoutRelease(BindGroupLayout* value) { }
-        public void BufferRelease(WgpuBuffer* value) { }
+        public void BufferRelease(WgpuBuffer* value) => BuffersReleased++;
         public void CommandBufferRelease(CommandBuffer* value) { }
         public void CommandEncoderRelease(CommandEncoder* value) { }
         public void ComputePassEncoderRelease(ComputePassEncoder* value) { }
@@ -113,6 +107,33 @@ public unsafe sealed class FrameCaptureProfilerTests
         public void TextureDestroy(Texture* value) { }
         public void TextureRelease(Texture* value) { }
         public void TextureViewRelease(TextureView* value) { }
+    }
+
+    private sealed class MockExternalPresentationWebGpuApi : MockBaseWebGpuApi, IWebGpuExternalSurfacePresentationApi
+    {
+        public int ExternalConfigureCalls { get; private set; }
+        public void ConfigureExternalSurface(Surface* surface, uint width, uint height) => ExternalConfigureCalls++;
+        public void UnconfigureExternalSurface(Surface* surface) { }
+        public PresentMode ConfigureExternalSurface(Surface* surface, uint width, uint height, bool vsync)
+        {
+            ExternalConfigureCalls++;
+            return vsync ? PresentMode.Fifo : PresentMode.Immediate;
+        }
+    }
+
+    private sealed class MockTimestampWebGpuApi :
+        MockBaseWebGpuApi,
+        IWebGpuRenderBundleApi,
+        IWebGpuRenderPassExtendedApi,
+        IWebGpuTimestampQueryApi
+    {
+        public int QuerySetsCreated { get; private set; }
+        public int QuerySetsResolved { get; private set; }
+        public int QuerySetsDestroyed { get; private set; }
+        public int QuerySetsReleased { get; private set; }
+        public uint LastResolvedFirstQuery { get; private set; }
+        public uint LastResolvedQueryCount { get; private set; }
+        public List<(uint FirstQuery, uint QueryCount)> ResolvedRanges { get; } = new();
 
         public RenderBundleEncoder* DeviceCreateRenderBundleEncoder(Device* device, RenderBundleEncoderDescriptor* descriptor) => (RenderBundleEncoder*)Alloc();
         public void RenderBundleEncoderSetPipeline(RenderBundleEncoder* encoder, RenderPipeline* pipeline) { }
@@ -147,10 +168,11 @@ public unsafe sealed class FrameCaptureProfilerTests
             QuerySetsResolved++;
             LastResolvedFirstQuery = firstQuery;
             LastResolvedQueryCount = queryCount;
+            ResolvedRanges.Add((firstQuery, queryCount));
         }
 
-        public void QuerySetDestroy(QuerySet* querySet) { }
-        public void QuerySetRelease(QuerySet* querySet) { }
+        public void QuerySetDestroy(QuerySet* querySet) => QuerySetsDestroyed++;
+        public void QuerySetRelease(QuerySet* querySet) => QuerySetsReleased++;
     }
 
     [Fact]
@@ -264,10 +286,17 @@ public unsafe sealed class FrameCaptureProfilerTests
         Assert.Equal("ProGPU::GlyphRasterCompute", decoded.Passes[0].Label);
         Assert.Equal("ProGPU::MainRenderPass", decoded.Passes[1].Label);
 
-        // Chrome trace JSON parses cleanly.
+        // Chrome trace JSON parses cleanly and emits pass events plus the ProGPU Memory counter track.
         string traceJson = FrameCaptureArchive.ExportChromeTraceJson(decoded);
         using var jsonDoc = JsonDocument.Parse(traceJson);
-        Assert.Equal(2, jsonDoc.RootElement.GetProperty("traceEvents").GetArrayLength());
+        var traceEvents = jsonDoc.RootElement.GetProperty("traceEvents");
+        Assert.Equal(3, traceEvents.GetArrayLength());
+        Assert.Equal("X", traceEvents[0].GetProperty("ph").GetString());
+        Assert.Equal("X", traceEvents[1].GetProperty("ph").GetString());
+        Assert.Equal("C", traceEvents[2].GetProperty("ph").GetString());
+        Assert.Equal("ProGPU Memory", traceEvents[2].GetProperty("name").GetString());
+        Assert.Equal(86016UL, traceEvents[2].GetProperty("args").GetProperty("ownedGpuBytes").GetUInt64());
+        Assert.Equal(4096UL, traceEvents[2].GetProperty("args").GetProperty("stagingUploadBytes").GetUInt64());
 
         // Release tracked resources and verify live GPU bytes drop back to zero.
         decorated.BufferRelease(vertexBuf);
@@ -275,6 +304,91 @@ public unsafe sealed class FrameCaptureProfilerTests
         Assert.Equal(0UL, profiler.OwnedBufferBytes);
         Assert.Equal(0UL, profiler.OwnedTextureBytes);
         Assert.Equal(65536UL + 20480UL, profiler.PeakGpuBytes);
+    }
+
+    [Fact]
+    public void FrameCaptureWebGpuApi_PreservesExactOptionalCapabilities()
+    {
+        using var profiler = new FrameGraphProfiler(maxProfiledPasses: 16);
+        var fakeDevice = (Device*)0x5000;
+
+        // 1. Minimal IWebGpuApi-only backend (like Browser) must NOT gain optional interfaces.
+        var coreOnly = new MockBaseWebGpuApi();
+        IWebGpuApi wrappedCore = profiler.CreateApiDecorator(coreOnly, fakeDevice, supportsTimestampQuery: false);
+        Assert.False(wrappedCore is IWebGpuRenderBundleApi);
+        Assert.False(wrappedCore is IWebGpuRenderPassExtendedApi);
+        Assert.False(wrappedCore is IWebGpuTimestampQueryApi);
+        Assert.False(wrappedCore is IWebGpuExternalSurfaceApi);
+        Assert.False(wrappedCore is IWebGpuExternalSurfacePresentationApi);
+
+        // 2. External surface presentation backend (like Dawn) MUST preserve IWebGpuExternalSurfacePresentationApi.
+        var externalPres = new MockExternalPresentationWebGpuApi();
+        IWebGpuApi wrappedExt = profiler.CreateApiDecorator(externalPres, fakeDevice, supportsTimestampQuery: false);
+        Assert.False(wrappedExt is IWebGpuRenderBundleApi);
+        Assert.False(wrappedExt is IWebGpuTimestampQueryApi);
+        Assert.True(wrappedExt is IWebGpuExternalSurfaceApi);
+        Assert.True(wrappedExt is IWebGpuExternalSurfacePresentationApi);
+        var extApi = (IWebGpuExternalSurfacePresentationApi)wrappedExt;
+        Assert.Equal(PresentMode.Immediate, extApi.ConfigureExternalSurface((Surface*)0x7000, 320, 240, vsync: false));
+        Assert.Equal(1, externalPres.ExternalConfigureCalls);
+
+        // 3. Full timestamp + render-bundle + extended backend preserves those interfaces without external-surface.
+        var fullTs = new MockTimestampWebGpuApi();
+        IWebGpuApi wrappedFull = profiler.CreateApiDecorator(fullTs, fakeDevice, supportsTimestampQuery: true);
+        Assert.True(wrappedFull is IWebGpuRenderBundleApi);
+        Assert.True(wrappedFull is IWebGpuRenderPassExtendedApi);
+        Assert.True(wrappedFull is IWebGpuTimestampQueryApi);
+        Assert.False(wrappedFull is IWebGpuExternalSurfaceApi);
+    }
+
+    [Fact]
+    public void FrameGraphProfiler_MultiEncoderTimestampRanges_AndDisposalIdempotence()
+    {
+        var mockApi = new MockTimestampWebGpuApi();
+        var profiler = new FrameGraphProfiler(maxProfiledPasses: 16);
+        var fakeDevice = (Device*)0x5000;
+        var decorated = profiler.CreateApiDecorator(mockApi, fakeDevice, supportsTimestampQuery: true, timestampPeriodNs: 10.0f);
+        Assert.Equal(1, mockApi.QuerySetsCreated);
+
+        profiler.BeginFrame(frameIndex: 1, viewportWidth: 32, viewportHeight: 32);
+
+        // Encoder 1 records pass 0 (slots 0..1) and resolves ONLY (0, 2).
+        var encDesc = new CommandEncoderDescriptor();
+        var enc1 = decorated.DeviceCreateCommandEncoder(fakeDevice, &encDesc);
+        var cPassDesc = new ComputePassDescriptor();
+        var cPass = decorated.CommandEncoderBeginComputePass(enc1, &cPassDesc);
+        decorated.ComputePassEncoderDispatchWorkgroups(cPass, 1, 1, 1);
+        decorated.ComputePassEncoderEnd(cPass);
+        var cbDesc = new CommandBufferDescriptor();
+        _ = decorated.CommandEncoderFinish(enc1, &cbDesc);
+
+        // Encoder 2 records pass 1 (slots 2..3) and resolves ONLY (2, 2).
+        var enc2 = decorated.DeviceCreateCommandEncoder(fakeDevice, &encDesc);
+        var rPassDesc = new RenderPassDescriptor();
+        var rPass = decorated.CommandEncoderBeginRenderPass(enc2, &rPassDesc);
+        decorated.RenderPassEncoderDraw(rPass, 3, 1, 0, 0);
+        decorated.RenderPassEncoderEnd(rPass);
+        _ = decorated.CommandEncoderFinish(enc2, &cbDesc);
+
+        Assert.Equal(2, mockApi.ResolvedRanges.Count);
+        Assert.Equal((0u, 2u), mockApi.ResolvedRanges[0]);
+        Assert.Equal((2u, 2u), mockApi.ResolvedRanges[1]);
+
+        _ = profiler.EndFrame();
+
+        // Repeated Dispose() must release GPU query set & buffers exactly once (idempotent).
+        profiler.Dispose();
+        int destroyedAfterFirst = mockApi.QuerySetsDestroyed;
+        int releasedAfterFirst = mockApi.QuerySetsReleased;
+        int buffersReleasedAfterFirst = mockApi.BuffersReleased;
+        Assert.Equal(1, destroyedAfterFirst);
+        Assert.Equal(1, releasedAfterFirst);
+        Assert.Equal(2, buffersReleasedAfterFirst); // resolve + readback buffers
+
+        profiler.Dispose();
+        Assert.Equal(destroyedAfterFirst, mockApi.QuerySetsDestroyed);
+        Assert.Equal(releasedAfterFirst, mockApi.QuerySetsReleased);
+        Assert.Equal(buffersReleasedAfterFirst, mockApi.BuffersReleased);
     }
 
     [Fact]
@@ -286,7 +400,7 @@ public unsafe sealed class FrameCaptureProfilerTests
         var stats = FrameCaptureArchive.SummarizeOverdrawGrid(8, 8, overdraw);
         var policy = new FrameMemoryBudgetPolicy(MaxGpuBytes: 1_000_000, MaxStagingBytes: 256_000, MaxOverdrawDepth: 4);
 
-        FrameGraphCapture MakeCapture(ulong gpuNs, ulong texBytes, byte[] odGrid, ulong textDigest, ulong geomDigest)
+        FrameGraphCapture MakeCapture(ulong gpuNs, ulong texBytes, byte[] odGrid, ulong textDigest, ulong geomDigest, ulong fbHash = 0xCAFEBABEUL)
         {
             var passes = new[]
             {
@@ -297,7 +411,7 @@ public unsafe sealed class FrameCaptureProfilerTests
                 FrameCaptureArchive.ComputeFnv1a64(stream),
                 FrameCaptureArchive.ComputePassGraphHash(passes),
                 FrameCaptureArchive.ComputeOverdrawHash(8, 8, odGrid),
-                0xCAFEBABEUL,
+                fbHash,
                 textDigest,
                 geomDigest,
                 FrameReplayGateFlags.None,
@@ -336,15 +450,45 @@ public unsafe sealed class FrameCaptureProfilerTests
         var failFormal = FrameCaptureArchive.VerifyDeterministicReplay(baseline, replayUnattested, policy, requireFormalAttestation: true);
         Assert.False(failFormal.Passed);
         Assert.False(failFormal.TextProofAttested);
+
+        // Dropped FramebufferHash = 0 when baseline has non-zero FramebufferHash MUST fail closed.
+        var replayDroppedFb = MakeCapture(gpuNs: 1200, texBytes: 16384, odGrid: overdraw, textDigest: 0x111UL, geomDigest: 0x222UL, fbHash: 0UL);
+        var failDroppedFb = FrameCaptureArchive.VerifyDeterministicReplay(baseline, replayDroppedFb, policy, requireFormalAttestation: false);
+        Assert.False(failDroppedFb.Passed);
+        Assert.False(failDroppedFb.FramebufferMatched);
+
+        // Live payload tamper detection: mutating CommandStream or OverdrawGrid in memory WITHOUT
+        // touching the trailer must still fail closed!
+        var liveTamperStream = MakeCapture(gpuNs: 1200, texBytes: 16384, odGrid: overdraw, textDigest: 0x111UL, geomDigest: 0x222UL);
+        liveTamperStream.CommandStream[0] ^= 0xFF;
+        var failLiveStream = FrameCaptureArchive.VerifyDeterministicReplay(baseline, liveTamperStream, policy, requireFormalAttestation: true);
+        Assert.False(failLiveStream.Passed);
+        Assert.False(failLiveStream.CommandStreamMatched);
+
+        var liveTamperOd = MakeCapture(gpuNs: 1200, texBytes: 16384, odGrid: overdraw, textDigest: 0x111UL, geomDigest: 0x222UL);
+        liveTamperOd.OverdrawGrid[0] = (byte)(liveTamperOd.OverdrawGrid[0] + 1);
+        var failLiveOd = FrameCaptureArchive.VerifyDeterministicReplay(baseline, liveTamperOd, policy, requireFormalAttestation: true);
+        Assert.False(failLiveOd.Passed);
+        Assert.False(failLiveOd.OverdrawMatched);
     }
 
     [Fact]
-    public void PgfcArchive_RejectsCorruptedChecksum_AndColorizesOverdrawBuckets()
+    public void PgfcArchive_RejectsCorruptedWire_Enforces2048Cap_AndEscapesControlChars()
     {
+        // 1. WebGPU 4096-query / 2048-pass cap.
+        Assert.Equal(2048u, FrameCaptureArchive.MaxTimestampedPasses);
+        Assert.True(FrameCaptureArchive.TryAllocateTimestampPair(2047u, 2048u, out uint bSlot, out uint eSlot));
+        Assert.Equal(4094u, bSlot);
+        Assert.Equal(4095u, eSlot);
+        Assert.False(FrameCaptureArchive.TryAllocateTimestampPair(2048u, 2048u, out _, out _));
+        Assert.False(FrameCaptureArchive.TryAllocateTimestampPair(0u, 2049u, out _, out _));
+
+        // 2. Disabled overdraw box flag is skipped cleanly.
         var boxes = new[]
         {
             new FrameOverdrawBoxRecord(0, 0, 2, 1, Weight: 1),
-            new FrameOverdrawBoxRecord(1, 0, 2, 1, Weight: 7)
+            new FrameOverdrawBoxRecord(1, 0, 2, 1, Weight: 7),
+            new FrameOverdrawBoxRecord(0, 0, 3, 1, Weight: 9, Flags: FrameCaptureArchive.OverdrawBoxFlagDisabled)
         };
         byte[] grid = FrameCaptureArchive.RasterizeOverdrawGrid(3, 1, boxes);
         Assert.Equal([1, 8, 0], grid);
@@ -358,14 +502,59 @@ public unsafe sealed class FrameCaptureProfilerTests
         Assert.True(rgba[7] > 0);   // pixel 1 saturated at 6+
         Assert.Equal(0, rgba[11]);  // pixel 2 uncovered -> transparent
 
+        static void ResignChecksum(byte[] buf)
+        {
+            ulong csum = FrameCaptureArchive.ComputeFnv1a64(buf.AsSpan(0, buf.Length - 8));
+            BinaryPrimitives.WriteUInt64LittleEndian(buf.AsSpan(buf.Length - 8, 8), csum);
+        }
+
+        // 3. Reject corrupted checksum, non-zero padding, invalid UTF-8, and non-zero reserved words.
         var stats = FrameCaptureArchive.SummarizeOverdrawGrid(3, 1, grid);
         var mem = FrameCaptureArchive.EvaluateMemoryBudget(default, 0, 0, 0, 0, 0, 0, 0, stats, 1.0f);
+        var passes = new[]
+        {
+            new FramePassRecord(0, FramePassKind.Render, FrameCaptureArchive.NoParentPass, 1, 0, 3,
+                FrameCaptureArchive.NoTimestampSlot, FrameCaptureArchive.NoTimestampSlot, 0, 0, 0, 0, "A")
+        };
         var trailer = new FrameDeterminismTrailer(0, 0, 0, 0, 0, 0, FrameReplayGateFlags.None, 0);
-        var capture = new FrameGraphCapture(0, 3, 1, 1.0f, 0, FrameCaptureFlags.HasOverdrawHeatmap, Array.Empty<FramePassRecord>(), mem, Array.Empty<byte>(), 3, 1, grid, trailer);
+        var capture = new FrameGraphCapture(0, 3, 1, 1.0f, 0, FrameCaptureFlags.HasOverdrawHeatmap, passes, mem, [0x50, 0x47, 0x53], 3, 1, grid, trailer);
 
         byte[] bytes = FrameCaptureArchive.Encode(capture);
-        bytes[16] ^= 0xFF; // flip frameIndex byte
-        Assert.Throws<InvalidDataException>(() => FrameCaptureArchive.Decode(bytes));
+
+        byte[] badChecksum = (byte[])bytes.Clone();
+        badChecksum[16] ^= 0xFF;
+        Assert.Throws<InvalidDataException>(() => FrameCaptureArchive.Decode(badChecksum));
+
+        // Non-zero label padding (Header 64 + 1 Pass 64 + Mem 80 = 208 -> [1, 0, 'A', pad...])
+        byte[] badPad = (byte[])bytes.Clone();
+        badPad[208 + 3] = 0xAA;
+        ResignChecksum(badPad);
+        Assert.Throws<InvalidDataException>(() => FrameCaptureArchive.Decode(badPad));
+
+        // Invalid UTF-8 byte in pass label (0xFF)
+        byte[] badUtf8 = (byte[])bytes.Clone();
+        badUtf8[208 + 2] = 0xFF;
+        ResignChecksum(badUtf8);
+        Assert.Throws<InvalidDataException>(() => FrameCaptureArchive.Decode(badUtf8));
+
+        // Non-zero reserved dword in memory record (offset 64 + 64 + 76 = 204)
+        byte[] badMemRes = (byte[])bytes.Clone();
+        badMemRes[204] = 1;
+        ResignChecksum(badMemRes);
+        Assert.Throws<InvalidDataException>(() => FrameCaptureArchive.Decode(badMemRes));
+
+        // 4. Chrome Trace JSON escapes RFC 8259 control characters (< 0x20) cleanly.
+        var ctrlPasses = new[]
+        {
+            new FramePassRecord(0, FramePassKind.Render, FrameCaptureArchive.NoParentPass, 1, 0, 3,
+                FrameCaptureArchive.NoTimestampSlot, FrameCaptureArchive.NoTimestampSlot, 0, 0, 1000, 500, "Pass\"\u0001\u001f\t\n\\End")
+        };
+        var ctrlCapture = new FrameGraphCapture(0, 3, 1, 1.0f, 0, FrameCaptureFlags.HasOverdrawHeatmap, ctrlPasses, mem, Array.Empty<byte>(), 3, 1, grid, trailer);
+        string ctrlJson = FrameCaptureArchive.ExportChromeTraceJson(ctrlCapture);
+        Assert.Contains("\\u0001", ctrlJson, StringComparison.Ordinal);
+        Assert.Contains("\\u001f", ctrlJson, StringComparison.Ordinal);
+        using var ctrlDoc = JsonDocument.Parse(ctrlJson);
+        Assert.Equal("Pass\"\u0001\u001f\t\n\\End", ctrlDoc.RootElement.GetProperty("traceEvents")[0].GetProperty("name").GetString());
     }
 
     [Fact]
@@ -472,6 +661,53 @@ public unsafe sealed class FrameCaptureProfilerTests
         if (!string.IsNullOrWhiteSpace(emitPath))
         {
             File.WriteAllBytes(emitPath, encoded);
+        }
+    }
+
+    [Fact]
+    public void ExternalPgfcReplayGateHook_VerifiesCrossLanguageArchivesWhenConfigured()
+    {
+        string? baselinePath = Environment.GetEnvironmentVariable("PROGPU_PGFC_VERIFY_BASELINE_PATH");
+        string? replayPath = Environment.GetEnvironmentVariable("PROGPU_PGFC_VERIFY_REPLAY_PATH");
+        if (string.IsNullOrWhiteSpace(baselinePath) || string.IsNullOrWhiteSpace(replayPath))
+        {
+            // Self-check when invoked outside the CI gate script.
+            byte[] stream = [0x50, 0x47, 0x53, 0x31, 1, 0, 0, 0];
+            byte[] od = [1, 2, 1, 0];
+            var passes = new[] { new FramePassRecord(0, FramePassKind.Render, FrameCaptureArchive.NoParentPass, 1, 0, 3, 0, 1, 100, 200, 1000, 100, "Pass") };
+            var pol = new FrameMemoryBudgetPolicy(1024 * 1024, 256 * 1024, 256 * 1024, 16_000_000, 6, 4000);
+            var mem = FrameCaptureArchive.EvaluateMemoryBudget(pol, 1024, 1024, 256, 2048, 1, 1, 1000, FrameCaptureArchive.SummarizeOverdrawGrid(2, 2, od), 10.0f);
+            var cap = FrameCaptureArchive.Decode(FrameCaptureArchive.Encode(new FrameGraphCapture(
+                1, 2, 2, 1.0f, 1, FrameCaptureFlags.HasCommandStream | FrameCaptureFlags.HasOverdrawHeatmap | FrameCaptureFlags.HasFormalAttestation,
+                passes, mem, stream, 2, 2, od,
+                new FrameDeterminismTrailer(0, 0, 0, 0xABCDUL, 0x1111UL, 0x2222UL, FrameReplayGateFlags.None, 0))));
+            Assert.True(FrameCaptureArchive.VerifyDeterministicReplay(cap, cap, pol, requireFormalAttestation: true).Passed);
+            return;
+        }
+
+        bool requireFormal = !string.Equals(
+            Environment.GetEnvironmentVariable("PROGPU_PGFC_VERIFY_REQUIRE_FORMAL"),
+            "false",
+            StringComparison.OrdinalIgnoreCase);
+        var baseline = FrameCaptureArchive.Decode(File.ReadAllBytes(baselinePath));
+        var replay = FrameCaptureArchive.Decode(File.ReadAllBytes(replayPath));
+        var policy = new FrameMemoryBudgetPolicy(
+            MaxGpuBytes: baseline.MemoryBudget.MaxGpuBytes,
+            MaxStagingBytes: baseline.MemoryBudget.MaxStagingBytes,
+            SuspendTargetBytes: baseline.MemoryBudget.SuspendTargetBytes,
+            MaxFrameGpuDurationNs: 16_000_000UL,
+            MaxOverdrawDepth: 6u,
+            MaxMeanOverdrawMilli: 4000u);
+
+        var ok = FrameCaptureArchive.VerifyDeterministicReplay(baseline, replay, policy, requireFormal);
+        Assert.True(ok.Passed, ok.FailureSummary);
+
+        string? negReplayPath = Environment.GetEnvironmentVariable("PROGPU_PGFC_VERIFY_NEG_REPLAY_PATH");
+        if (!string.IsNullOrWhiteSpace(negReplayPath))
+        {
+            var negReplay = FrameCaptureArchive.Decode(File.ReadAllBytes(negReplayPath));
+            var neg = FrameCaptureArchive.VerifyDeterministicReplay(baseline, negReplay, policy, requireFormal);
+            Assert.False(neg.Passed);
         }
     }
 

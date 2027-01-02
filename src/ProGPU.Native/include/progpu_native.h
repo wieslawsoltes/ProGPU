@@ -5016,6 +5016,30 @@ progpu_native_engine_verify_frame_capture_replay(
     uint32_t require_formal_attestation,
     uint32_t* out_gate_flags,
     uint32_t* out_budget_violations);
+PROGPU_NATIVE_API progpu_native_status
+progpu_native_engine_replay_frame_capture(
+    progpu_native_engine* engine,
+    const progpu_native_scene_frame* frame,
+    const uint8_t* baseline_pgfc,
+    size_t baseline_pgfc_size,
+    uint32_t require_formal_attestation,
+    uint32_t* out_gate_flags,
+    uint32_t* out_budget_violations,
+    progpu_native_frame_capture_summary* out_replay_summary);
+PROGPU_NATIVE_API progpu_native_status
+progpu_native_engine_export_frame_capture_chrome_trace(
+    const progpu_native_engine* engine,
+    uint8_t* destination,
+    size_t destination_capacity,
+    size_t* written_bytes);
+PROGPU_NATIVE_API progpu_native_status
+progpu_native_engine_export_frame_capture_overdraw_rgba8(
+    const progpu_native_engine* engine,
+    uint8_t* destination,
+    size_t destination_capacity,
+    uint32_t* out_width,
+    uint32_t* out_height,
+    size_t* written_bytes);
 
 #ifdef __cplusplus
 }

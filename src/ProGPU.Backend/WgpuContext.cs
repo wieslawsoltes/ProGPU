@@ -76,6 +76,8 @@ public unsafe partial class WgpuContext : IDisposable
     {
         lock (RenderLock)
         {
+            ObjectDisposedException.ThrowIf(_isDisposed, this);
+
             if (profiler == null)
             {
                 if (_rawApi != null)
@@ -86,13 +88,45 @@ public unsafe partial class WgpuContext : IDisposable
                 return;
             }
 
-            _rawApi ??= Api;
+            IWebGpuApi baseApi = _rawApi ?? Api
+                ?? throw new InvalidOperationException("Cannot attach a FrameGraphProfiler before WgpuContext is initialized.");
+
+            if (ReferenceEquals(FrameProfiler, profiler))
+            {
+                return;
+            }
+
+            IWebGpuApi decorated = profiler.CreateApiDecorator(baseApi, Device, SupportsTimestampQuery, TimestampPeriodNanoseconds);
+            _rawApi = baseApi;
             FrameProfiler = profiler;
-            Api = profiler.CreateApiDecorator(_rawApi, Device, SupportsTimestampQuery, TimestampPeriodNanoseconds);
+            Api = decorated;
         }
     }
 
-    public void DetachFrameProfiler() => AttachFrameProfiler(null);
+    public void DetachFrameProfiler()
+    {
+        lock (RenderLock)
+        {
+            if (_rawApi != null)
+            {
+                Api = _rawApi;
+            }
+            FrameProfiler = null;
+        }
+    }
+
+    /// <summary>
+    /// Updates timestamp query capability and hardware tick period metadata for external/Dawn/browser providers.
+    /// </summary>
+    public void SetTimestampCapabilities(bool supported, float periodNanoseconds = 1.0f)
+    {
+        lock (RenderLock)
+        {
+            SupportsTimestampQuery = supported;
+            TimestampPeriodNanoseconds =
+                (float.IsFinite(periodNanoseconds) && periodNanoseconds > 0f) ? periodNanoseconds : 1.0f;
+        }
+    }
     public BackendType AdapterBackendType { get; private set; } = BackendType.Undefined;
     public string AdapterName { get; private set; } = string.Empty;
     /// <summary>Explicitly requires a WebGPU fallback adapter; false preserves high-performance selection.</summary>
@@ -2183,7 +2217,7 @@ public unsafe partial class WgpuContext : IDisposable
 
         _window = window;
         Wgpu = deviceOwner.Wgpu;
-        Api = deviceOwner.Api;
+        Api = deviceOwner._rawApi ?? deviceOwner.Api;
         SelectedDx12ShaderCompiler = deviceOwner.SelectedDx12ShaderCompiler;
         _dx12CompilerPaths = deviceOwner._dx12CompilerPaths;
         Instance = deviceOwner.Instance;
@@ -2199,6 +2233,8 @@ public unsafe partial class WgpuContext : IDisposable
         SupportsReadOnlyAndReadWriteStorageTextures = deviceOwner.SupportsReadOnlyAndReadWriteStorageTextures;
         SupportsTextureFormatsTier1 =
             deviceOwner.SupportsTextureFormatsTier1;
+        SupportsTimestampQuery = deviceOwner.SupportsTimestampQuery;
+        TimestampPeriodNanoseconds = deviceOwner.TimestampPeriodNanoseconds;
         SetAdapterSelectionDiagnostics(deviceOwner.AdapterSelectionDiagnostics);
         _deviceResourceDomain = deviceOwner._deviceResourceDomain;
         _deviceLossState = deviceOwner._deviceLossState;
@@ -2913,6 +2949,17 @@ public unsafe partial class WgpuContext : IDisposable
             if (_isDisposed) return;
 
             Disposing?.Invoke(this);
+
+            FrameGraphProfiler? attachedProfiler = FrameProfiler;
+            if (attachedProfiler != null)
+            {
+                if (_rawApi != null)
+                {
+                    Api = _rawApi;
+                }
+                FrameProfiler = null;
+                attachedProfiler.ReleaseGpuResources();
+            }
 
             lock (DisposalLock) _closingPipelineCacheRetirement = true;
             CleanupPendingResources();

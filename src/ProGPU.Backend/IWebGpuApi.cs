@@ -505,8 +505,10 @@ internal unsafe sealed class SilkWebGpuApi(
         uint firstQuery,
         uint queryCount,
         WgpuBuffer* destination,
-        ulong destinationOffset) =>
-        api.CommandEncoderResolveQuerySet(e, q, firstQuery, queryCount, destination, destinationOffset);
+        ulong destinationOffset)
+    {
+        lock (synchronizationRoot) api.CommandEncoderResolveQuerySet(e, q, firstQuery, queryCount, destination, destinationOffset);
+    }
     public void QuerySetDestroy(QuerySet* q)
     {
         lock (synchronizationRoot) api.QuerySetDestroy(q);

@@ -37,6 +37,8 @@ public sealed unsafe class FrameGraphProfiler : IDisposable
     private readonly List<ActivePassState> _passes = new(64);
     private readonly Dictionary<nuint, ActivePassState> _activeRenderPasses = new();
     private readonly Dictionary<nuint, ActivePassState> _activeComputePasses = new();
+    private readonly Stack<uint> _activePassStack = new();
+    private readonly Dictionary<nuint, List<(uint FirstSlot, uint Count)>> _encoderTimestampRanges = new();
     private readonly Dictionary<nuint, ulong> _ownedBuffers = new();
     private readonly Dictionary<nuint, ulong> _ownedTextures = new();
     private readonly List<FrameOverdrawBoxRecord> _overdrawBoxes = new(256);
@@ -47,6 +49,7 @@ public sealed unsafe class FrameGraphProfiler : IDisposable
     private ulong _peakGpuBytes;
     private ulong _frameStagingUploadBytes;
 
+    private bool _captureTimestamps = true;
     private bool _capturingFrame;
     private ulong _frameIndex;
     private uint _viewportWidth;
@@ -56,6 +59,7 @@ public sealed unsafe class FrameGraphProfiler : IDisposable
     private byte[] _commandStream = Array.Empty<byte>();
     private float _timestampPeriodNs = 1.0f;
     private bool _timestampsUsedThisFrame;
+    private FrameGraphCapture? _lastCapture;
 
     // Optional GPU timestamp query resources owned by this profiler.
     private IWebGpuApi? _queryApiOwner;
@@ -65,18 +69,18 @@ public sealed unsafe class FrameGraphProfiler : IDisposable
     private WgpuBuffer* _readbackBuffer;
     private uint _queryCapacityPasses;
     private uint _timestampPassesAllocated;
-    private bool _timestampsResolvedInEncoder;
+    private uint _maxResolvedTimestampSlot;
     private bool _disposed;
 
     public FrameGraphProfiler(
         uint maxProfiledPasses = 256,
         FrameMemoryBudgetPolicy budgetPolicy = default)
     {
-        if (maxProfiledPasses == 0 || maxProfiledPasses > FrameCaptureArchive.MaxPasses)
+        if (maxProfiledPasses == 0 || maxProfiledPasses > FrameCaptureArchive.MaxTimestampedPasses)
         {
             throw new ArgumentOutOfRangeException(
                 nameof(maxProfiledPasses),
-                $"Profiled pass capacity must be in [1, {FrameCaptureArchive.MaxPasses}].");
+                $"Profiled pass capacity must be in [1, {FrameCaptureArchive.MaxTimestampedPasses}].");
         }
         if (!budgetPolicy.IsValid)
         {
@@ -90,7 +94,11 @@ public sealed unsafe class FrameGraphProfiler : IDisposable
 
     public uint MaxProfiledPasses { get; }
 
-    public bool CaptureTimestamps { get; set; } = true;
+    public bool CaptureTimestamps
+    {
+        get { lock (_sync) return _captureTimestamps; }
+        set { lock (_sync) _captureTimestamps = value; }
+    }
 
     public FrameMemoryBudgetPolicy BudgetPolicy
     {
@@ -112,7 +120,10 @@ public sealed unsafe class FrameGraphProfiler : IDisposable
         get { lock (_sync) return _capturingFrame; }
     }
 
-    public bool HasHardwareTimestamps => _querySet != null;
+    public bool HasHardwareTimestamps
+    {
+        get { lock (_sync) return !_disposed && _querySet != null; }
+    }
 
     public uint TimestampQuerySlotsUsed
     {
@@ -144,11 +155,16 @@ public sealed unsafe class FrameGraphProfiler : IDisposable
         get { lock (_sync) return _frameStagingUploadBytes; }
     }
 
-    public FrameGraphCapture? LastCapture { get; private set; }
+    public FrameGraphCapture? LastCapture
+    {
+        get { lock (_sync) return _lastCapture; }
+    }
 
     /// <summary>
-    /// Creates an <see cref="IWebGpuApi"/> decorator that intercepts ProGPU's batched WebGPU
-    /// command stream directly, automatically injecting timestamp queries and tracking resource budgets.
+    /// Creates a capability-preserving <see cref="IWebGpuApi"/> decorator that intercepts
+    /// ProGPU's batched WebGPU command stream directly, automatically injecting timestamp
+    /// queries and tracking resource budgets while preserving the exact optional interface set
+    /// of <paramref name="innerApi"/>.
     /// </summary>
     public FrameCaptureWebGpuApi CreateApiDecorator(
         IWebGpuApi innerApi,
@@ -159,6 +175,7 @@ public sealed unsafe class FrameGraphProfiler : IDisposable
         ArgumentNullException.ThrowIfNull(innerApi);
         lock (_sync)
         {
+            ObjectDisposedException.ThrowIf(_disposed, this);
             _timestampPeriodNs = float.IsFinite(timestampPeriodNs) && timestampPeriodNs > 0f
                 ? timestampPeriodNs
                 : 1.0f;
@@ -166,8 +183,27 @@ public sealed unsafe class FrameGraphProfiler : IDisposable
             {
                 EnsureTimestampResourcesLocked(innerApi, tsApi, device);
             }
+            else if (!supportsTimestampQuery || device == null)
+            {
+                ReleaseTimestampResourcesLocked();
+            }
         }
-        return new FrameCaptureWebGpuApi(innerApi, this, device);
+        return FrameCaptureWebGpuApi.Create(innerApi, this);
+    }
+
+    /// <summary>
+    /// Releases GPU-owned timestamp query resources ahead of <see cref="WgpuContext"/> device
+    /// destruction without marking the profiler itself as disposed.
+    /// </summary>
+    internal void ReleaseGpuResources()
+    {
+        lock (_sync)
+        {
+            ReleaseTimestampResourcesLocked();
+            _encoderTimestampRanges.Clear();
+            _timestampPassesAllocated = 0u;
+            _maxResolvedTimestampSlot = 0u;
+        }
     }
 
     /// <summary>
@@ -181,12 +217,14 @@ public sealed unsafe class FrameGraphProfiler : IDisposable
         uint targetFormat = 0,
         ReadOnlySpan<byte> commandStream = default)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
         lock (_sync)
         {
+            ObjectDisposedException.ThrowIf(_disposed, this);
             _passes.Clear();
             _activeRenderPasses.Clear();
             _activeComputePasses.Clear();
+            _activePassStack.Clear();
+            _encoderTimestampRanges.Clear();
             _overdrawBoxes.Clear();
             _frameIndex = frameIndex;
             _viewportWidth = viewportWidth;
@@ -196,8 +234,8 @@ public sealed unsafe class FrameGraphProfiler : IDisposable
             _commandStream = commandStream.IsEmpty ? Array.Empty<byte>() : commandStream.ToArray();
             _frameStagingUploadBytes = 0UL;
             _timestampPassesAllocated = 0u;
+            _maxResolvedTimestampSlot = 0u;
             _timestampsUsedThisFrame = false;
-            _timestampsResolvedInEncoder = false;
             _capturingFrame = true;
         }
     }
@@ -210,6 +248,7 @@ public sealed unsafe class FrameGraphProfiler : IDisposable
     {
         lock (_sync)
         {
+            ObjectDisposedException.ThrowIf(_disposed, this);
             _commandStream = commandStream.IsEmpty ? Array.Empty<byte>() : commandStream.ToArray();
         }
     }
@@ -221,7 +260,7 @@ public sealed unsafe class FrameGraphProfiler : IDisposable
     {
         lock (_sync)
         {
-            if (_capturingFrame)
+            if (!_disposed && _capturingFrame)
             {
                 _overdrawBoxes.Add(box);
             }
@@ -235,7 +274,7 @@ public sealed unsafe class FrameGraphProfiler : IDisposable
     {
         lock (_sync)
         {
-            if (!_capturingFrame || boxes.IsEmpty)
+            if (_disposed || !_capturingFrame || boxes.IsEmpty)
             {
                 return;
             }
@@ -261,16 +300,22 @@ public sealed unsafe class FrameGraphProfiler : IDisposable
     {
         lock (_sync)
         {
-            if (!_capturingFrame || _passes.Count >= FrameCaptureArchive.MaxPasses)
+            if (_disposed || !_capturingFrame || _passes.Count >= FrameCaptureArchive.MaxPasses)
             {
                 return FrameCaptureArchive.NoParentPass;
             }
             uint idx = (uint)_passes.Count;
+            uint normalizedParent = parentPassIndex < idx
+                ? parentPassIndex
+                : FrameCaptureArchive.NoParentPass;
+            FramePassKind normalizedKind = Enum.IsDefined(kind) && (byte)kind >= 1 && (byte)kind <= 6
+                ? kind
+                : FramePassKind.Render;
             _passes.Add(new ActivePassState
             {
                 PassIndex = idx,
-                Kind = kind,
-                ParentPassIndex = parentPassIndex,
+                Kind = normalizedKind,
+                ParentPassIndex = normalizedParent,
                 DrawCalls = drawCalls,
                 DispatchCalls = dispatchCalls,
                 PrimitiveCount = primitiveCount,
@@ -289,6 +334,7 @@ public sealed unsafe class FrameGraphProfiler : IDisposable
     {
         lock (_sync)
         {
+            if (_disposed) return;
             float period = float.IsFinite(timestampPeriodNs) && timestampPeriodNs > 0f
                 ? timestampPeriodNs
                 : _timestampPeriodNs;
@@ -322,57 +368,86 @@ public sealed unsafe class FrameGraphProfiler : IDisposable
 
     /// <summary>
     /// Synchronously maps and reads back resolved WebGPU timestamp queries for the completed frame
-    /// when hardware timestamp queries were recorded into the readback buffer.
+    /// when hardware timestamp queries were resolved into the readback buffer.
+    /// Acquires <see cref="WgpuContext.RenderLock"/> before the profiler lock to match disposal lock order.
     /// </summary>
     public bool TryReadbackHardwareTimestamps(WgpuContext context, float timestampPeriodNs = 0f)
     {
         ArgumentNullException.ThrowIfNull(context);
-        uint slotCount;
-        WgpuBuffer* readback;
-        IWebGpuApi? api;
-        lock (_sync)
+        lock (context.RenderLock)
         {
-            if (!_timestampsResolvedInEncoder || _readbackBuffer == null || _queryApiOwner == null)
+            if (context.IsDisposed || context.IsDeviceLost || !context.IsInitialized)
             {
                 return false;
             }
-            slotCount = _timestampPassesAllocated * 2u;
-            readback = _readbackBuffer;
-            api = _queryApiOwner;
-        }
 
-        if (slotCount == 0u || context.IsDisposed || context.IsDeviceLost)
-        {
-            return false;
-        }
+            uint slotCount;
+            WgpuBuffer* readback;
+            IWebGpuApi? api;
+            lock (_sync)
+            {
+                if (_disposed ||
+                    _maxResolvedTimestampSlot == 0u ||
+                    _readbackBuffer == null ||
+                    _queryApiOwner == null ||
+                    _queryDevice != context.Device)
+                {
+                    return false;
+                }
+                slotCount = Math.Min(_maxResolvedTimestampSlot, _queryCapacityPasses * 2u);
+                readback = _readbackBuffer;
+                api = _queryApiOwner;
+            }
 
-        nuint byteSize = (nuint)slotCount * 8u;
-        var mapTask = api.BufferMapAsyncTask(readback, MapMode.Read, 0, byteSize);
-        context.PollDevice(wait: true);
-        if (!mapTask.IsCompletedSuccessfully || mapTask.Result != BufferMapAsyncStatus.Success)
-        {
-            return false;
-        }
-
-        try
-        {
-            void* ptr = api.BufferGetConstMappedRange(readback, 0, byteSize);
-            if (ptr == null)
+            if (slotCount == 0u)
             {
                 return false;
             }
-            var ticks = new ReadOnlySpan<ulong>(ptr, (int)slotCount);
-            ApplyResolvedTimestamps(ticks, timestampPeriodNs);
-            return true;
-        }
-        finally
-        {
-            api.BufferUnmap(readback);
+
+            nuint byteSize = (nuint)slotCount * 8u;
+            Task<BufferMapAsyncStatus> mapTask = api.BufferMapAsyncTask(readback, MapMode.Read, 0, byteSize);
+            if (!mapTask.IsCompleted)
+            {
+                context.PollDevice(wait: true);
+            }
+
+            if (!mapTask.IsCompleted)
+            {
+                long deadline = Stopwatch.GetTimestamp() + (Stopwatch.Frequency / 4); // 250 ms bounded wait
+                int spin = 0;
+                while (!mapTask.IsCompleted && Stopwatch.GetTimestamp() < deadline && spin < 64)
+                {
+                    context.PollDevice(wait: false);
+                    Thread.Sleep(1);
+                    spin++;
+                }
+            }
+
+            if (!mapTask.IsCompletedSuccessfully || mapTask.Result != BufferMapAsyncStatus.Success)
+            {
+                return false;
+            }
+
+            try
+            {
+                void* ptr = api.BufferGetConstMappedRange(readback, 0, byteSize);
+                if (ptr == null)
+                {
+                    return false;
+                }
+                var ticks = new ReadOnlySpan<ulong>(ptr, (int)slotCount);
+                ApplyResolvedTimestamps(ticks, timestampPeriodNs);
+                return true;
+            }
+            finally
+            {
+                api.BufferUnmap(readback);
+            }
         }
     }
 
     /// <summary>
-    /// Finalizes the active frame capture, computes overdraw heatmap & memory budget telemetry,
+    /// Finalizes the active frame capture, computes overdraw heatmap &amp; memory budget telemetry,
     /// binds Lean 4 text/geometry proof digests, and returns the immutable <see cref="FrameGraphCapture"/>.
     /// </summary>
     public FrameGraphCapture EndFrame(
@@ -385,9 +460,26 @@ public sealed unsafe class FrameGraphProfiler : IDisposable
     {
         lock (_sync)
         {
-            _capturingFrame = false;
+            ObjectDisposedException.ThrowIf(_disposed, this);
+
             uint odW = overdrawWidth > 0 ? overdrawWidth : _viewportWidth;
             uint odH = overdrawHeight > 0 ? overdrawHeight : _viewportHeight;
+            if (!precomputedOverdrawGrid.IsEmpty)
+            {
+                if (odW == 0 || odH == 0 || (ulong)odW * odH != (ulong)precomputedOverdrawGrid.Length)
+                {
+                    throw new ArgumentException(
+                        $"Precomputed overdraw grid length ({precomputedOverdrawGrid.Length}) must match {odW}x{odH}.",
+                        nameof(precomputedOverdrawGrid));
+                }
+            }
+
+            _capturingFrame = false;
+            _activeRenderPasses.Clear();
+            _activeComputePasses.Clear();
+            _activePassStack.Clear();
+            _encoderTimestampRanges.Clear();
+
             byte[] overdrawGrid;
             if (!precomputedOverdrawGrid.IsEmpty)
             {
@@ -479,10 +571,8 @@ public sealed unsafe class FrameGraphProfiler : IDisposable
                 overdrawGrid,
                 trailer);
 
-            // Round-trip checksum computation so Trailer.ArchiveChecksum matches Encode(capture).
-            byte[] encoded = FrameCaptureArchive.Encode(capture);
-            var finalized = FrameCaptureArchive.Decode(encoded);
-            LastCapture = finalized;
+            var finalized = FrameCaptureArchive.FinalizeCapture(capture);
+            _lastCapture = finalized;
             return finalized;
         }
     }
@@ -492,6 +582,7 @@ public sealed unsafe class FrameGraphProfiler : IDisposable
         if (handle == null) return;
         lock (_sync)
         {
+            if (_disposed) return;
             nuint key = (nuint)handle;
             if (_ownedBuffers.TryGetValue(key, out ulong existing))
             {
@@ -532,6 +623,7 @@ public sealed unsafe class FrameGraphProfiler : IDisposable
         }
         lock (_sync)
         {
+            if (_disposed) return;
             nuint key = (nuint)handle;
             if (_ownedTextures.TryGetValue(key, out ulong existing))
             {
@@ -560,7 +652,7 @@ public sealed unsafe class FrameGraphProfiler : IDisposable
         if (bytes == 0UL) return;
         lock (_sync)
         {
-            if (_capturingFrame)
+            if (!_disposed && _capturingFrame)
             {
                 _frameStagingUploadBytes = FrameCaptureArchive.SaturatingAdd(_frameStagingUploadBytes, bytes);
             }
@@ -574,13 +666,14 @@ public sealed unsafe class FrameGraphProfiler : IDisposable
     {
         lock (_sync)
         {
-            if (_capturingFrame &&
-                CaptureTimestamps &&
+            if (!_disposed &&
+                _capturingFrame &&
+                _captureTimestamps &&
+                _passes.Count < FrameCaptureArchive.MaxPasses &&
                 _querySet != null &&
                 FrameCaptureArchive.TryAllocateTimestampPair(_timestampPassesAllocated, _queryCapacityPasses, out beginSlot, out endSlot))
             {
                 _timestampPassesAllocated++;
-                _timestampsUsedThisFrame = true;
                 writes = new RenderPassTimestampWrites
                 {
                     QuerySet = _querySet,
@@ -603,13 +696,14 @@ public sealed unsafe class FrameGraphProfiler : IDisposable
     {
         lock (_sync)
         {
-            if (_capturingFrame &&
-                CaptureTimestamps &&
+            if (!_disposed &&
+                _capturingFrame &&
+                _captureTimestamps &&
+                _passes.Count < FrameCaptureArchive.MaxPasses &&
                 _querySet != null &&
                 FrameCaptureArchive.TryAllocateTimestampPair(_timestampPassesAllocated, _queryCapacityPasses, out beginSlot, out endSlot))
             {
                 _timestampPassesAllocated++;
-                _timestampsUsedThisFrame = true;
                 writes = new ComputePassTimestampWrites
                 {
                     QuerySet = _querySet,
@@ -625,28 +719,84 @@ public sealed unsafe class FrameGraphProfiler : IDisposable
         return false;
     }
 
+    internal void RollbackUnusedTimestampPair(uint beginSlot, uint endSlot)
+    {
+        if (beginSlot == FrameCaptureArchive.NoTimestampSlot || endSlot == FrameCaptureArchive.NoTimestampSlot)
+        {
+            return;
+        }
+        lock (_sync)
+        {
+            if (_timestampPassesAllocated > 0u &&
+                beginSlot == (_timestampPassesAllocated - 1u) * 2u &&
+                endSlot == beginSlot + 1u)
+            {
+                _timestampPassesAllocated--;
+            }
+        }
+    }
+
+    private void RecordEncoderTimestampRangeLocked(CommandEncoder* encoder, uint beginSlot, uint endSlot)
+    {
+        if (encoder == null ||
+            beginSlot == FrameCaptureArchive.NoTimestampSlot ||
+            endSlot == FrameCaptureArchive.NoTimestampSlot ||
+            endSlot < beginSlot)
+        {
+            return;
+        }
+
+        uint count = (endSlot - beginSlot) + 1u;
+        nuint key = (nuint)encoder;
+        if (!_encoderTimestampRanges.TryGetValue(key, out var ranges))
+        {
+            ranges = new List<(uint FirstSlot, uint Count)>(4);
+            _encoderTimestampRanges[key] = ranges;
+        }
+
+        if (ranges.Count > 0)
+        {
+            var last = ranges[^1];
+            if (last.FirstSlot + last.Count == beginSlot)
+            {
+                ranges[^1] = (last.FirstSlot, last.Count + count);
+                return;
+            }
+        }
+        ranges.Add((beginSlot, count));
+    }
+
     internal void OnBeginRenderPass(
+        CommandEncoder* encoder,
         RenderPassEncoder* pass,
         byte* labelPtr,
         uint beginSlot,
         uint endSlot)
     {
-        if (pass == null) return;
+        if (pass == null)
+        {
+            RollbackUnusedTimestampPair(beginSlot, endSlot);
+            return;
+        }
         string label = ReadUtf8Label(labelPtr, "RenderPass");
         FramePassKind kind = label.Contains("Mask", StringComparison.OrdinalIgnoreCase)
             ? FramePassKind.Mask
             : FramePassKind.Render;
         lock (_sync)
         {
-            if (!_capturingFrame || _passes.Count >= FrameCaptureArchive.MaxPasses)
+            if (_disposed || !_capturingFrame || _passes.Count >= FrameCaptureArchive.MaxPasses)
             {
                 return;
             }
+            uint idx = (uint)_passes.Count;
+            uint parent = _activePassStack.Count > 0 && _activePassStack.Peek() < idx
+                ? _activePassStack.Peek()
+                : FrameCaptureArchive.NoParentPass;
             var state = new ActivePassState
             {
-                PassIndex = (uint)_passes.Count,
+                PassIndex = idx,
                 Kind = kind,
-                ParentPassIndex = FrameCaptureArchive.NoParentPass,
+                ParentPassIndex = parent,
                 BeginTimestampSlot = beginSlot,
                 EndTimestampSlot = endSlot,
                 CpuStartTimestamp = Stopwatch.GetTimestamp(),
@@ -654,6 +804,8 @@ public sealed unsafe class FrameGraphProfiler : IDisposable
             };
             _passes.Add(state);
             _activeRenderPasses[(nuint)pass] = state;
+            _activePassStack.Push(idx);
+            RecordEncoderTimestampRangeLocked(encoder, beginSlot, endSlot);
         }
     }
 
@@ -664,8 +816,12 @@ public sealed unsafe class FrameGraphProfiler : IDisposable
         {
             if (_activeRenderPasses.TryGetValue((nuint)pass, out var state))
             {
-                state.DrawCalls++;
-                state.PrimitiveCount = unchecked(state.PrimitiveCount + primitives);
+                if (state.DrawCalls < uint.MaxValue)
+                {
+                    state.DrawCalls++;
+                }
+                ulong sum = (ulong)state.PrimitiveCount + primitives;
+                state.PrimitiveCount = sum >= uint.MaxValue ? uint.MaxValue : (uint)sum;
             }
         }
     }
@@ -679,32 +835,45 @@ public sealed unsafe class FrameGraphProfiler : IDisposable
             if (_activeRenderPasses.Remove((nuint)pass, out var state))
             {
                 state.CpuEncodeNs = ElapsedNanoseconds(state.CpuStartTimestamp, now);
+                if (_activePassStack.Count > 0 && _activePassStack.Peek() == state.PassIndex)
+                {
+                    _activePassStack.Pop();
+                }
             }
         }
     }
 
     internal void OnBeginComputePass(
+        CommandEncoder* encoder,
         ComputePassEncoder* pass,
         byte* labelPtr,
         uint beginSlot,
         uint endSlot)
     {
-        if (pass == null) return;
+        if (pass == null)
+        {
+            RollbackUnusedTimestampPair(beginSlot, endSlot);
+            return;
+        }
         string label = ReadUtf8Label(labelPtr, "ComputePass");
         FramePassKind kind = label.Contains("Overdraw", StringComparison.OrdinalIgnoreCase)
             ? FramePassKind.Overdraw
             : FramePassKind.Compute;
         lock (_sync)
         {
-            if (!_capturingFrame || _passes.Count >= FrameCaptureArchive.MaxPasses)
+            if (_disposed || !_capturingFrame || _passes.Count >= FrameCaptureArchive.MaxPasses)
             {
                 return;
             }
+            uint idx = (uint)_passes.Count;
+            uint parent = _activePassStack.Count > 0 && _activePassStack.Peek() < idx
+                ? _activePassStack.Peek()
+                : FrameCaptureArchive.NoParentPass;
             var state = new ActivePassState
             {
-                PassIndex = (uint)_passes.Count,
+                PassIndex = idx,
                 Kind = kind,
-                ParentPassIndex = FrameCaptureArchive.NoParentPass,
+                ParentPassIndex = parent,
                 BeginTimestampSlot = beginSlot,
                 EndTimestampSlot = endSlot,
                 CpuStartTimestamp = Stopwatch.GetTimestamp(),
@@ -712,6 +881,8 @@ public sealed unsafe class FrameGraphProfiler : IDisposable
             };
             _passes.Add(state);
             _activeComputePasses[(nuint)pass] = state;
+            _activePassStack.Push(idx);
+            RecordEncoderTimestampRangeLocked(encoder, beginSlot, endSlot);
         }
     }
 
@@ -722,8 +893,12 @@ public sealed unsafe class FrameGraphProfiler : IDisposable
         {
             if (_activeComputePasses.TryGetValue((nuint)pass, out var state))
             {
-                state.DispatchCalls++;
-                state.PrimitiveCount = unchecked(state.PrimitiveCount + workgroups);
+                if (state.DispatchCalls < uint.MaxValue)
+                {
+                    state.DispatchCalls++;
+                }
+                ulong sum = (ulong)state.PrimitiveCount + workgroups;
+                state.PrimitiveCount = sum >= uint.MaxValue ? uint.MaxValue : (uint)sum;
             }
         }
     }
@@ -737,6 +912,10 @@ public sealed unsafe class FrameGraphProfiler : IDisposable
             if (_activeComputePasses.Remove((nuint)pass, out var state))
             {
                 state.CpuEncodeNs = ElapsedNanoseconds(state.CpuStartTimestamp, now);
+                if (_activePassStack.Count > 0 && _activePassStack.Peek() == state.PassIndex)
+                {
+                    _activePassStack.Pop();
+                }
             }
         }
     }
@@ -745,17 +924,43 @@ public sealed unsafe class FrameGraphProfiler : IDisposable
     {
         lock (_sync)
         {
-            if (!_capturingFrame || _passes.Count >= FrameCaptureArchive.MaxPasses)
+            if (_disposed || !_capturingFrame || _passes.Count >= FrameCaptureArchive.MaxPasses)
             {
                 return;
             }
+            uint idx = (uint)_passes.Count;
+            uint parent = _activePassStack.Count > 0 && _activePassStack.Peek() < idx
+                ? _activePassStack.Peek()
+                : FrameCaptureArchive.NoParentPass;
             _passes.Add(new ActivePassState
             {
-                PassIndex = (uint)_passes.Count,
+                PassIndex = idx,
                 Kind = FramePassKind.Copy,
-                ParentPassIndex = FrameCaptureArchive.NoParentPass,
+                ParentPassIndex = parent,
                 PrimitiveCount = itemCount,
                 Label = label
+            });
+        }
+    }
+
+    internal void OnSurfacePresent()
+    {
+        lock (_sync)
+        {
+            if (_disposed || !_capturingFrame || _passes.Count >= FrameCaptureArchive.MaxPasses)
+            {
+                return;
+            }
+            uint idx = (uint)_passes.Count;
+            uint parent = _activePassStack.Count > 0 && _activePassStack.Peek() < idx
+                ? _activePassStack.Peek()
+                : FrameCaptureArchive.NoParentPass;
+            _passes.Add(new ActivePassState
+            {
+                PassIndex = idx,
+                Kind = FramePassKind.Present,
+                ParentPassIndex = parent,
+                Label = "SurfacePresent"
             });
         }
     }
@@ -766,25 +971,52 @@ public sealed unsafe class FrameGraphProfiler : IDisposable
         QuerySet* querySet;
         WgpuBuffer* resolveBuf;
         WgpuBuffer* readbackBuf;
-        uint queryCount;
+        List<(uint FirstSlot, uint Count)>? ranges;
         lock (_sync)
         {
-            if (!_capturingFrame || _timestampPassesAllocated == 0u || _querySet == null ||
-                _resolveBuffer == null || _readbackBuffer == null || _timestampsResolvedInEncoder)
+            if (_disposed ||
+                !_capturingFrame ||
+                _querySet == null ||
+                _resolveBuffer == null ||
+                _readbackBuffer == null ||
+                !_encoderTimestampRanges.Remove((nuint)encoder, out ranges) ||
+                ranges.Count == 0)
             {
                 return;
             }
             querySet = _querySet;
             resolveBuf = _resolveBuffer;
             readbackBuf = _readbackBuffer;
-            queryCount = _timestampPassesAllocated * 2u;
-            _timestampsResolvedInEncoder = true;
+            foreach (var (firstSlot, count) in ranges)
+            {
+                uint endExclusive = firstSlot + count;
+                if (endExclusive > _maxResolvedTimestampSlot)
+                {
+                    _maxResolvedTimestampSlot = endExclusive;
+                }
+            }
         }
 
         if (innerApi is IWebGpuTimestampQueryApi tsApi)
         {
-            tsApi.CommandEncoderResolveQuerySet(encoder, querySet, 0u, queryCount, resolveBuf, 0UL);
-            innerApi.CommandEncoderCopyBufferToBuffer(encoder, resolveBuf, 0UL, readbackBuf, 0UL, (ulong)queryCount * 8UL);
+            for (int i = 0; i < ranges.Count; i++)
+            {
+                var (firstSlot, count) = ranges[i];
+                if (count == 0u) continue;
+                ulong byteOffset = (ulong)firstSlot * 8UL;
+                ulong byteSize = (ulong)count * 8UL;
+                tsApi.CommandEncoderResolveQuerySet(encoder, querySet, firstSlot, count, resolveBuf, byteOffset);
+                innerApi.CommandEncoderCopyBufferToBuffer(encoder, resolveBuf, byteOffset, readbackBuf, byteOffset, byteSize);
+            }
+        }
+    }
+
+    internal void OnEncoderReleased(CommandEncoder* encoder)
+    {
+        if (encoder == null) return;
+        lock (_sync)
+        {
+            _encoderTimestampRanges.Remove((nuint)encoder);
         }
     }
 
@@ -793,7 +1025,7 @@ public sealed unsafe class FrameGraphProfiler : IDisposable
         IWebGpuTimestampQueryApi tsApi,
         Device* device)
     {
-        if (_querySet != null && _queryDevice == device)
+        if (_querySet != null && _queryDevice == device && ReferenceEquals(_queryApiOwner, innerApi))
         {
             return;
         }
@@ -801,46 +1033,76 @@ public sealed unsafe class FrameGraphProfiler : IDisposable
 
         uint slotCount = MaxProfiledPasses * 2u;
         ulong bufferBytes = (ulong)slotCount * 8UL;
-        var label = SilkMarshal.StringToPtr("ProGPU FrameProfiler TimestampQuerySet");
-        var qDesc = new QuerySetDescriptor
+
+        QuerySet* querySet = null;
+        nint qLabel = SilkMarshal.StringToPtr("ProGPU FrameProfiler TimestampQuerySet");
+        try
         {
-            Label = (byte*)label,
-            Type = QueryType.Timestamp,
-            Count = slotCount
-        };
-        QuerySet* querySet = tsApi.DeviceCreateQuerySet(device, &qDesc);
-        SilkMarshal.Free(label);
+            var qDesc = new QuerySetDescriptor
+            {
+                Label = (byte*)qLabel,
+                Type = QueryType.Timestamp,
+                Count = slotCount
+            };
+            querySet = tsApi.DeviceCreateQuerySet(device, &qDesc);
+        }
+        finally
+        {
+            SilkMarshal.Free(qLabel);
+        }
         if (querySet == null)
         {
             return;
         }
 
-        var resolveLabel = SilkMarshal.StringToPtr("ProGPU FrameProfiler TimestampResolve");
-        var resolveDesc = new BufferDescriptor
+        WgpuBuffer* resolveBuf = null;
+        WgpuBuffer* readbackBuf = null;
+        nint resolveLabel = SilkMarshal.StringToPtr("ProGPU FrameProfiler TimestampResolve");
+        try
         {
-            Label = (byte*)resolveLabel,
-            Size = bufferBytes,
-            Usage = BufferUsage.QueryResolve | BufferUsage.CopySrc,
-            MappedAtCreation = false
-        };
-        WgpuBuffer* resolveBuf = innerApi.DeviceCreateBuffer(device, &resolveDesc);
-        SilkMarshal.Free(resolveLabel);
+            var resolveDesc = new BufferDescriptor
+            {
+                Label = (byte*)resolveLabel,
+                Size = bufferBytes,
+                Usage = BufferUsage.QueryResolve | BufferUsage.CopySrc,
+                MappedAtCreation = false
+            };
+            resolveBuf = innerApi.DeviceCreateBuffer(device, &resolveDesc);
+        }
+        finally
+        {
+            SilkMarshal.Free(resolveLabel);
+        }
 
-        var readbackLabel = SilkMarshal.StringToPtr("ProGPU FrameProfiler TimestampReadback");
-        var readbackDesc = new BufferDescriptor
+        nint readbackLabel = SilkMarshal.StringToPtr("ProGPU FrameProfiler TimestampReadback");
+        try
         {
-            Label = (byte*)readbackLabel,
-            Size = bufferBytes,
-            Usage = BufferUsage.CopyDst | BufferUsage.MapRead,
-            MappedAtCreation = false
-        };
-        WgpuBuffer* readbackBuf = innerApi.DeviceCreateBuffer(device, &readbackDesc);
-        SilkMarshal.Free(readbackLabel);
+            var readbackDesc = new BufferDescriptor
+            {
+                Label = (byte*)readbackLabel,
+                Size = bufferBytes,
+                Usage = BufferUsage.CopyDst | BufferUsage.MapRead,
+                MappedAtCreation = false
+            };
+            readbackBuf = innerApi.DeviceCreateBuffer(device, &readbackDesc);
+        }
+        finally
+        {
+            SilkMarshal.Free(readbackLabel);
+        }
 
         if (resolveBuf == null || readbackBuf == null)
         {
-            if (resolveBuf != null) innerApi.BufferRelease(resolveBuf);
-            if (readbackBuf != null) innerApi.BufferRelease(readbackBuf);
+            if (resolveBuf != null)
+            {
+                innerApi.BufferDestroy(resolveBuf);
+                innerApi.BufferRelease(resolveBuf);
+            }
+            if (readbackBuf != null)
+            {
+                innerApi.BufferDestroy(readbackBuf);
+                innerApi.BufferRelease(readbackBuf);
+            }
             tsApi.QuerySetDestroy(querySet);
             tsApi.QuerySetRelease(querySet);
             return;
@@ -895,7 +1157,8 @@ public sealed unsafe class FrameGraphProfiler : IDisposable
     {
         if (end <= start) return 0UL;
         double ns = (end - start) * (1_000_000_000.0 / Stopwatch.Frequency);
-        return ns <= 0.0 ? 0UL : (ulong)Math.Round(ns, MidpointRounding.AwayFromZero);
+        if (!double.IsFinite(ns) || ns <= 0.0) return 0UL;
+        return ns >= 18446744073709551616.0 ? ulong.MaxValue : (ulong)Math.Floor(ns + 0.5);
     }
 
     private static string ReadUtf8Label(byte* ptr, string fallback)
@@ -905,6 +1168,30 @@ public sealed unsafe class FrameGraphProfiler : IDisposable
         while (len < 256 && ptr[len] != 0)
         {
             len++;
+        }
+        if (len == 0) return fallback;
+
+        // Avoid splitting a multi-byte UTF-8 sequence when truncated at the 256-byte limit.
+        if (len == 256 && ptr[256] != 0)
+        {
+            int back = len;
+            while (back > 0 && (ptr[back - 1] & 0xC0) == 0x80)
+            {
+                back--;
+            }
+            if (back > 0)
+            {
+                byte lead = ptr[back - 1];
+                int expectedLen = lead < 0x80 ? 1
+                    : (lead & 0xE0) == 0xC0 ? 2
+                    : (lead & 0xF0) == 0xE0 ? 3
+                    : (lead & 0xF8) == 0xF0 ? 4
+                    : 1;
+                if (len - (back - 1) < expectedLen)
+                {
+                    len = back - 1;
+                }
+            }
         }
         return len == 0 ? fallback : Encoding.UTF8.GetString(ptr, len);
     }
@@ -920,6 +1207,8 @@ public sealed unsafe class FrameGraphProfiler : IDisposable
             _passes.Clear();
             _activeRenderPasses.Clear();
             _activeComputePasses.Clear();
+            _activePassStack.Clear();
+            _encoderTimestampRanges.Clear();
             _ownedBuffers.Clear();
             _ownedTextures.Clear();
             _overdrawBoxes.Clear();
@@ -927,27 +1216,173 @@ public sealed unsafe class FrameGraphProfiler : IDisposable
     }
 }
 
+internal unsafe interface IFrameCaptureRenderBundleDecorator : IWebGpuRenderBundleApi
+{
+    IWebGpuApi InnerApi { get; }
+    FrameGraphProfiler Profiler { get; }
+
+    RenderBundleEncoder* IWebGpuRenderBundleApi.DeviceCreateRenderBundleEncoder(Device* device, RenderBundleEncoderDescriptor* descriptor) =>
+        ((IWebGpuRenderBundleApi)InnerApi).DeviceCreateRenderBundleEncoder(device, descriptor);
+    void IWebGpuRenderBundleApi.RenderBundleEncoderSetPipeline(RenderBundleEncoder* encoder, RenderPipeline* pipeline) =>
+        ((IWebGpuRenderBundleApi)InnerApi).RenderBundleEncoderSetPipeline(encoder, pipeline);
+    void IWebGpuRenderBundleApi.RenderBundleEncoderSetBindGroup(RenderBundleEncoder* encoder, uint groupIndex, BindGroup* group, nuint dynamicOffsetCount, uint* dynamicOffsets) =>
+        ((IWebGpuRenderBundleApi)InnerApi).RenderBundleEncoderSetBindGroup(encoder, groupIndex, group, dynamicOffsetCount, dynamicOffsets);
+    void IWebGpuRenderBundleApi.RenderBundleEncoderSetVertexBuffer(RenderBundleEncoder* encoder, uint slot, WgpuBuffer* buffer, ulong offset, ulong size) =>
+        ((IWebGpuRenderBundleApi)InnerApi).RenderBundleEncoderSetVertexBuffer(encoder, slot, buffer, offset, size);
+    void IWebGpuRenderBundleApi.RenderBundleEncoderSetIndexBuffer(RenderBundleEncoder* encoder, WgpuBuffer* buffer, IndexFormat format, ulong offset, ulong size) =>
+        ((IWebGpuRenderBundleApi)InnerApi).RenderBundleEncoderSetIndexBuffer(encoder, buffer, format, offset, size);
+    void IWebGpuRenderBundleApi.RenderBundleEncoderDraw(RenderBundleEncoder* encoder, uint vertexCount, uint instanceCount, uint firstVertex, uint firstInstance) =>
+        ((IWebGpuRenderBundleApi)InnerApi).RenderBundleEncoderDraw(encoder, vertexCount, instanceCount, firstVertex, firstInstance);
+    void IWebGpuRenderBundleApi.RenderBundleEncoderDrawIndexed(RenderBundleEncoder* encoder, uint indexCount, uint instanceCount, uint firstIndex, int baseVertex, uint firstInstance) =>
+        ((IWebGpuRenderBundleApi)InnerApi).RenderBundleEncoderDrawIndexed(encoder, indexCount, instanceCount, firstIndex, baseVertex, firstInstance);
+    RenderBundle* IWebGpuRenderBundleApi.RenderBundleEncoderFinish(RenderBundleEncoder* encoder, RenderBundleDescriptor* descriptor) =>
+        ((IWebGpuRenderBundleApi)InnerApi).RenderBundleEncoderFinish(encoder, descriptor);
+    void IWebGpuRenderBundleApi.RenderBundleEncoderRelease(RenderBundleEncoder* encoder) =>
+        ((IWebGpuRenderBundleApi)InnerApi).RenderBundleEncoderRelease(encoder);
+    void IWebGpuRenderBundleApi.RenderPassEncoderExecuteBundles(RenderPassEncoder* pass, nuint bundleCount, RenderBundle** bundles)
+    {
+        ((IWebGpuRenderBundleApi)InnerApi).RenderPassEncoderExecuteBundles(pass, bundleCount, bundles);
+        Profiler.OnRenderDraw(pass, (uint)Math.Min((ulong)bundleCount, uint.MaxValue));
+    }
+    void IWebGpuRenderBundleApi.RenderBundleRelease(RenderBundle* bundle) =>
+        ((IWebGpuRenderBundleApi)InnerApi).RenderBundleRelease(bundle);
+}
+
+internal unsafe interface IFrameCaptureRenderPassExtendedDecorator : IWebGpuRenderPassExtendedApi
+{
+    IWebGpuApi InnerApi { get; }
+    FrameGraphProfiler Profiler { get; }
+
+    void IWebGpuRenderPassExtendedApi.RenderPassEncoderSetBlendConstant(RenderPassEncoder* pass, Color* color) =>
+        ((IWebGpuRenderPassExtendedApi)InnerApi).RenderPassEncoderSetBlendConstant(pass, color);
+    void IWebGpuRenderPassExtendedApi.RenderPassEncoderDrawIndirect(RenderPassEncoder* pass, WgpuBuffer* indirectBuffer, ulong indirectOffset)
+    {
+        ((IWebGpuRenderPassExtendedApi)InnerApi).RenderPassEncoderDrawIndirect(pass, indirectBuffer, indirectOffset);
+        Profiler.OnRenderDraw(pass, 1u);
+    }
+    void IWebGpuRenderPassExtendedApi.RenderPassEncoderDrawIndexedIndirect(RenderPassEncoder* pass, WgpuBuffer* indirectBuffer, ulong indirectOffset)
+    {
+        ((IWebGpuRenderPassExtendedApi)InnerApi).RenderPassEncoderDrawIndexedIndirect(pass, indirectBuffer, indirectOffset);
+        Profiler.OnRenderDraw(pass, 1u);
+    }
+}
+
+internal unsafe interface IFrameCaptureTimestampQueryDecorator : IWebGpuTimestampQueryApi
+{
+    IWebGpuApi InnerApi { get; }
+
+    QuerySet* IWebGpuTimestampQueryApi.DeviceCreateQuerySet(Device* device, QuerySetDescriptor* descriptor) =>
+        ((IWebGpuTimestampQueryApi)InnerApi).DeviceCreateQuerySet(device, descriptor);
+    void IWebGpuTimestampQueryApi.CommandEncoderResolveQuerySet(
+        CommandEncoder* commandEncoder,
+        QuerySet* querySet,
+        uint firstQuery,
+        uint queryCount,
+        WgpuBuffer* destination,
+        ulong destinationOffset) =>
+        ((IWebGpuTimestampQueryApi)InnerApi).CommandEncoderResolveQuerySet(
+            commandEncoder, querySet, firstQuery, queryCount, destination, destinationOffset);
+    void IWebGpuTimestampQueryApi.QuerySetDestroy(QuerySet* querySet) =>
+        ((IWebGpuTimestampQueryApi)InnerApi).QuerySetDestroy(querySet);
+    void IWebGpuTimestampQueryApi.QuerySetRelease(QuerySet* querySet) =>
+        ((IWebGpuTimestampQueryApi)InnerApi).QuerySetRelease(querySet);
+}
+
+internal unsafe interface IFrameCaptureExternalSurfaceDecorator : IWebGpuExternalSurfaceApi
+{
+    IWebGpuApi InnerApi { get; }
+
+    void IWebGpuExternalSurfaceApi.ConfigureExternalSurface(Surface* surface, uint width, uint height) =>
+        ((IWebGpuExternalSurfaceApi)InnerApi).ConfigureExternalSurface(surface, width, height);
+    void IWebGpuExternalSurfaceApi.UnconfigureExternalSurface(Surface* surface) =>
+        ((IWebGpuExternalSurfaceApi)InnerApi).UnconfigureExternalSurface(surface);
+}
+
+internal unsafe interface IFrameCaptureExternalSurfacePresentationDecorator :
+    IFrameCaptureExternalSurfaceDecorator,
+    IWebGpuExternalSurfacePresentationApi
+{
+    PresentMode IWebGpuExternalSurfacePresentationApi.ConfigureExternalSurface(
+        Surface* surface,
+        uint width,
+        uint height,
+        bool vsync) =>
+        ((IWebGpuExternalSurfacePresentationApi)InnerApi).ConfigureExternalSurface(surface, width, height, vsync);
+}
+
 /// <summary>
 /// Zero-copy <see cref="IWebGpuApi"/> decorator that observes ProGPU's batched command stream
 /// for <see cref="FrameGraphProfiler"/>, injecting WebGPU pass timestamp writes and tracking
-/// GPU buffer/texture/staging memory residency across desktop, Dawn, and browser providers.
+/// GPU buffer/texture/staging memory residency across desktop, Dawn, and browser providers
+/// while preserving the exact optional capability interface set of the inner API.
 /// </summary>
-public sealed unsafe class FrameCaptureWebGpuApi :
+public unsafe class FrameCaptureWebGpuApi :
     IWebGpuApi,
-    IWebGpuRenderBundleApi,
-    IWebGpuRenderPassExtendedApi,
-    IWebGpuTimestampQueryApi,
     IWebGpuTextureLimitsSource
 {
     private readonly IWebGpuApi _inner;
     private readonly FrameGraphProfiler _profiler;
-    private readonly Device* _device;
 
-    public FrameCaptureWebGpuApi(IWebGpuApi inner, FrameGraphProfiler profiler, Device* device)
+    public FrameCaptureWebGpuApi(IWebGpuApi inner, FrameGraphProfiler profiler)
     {
         _inner = inner ?? throw new ArgumentNullException(nameof(inner));
         _profiler = profiler ?? throw new ArgumentNullException(nameof(profiler));
-        _device = device;
+    }
+
+    public FrameCaptureWebGpuApi(IWebGpuApi inner, FrameGraphProfiler profiler, Device* device)
+        : this(inner, profiler)
+    {
+        _ = device;
+    }
+
+    /// <summary>
+    /// Creates a capability-preserving decorator exposing the exact subset of optional
+    /// <see cref="IWebGpuRenderBundleApi"/>, <see cref="IWebGpuRenderPassExtendedApi"/>,
+    /// <see cref="IWebGpuTimestampQueryApi"/>, <see cref="IWebGpuExternalSurfaceApi"/>, and
+    /// <see cref="IWebGpuExternalSurfacePresentationApi"/> interfaces implemented by <paramref name="inner"/>.
+    /// </summary>
+    public static FrameCaptureWebGpuApi Create(IWebGpuApi inner, FrameGraphProfiler profiler)
+    {
+        ArgumentNullException.ThrowIfNull(inner);
+        ArgumentNullException.ThrowIfNull(profiler);
+
+        bool r = inner is IWebGpuRenderBundleApi;
+        bool e = inner is IWebGpuRenderPassExtendedApi;
+        bool t = inner is IWebGpuTimestampQueryApi;
+        int s = inner is IWebGpuExternalSurfacePresentationApi ? 2
+            : inner is IWebGpuExternalSurfaceApi ? 1
+            : 0;
+
+        return (r, e, t, s) switch
+        {
+            (false, false, false, 0) => new FrameCaptureWebGpuApi(inner, profiler),
+            (true, false, false, 0) => new Decorator_R(inner, profiler),
+            (false, true, false, 0) => new Decorator_E(inner, profiler),
+            (true, true, false, 0) => new Decorator_RE(inner, profiler),
+            (false, false, true, 0) => new Decorator_T(inner, profiler),
+            (true, false, true, 0) => new Decorator_RT(inner, profiler),
+            (false, true, true, 0) => new Decorator_ET(inner, profiler),
+            (true, true, true, 0) => new Decorator_RET(inner, profiler),
+
+            (false, false, false, 1) => new Decorator_S(inner, profiler),
+            (true, false, false, 1) => new Decorator_RS(inner, profiler),
+            (false, true, false, 1) => new Decorator_ES(inner, profiler),
+            (true, true, false, 1) => new Decorator_RES(inner, profiler),
+            (false, false, true, 1) => new Decorator_TS(inner, profiler),
+            (true, false, true, 1) => new Decorator_RTS(inner, profiler),
+            (false, true, true, 1) => new Decorator_ETS(inner, profiler),
+            (true, true, true, 1) => new Decorator_RETS(inner, profiler),
+
+            (false, false, false, 2) => new Decorator_P(inner, profiler),
+            (true, false, false, 2) => new Decorator_RP(inner, profiler),
+            (false, true, false, 2) => new Decorator_EP(inner, profiler),
+            (true, true, false, 2) => new Decorator_REP(inner, profiler),
+            (false, false, true, 2) => new Decorator_TP(inner, profiler),
+            (true, false, true, 2) => new Decorator_RTP(inner, profiler),
+            (false, true, true, 2) => new Decorator_ETP(inner, profiler),
+            (true, true, true, 2) => new Decorator_RETP(inner, profiler),
+            _ => new FrameCaptureWebGpuApi(inner, profiler)
+        };
     }
 
     public IWebGpuApi InnerApi => _inner;
@@ -1015,24 +1450,32 @@ public sealed unsafe class FrameCaptureWebGpuApi :
         uint beginSlot = FrameCaptureArchive.NoTimestampSlot;
         uint endSlot = FrameCaptureArchive.NoTimestampSlot;
         ComputePassEncoder* pass;
-        if (descriptor != null && descriptor->TimestampWrites == null &&
-            _profiler.TryPrepareComputePassTimestampWrites(out var tsWrites, out beginSlot, out endSlot))
+        try
         {
-            var localDesc = *descriptor;
-            localDesc.TimestampWrites = &tsWrites;
-            pass = _inner.CommandEncoderBeginComputePass(commandEncoder, &localDesc);
+            if (descriptor != null && descriptor->TimestampWrites == null &&
+                _profiler.TryPrepareComputePassTimestampWrites(out var tsWrites, out beginSlot, out endSlot))
+            {
+                var localDesc = *descriptor;
+                localDesc.TimestampWrites = &tsWrites;
+                pass = _inner.CommandEncoderBeginComputePass(commandEncoder, &localDesc);
+            }
+            else if (descriptor == null &&
+                _profiler.TryPrepareComputePassTimestampWrites(out var nullTsWrites, out beginSlot, out endSlot))
+            {
+                var localDesc = new ComputePassDescriptor { TimestampWrites = &nullTsWrites };
+                pass = _inner.CommandEncoderBeginComputePass(commandEncoder, &localDesc);
+            }
+            else
+            {
+                pass = _inner.CommandEncoderBeginComputePass(commandEncoder, descriptor);
+            }
         }
-        else if (descriptor == null &&
-            _profiler.TryPrepareComputePassTimestampWrites(out var nullTsWrites, out beginSlot, out endSlot))
+        catch
         {
-            var localDesc = new ComputePassDescriptor { TimestampWrites = &nullTsWrites };
-            pass = _inner.CommandEncoderBeginComputePass(commandEncoder, &localDesc);
+            _profiler.RollbackUnusedTimestampPair(beginSlot, endSlot);
+            throw;
         }
-        else
-        {
-            pass = _inner.CommandEncoderBeginComputePass(commandEncoder, descriptor);
-        }
-        _profiler.OnBeginComputePass(pass, descriptor != null ? descriptor->Label : null, beginSlot, endSlot);
+        _profiler.OnBeginComputePass(commandEncoder, pass, descriptor != null ? descriptor->Label : null, beginSlot, endSlot);
         return pass;
     }
 
@@ -1043,19 +1486,37 @@ public sealed unsafe class FrameCaptureWebGpuApi :
         uint beginSlot = FrameCaptureArchive.NoTimestampSlot;
         uint endSlot = FrameCaptureArchive.NoTimestampSlot;
         RenderPassEncoder* pass;
-        if (descriptor != null && descriptor->TimestampWrites == null &&
-            _profiler.TryPrepareRenderPassTimestampWrites(out var tsWrites, out beginSlot, out endSlot))
+        try
         {
-            var localDesc = *descriptor;
-            localDesc.TimestampWrites = &tsWrites;
-            pass = _inner.CommandEncoderBeginRenderPass(commandEncoder, &localDesc);
+            if (descriptor != null && descriptor->TimestampWrites == null &&
+                _profiler.TryPrepareRenderPassTimestampWrites(out var tsWrites, out beginSlot, out endSlot))
+            {
+                var localDesc = *descriptor;
+                localDesc.TimestampWrites = &tsWrites;
+                pass = _inner.CommandEncoderBeginRenderPass(commandEncoder, &localDesc);
+            }
+            else
+            {
+                pass = _inner.CommandEncoderBeginRenderPass(commandEncoder, descriptor);
+            }
         }
-        else
+        catch
         {
-            pass = _inner.CommandEncoderBeginRenderPass(commandEncoder, descriptor);
+            _profiler.RollbackUnusedTimestampPair(beginSlot, endSlot);
+            throw;
         }
-        _profiler.OnBeginRenderPass(pass, descriptor != null ? descriptor->Label : null, beginSlot, endSlot);
+        _profiler.OnBeginRenderPass(commandEncoder, pass, descriptor != null ? descriptor->Label : null, beginSlot, endSlot);
         return pass;
+    }
+
+    private static uint ComputeCopyVoxelCount(Extent3D* copySize)
+    {
+        if (copySize == null) return 0u;
+        ulong xy = (ulong)copySize->Width * copySize->Height;
+        uint depth = Math.Max(1u, copySize->DepthOrArrayLayers);
+        if (xy > uint.MaxValue) return uint.MaxValue;
+        ulong xyz = xy * depth;
+        return xyz >= uint.MaxValue ? uint.MaxValue : (uint)xyz;
     }
 
     public void CommandEncoderCopyBufferToBuffer(
@@ -1077,8 +1538,7 @@ public sealed unsafe class FrameCaptureWebGpuApi :
         Extent3D* copySize)
     {
         _inner.CommandEncoderCopyBufferToTexture(commandEncoder, source, destination, copySize);
-        uint pixels = copySize != null ? copySize->Width * copySize->Height : 0u;
-        _profiler.OnCommandCopy("CopyBufferToTexture", pixels);
+        _profiler.OnCommandCopy("CopyBufferToTexture", ComputeCopyVoxelCount(copySize));
     }
 
     public void CommandEncoderCopyTextureToBuffer(
@@ -1088,8 +1548,7 @@ public sealed unsafe class FrameCaptureWebGpuApi :
         Extent3D* copySize)
     {
         _inner.CommandEncoderCopyTextureToBuffer(commandEncoder, source, destination, copySize);
-        uint pixels = copySize != null ? copySize->Width * copySize->Height : 0u;
-        _profiler.OnCommandCopy("CopyTextureToBuffer", pixels);
+        _profiler.OnCommandCopy("CopyTextureToBuffer", ComputeCopyVoxelCount(copySize));
     }
 
     public void CommandEncoderCopyTextureToTexture(
@@ -1099,8 +1558,7 @@ public sealed unsafe class FrameCaptureWebGpuApi :
         Extent3D* copySize)
     {
         _inner.CommandEncoderCopyTextureToTexture(commandEncoder, source, destination, copySize);
-        uint pixels = copySize != null ? copySize->Width * copySize->Height : 0u;
-        _profiler.OnCommandCopy("CopyTextureToTexture", pixels);
+        _profiler.OnCommandCopy("CopyTextureToTexture", ComputeCopyVoxelCount(copySize));
     }
 
     public CommandBuffer* CommandEncoderFinish(CommandEncoder* commandEncoder, CommandBufferDescriptor* descriptor)
@@ -1117,8 +1575,11 @@ public sealed unsafe class FrameCaptureWebGpuApi :
     public void ComputePassEncoderDispatchWorkgroups(ComputePassEncoder* pass, uint x, uint y, uint z)
     {
         _inner.ComputePassEncoderDispatchWorkgroups(pass, x, y, z);
-        ulong wg = (ulong)x * y * z;
-        _profiler.OnComputeDispatch(pass, (uint)Math.Min(wg, uint.MaxValue));
+        ulong xy = (ulong)x * y;
+        uint clamped = xy >= uint.MaxValue
+            ? (z == 0u ? 0u : uint.MaxValue)
+            : (uint)Math.Min(xy * z, uint.MaxValue);
+        _profiler.OnComputeDispatch(pass, clamped);
     }
 
     public void ComputePassEncoderDispatchWorkgroupsIndirect(ComputePassEncoder* pass, WgpuBuffer* indirectBuffer, ulong indirectOffset)
@@ -1201,8 +1662,13 @@ public sealed unsafe class FrameCaptureWebGpuApi :
 
     public void SurfaceGetCurrentTexture(Surface* surface, SurfaceTexture* surfaceTexture) =>
         _inner.SurfaceGetCurrentTexture(surface, surfaceTexture);
-    public void SurfacePresent(Surface* surface) =>
+
+    public void SurfacePresent(Surface* surface)
+    {
         _inner.SurfacePresent(surface);
+        _profiler.OnSurfacePresent();
+    }
+
     public void SurfaceRelease(Surface* surface) =>
         _inner.SurfaceRelease(surface);
     public void BindGroupRelease(BindGroup* value) =>
@@ -1217,7 +1683,13 @@ public sealed unsafe class FrameCaptureWebGpuApi :
     }
 
     public void CommandBufferRelease(CommandBuffer* value) => _inner.CommandBufferRelease(value);
-    public void CommandEncoderRelease(CommandEncoder* value) => _inner.CommandEncoderRelease(value);
+
+    public void CommandEncoderRelease(CommandEncoder* value)
+    {
+        _profiler.OnEncoderReleased(value);
+        _inner.CommandEncoderRelease(value);
+    }
+
     public void ComputePassEncoderRelease(ComputePassEncoder* value) => _inner.ComputePassEncoderRelease(value);
     public void ComputePipelineRelease(ComputePipeline* value) => _inner.ComputePipelineRelease(value);
     public void PipelineLayoutRelease(PipelineLayout* value) => _inner.PipelineLayoutRelease(value);
@@ -1240,58 +1712,29 @@ public sealed unsafe class FrameCaptureWebGpuApi :
 
     public void TextureViewRelease(TextureView* value) => _inner.TextureViewRelease(value);
 
-    public RenderBundleEncoder* DeviceCreateRenderBundleEncoder(Device* device, RenderBundleEncoderDescriptor* descriptor) =>
-        ((IWebGpuRenderBundleApi)_inner).DeviceCreateRenderBundleEncoder(device, descriptor);
-    public void RenderBundleEncoderSetPipeline(RenderBundleEncoder* encoder, RenderPipeline* pipeline) =>
-        ((IWebGpuRenderBundleApi)_inner).RenderBundleEncoderSetPipeline(encoder, pipeline);
-    public void RenderBundleEncoderSetBindGroup(RenderBundleEncoder* encoder, uint groupIndex, BindGroup* group, nuint dynamicOffsetCount, uint* dynamicOffsets) =>
-        ((IWebGpuRenderBundleApi)_inner).RenderBundleEncoderSetBindGroup(encoder, groupIndex, group, dynamicOffsetCount, dynamicOffsets);
-    public void RenderBundleEncoderSetVertexBuffer(RenderBundleEncoder* encoder, uint slot, WgpuBuffer* buffer, ulong offset, ulong size) =>
-        ((IWebGpuRenderBundleApi)_inner).RenderBundleEncoderSetVertexBuffer(encoder, slot, buffer, offset, size);
-    public void RenderBundleEncoderSetIndexBuffer(RenderBundleEncoder* encoder, WgpuBuffer* buffer, IndexFormat format, ulong offset, ulong size) =>
-        ((IWebGpuRenderBundleApi)_inner).RenderBundleEncoderSetIndexBuffer(encoder, buffer, format, offset, size);
-    public void RenderBundleEncoderDraw(RenderBundleEncoder* encoder, uint vertexCount, uint instanceCount, uint firstVertex, uint firstInstance) =>
-        ((IWebGpuRenderBundleApi)_inner).RenderBundleEncoderDraw(encoder, vertexCount, instanceCount, firstVertex, firstInstance);
-    public void RenderBundleEncoderDrawIndexed(RenderBundleEncoder* encoder, uint indexCount, uint instanceCount, uint firstIndex, int baseVertex, uint firstInstance) =>
-        ((IWebGpuRenderBundleApi)_inner).RenderBundleEncoderDrawIndexed(encoder, indexCount, instanceCount, firstIndex, baseVertex, firstInstance);
-    public RenderBundle* RenderBundleEncoderFinish(RenderBundleEncoder* encoder, RenderBundleDescriptor* descriptor) =>
-        ((IWebGpuRenderBundleApi)_inner).RenderBundleEncoderFinish(encoder, descriptor);
-    public void RenderBundleEncoderRelease(RenderBundleEncoder* encoder) =>
-        ((IWebGpuRenderBundleApi)_inner).RenderBundleEncoderRelease(encoder);
-    public void RenderPassEncoderExecuteBundles(RenderPassEncoder* pass, nuint bundleCount, RenderBundle** bundles)
-    {
-        ((IWebGpuRenderBundleApi)_inner).RenderPassEncoderExecuteBundles(pass, bundleCount, bundles);
-        _profiler.OnRenderDraw(pass, (uint)Math.Min((ulong)bundleCount, uint.MaxValue));
-    }
-    public void RenderBundleRelease(RenderBundle* bundle) =>
-        ((IWebGpuRenderBundleApi)_inner).RenderBundleRelease(bundle);
+    private sealed class Decorator_R(IWebGpuApi inner, FrameGraphProfiler profiler) : FrameCaptureWebGpuApi(inner, profiler), IFrameCaptureRenderBundleDecorator;
+    private sealed class Decorator_E(IWebGpuApi inner, FrameGraphProfiler profiler) : FrameCaptureWebGpuApi(inner, profiler), IFrameCaptureRenderPassExtendedDecorator;
+    private sealed class Decorator_RE(IWebGpuApi inner, FrameGraphProfiler profiler) : FrameCaptureWebGpuApi(inner, profiler), IFrameCaptureRenderBundleDecorator, IFrameCaptureRenderPassExtendedDecorator;
+    private sealed class Decorator_T(IWebGpuApi inner, FrameGraphProfiler profiler) : FrameCaptureWebGpuApi(inner, profiler), IFrameCaptureTimestampQueryDecorator;
+    private sealed class Decorator_RT(IWebGpuApi inner, FrameGraphProfiler profiler) : FrameCaptureWebGpuApi(inner, profiler), IFrameCaptureRenderBundleDecorator, IFrameCaptureTimestampQueryDecorator;
+    private sealed class Decorator_ET(IWebGpuApi inner, FrameGraphProfiler profiler) : FrameCaptureWebGpuApi(inner, profiler), IFrameCaptureRenderPassExtendedDecorator, IFrameCaptureTimestampQueryDecorator;
+    private sealed class Decorator_RET(IWebGpuApi inner, FrameGraphProfiler profiler) : FrameCaptureWebGpuApi(inner, profiler), IFrameCaptureRenderBundleDecorator, IFrameCaptureRenderPassExtendedDecorator, IFrameCaptureTimestampQueryDecorator;
 
-    public void RenderPassEncoderSetBlendConstant(RenderPassEncoder* pass, Color* color) =>
-        ((IWebGpuRenderPassExtendedApi)_inner).RenderPassEncoderSetBlendConstant(pass, color);
-    public void RenderPassEncoderDrawIndirect(RenderPassEncoder* pass, WgpuBuffer* indirectBuffer, ulong indirectOffset)
-    {
-        ((IWebGpuRenderPassExtendedApi)_inner).RenderPassEncoderDrawIndirect(pass, indirectBuffer, indirectOffset);
-        _profiler.OnRenderDraw(pass, 1u);
-    }
-    public void RenderPassEncoderDrawIndexedIndirect(RenderPassEncoder* pass, WgpuBuffer* indirectBuffer, ulong indirectOffset)
-    {
-        ((IWebGpuRenderPassExtendedApi)_inner).RenderPassEncoderDrawIndexedIndirect(pass, indirectBuffer, indirectOffset);
-        _profiler.OnRenderDraw(pass, 1u);
-    }
+    private sealed class Decorator_S(IWebGpuApi inner, FrameGraphProfiler profiler) : FrameCaptureWebGpuApi(inner, profiler), IFrameCaptureExternalSurfaceDecorator;
+    private sealed class Decorator_RS(IWebGpuApi inner, FrameGraphProfiler profiler) : FrameCaptureWebGpuApi(inner, profiler), IFrameCaptureRenderBundleDecorator, IFrameCaptureExternalSurfaceDecorator;
+    private sealed class Decorator_ES(IWebGpuApi inner, FrameGraphProfiler profiler) : FrameCaptureWebGpuApi(inner, profiler), IFrameCaptureRenderPassExtendedDecorator, IFrameCaptureExternalSurfaceDecorator;
+    private sealed class Decorator_RES(IWebGpuApi inner, FrameGraphProfiler profiler) : FrameCaptureWebGpuApi(inner, profiler), IFrameCaptureRenderBundleDecorator, IFrameCaptureRenderPassExtendedDecorator, IFrameCaptureExternalSurfaceDecorator;
+    private sealed class Decorator_TS(IWebGpuApi inner, FrameGraphProfiler profiler) : FrameCaptureWebGpuApi(inner, profiler), IFrameCaptureTimestampQueryDecorator, IFrameCaptureExternalSurfaceDecorator;
+    private sealed class Decorator_RTS(IWebGpuApi inner, FrameGraphProfiler profiler) : FrameCaptureWebGpuApi(inner, profiler), IFrameCaptureRenderBundleDecorator, IFrameCaptureTimestampQueryDecorator, IFrameCaptureExternalSurfaceDecorator;
+    private sealed class Decorator_ETS(IWebGpuApi inner, FrameGraphProfiler profiler) : FrameCaptureWebGpuApi(inner, profiler), IFrameCaptureRenderPassExtendedDecorator, IFrameCaptureTimestampQueryDecorator, IFrameCaptureExternalSurfaceDecorator;
+    private sealed class Decorator_RETS(IWebGpuApi inner, FrameGraphProfiler profiler) : FrameCaptureWebGpuApi(inner, profiler), IFrameCaptureRenderBundleDecorator, IFrameCaptureRenderPassExtendedDecorator, IFrameCaptureTimestampQueryDecorator, IFrameCaptureExternalSurfaceDecorator;
 
-    public QuerySet* DeviceCreateQuerySet(Device* device, QuerySetDescriptor* descriptor) =>
-        ((IWebGpuTimestampQueryApi)_inner).DeviceCreateQuerySet(device, descriptor);
-    public void CommandEncoderResolveQuerySet(
-        CommandEncoder* commandEncoder,
-        QuerySet* querySet,
-        uint firstQuery,
-        uint queryCount,
-        WgpuBuffer* destination,
-        ulong destinationOffset) =>
-        ((IWebGpuTimestampQueryApi)_inner).CommandEncoderResolveQuerySet(
-            commandEncoder, querySet, firstQuery, queryCount, destination, destinationOffset);
-    public void QuerySetDestroy(QuerySet* querySet) =>
-        ((IWebGpuTimestampQueryApi)_inner).QuerySetDestroy(querySet);
-    public void QuerySetRelease(QuerySet* querySet) =>
-        ((IWebGpuTimestampQueryApi)_inner).QuerySetRelease(querySet);
+    private sealed class Decorator_P(IWebGpuApi inner, FrameGraphProfiler profiler) : FrameCaptureWebGpuApi(inner, profiler), IFrameCaptureExternalSurfacePresentationDecorator;
+    private sealed class Decorator_RP(IWebGpuApi inner, FrameGraphProfiler profiler) : FrameCaptureWebGpuApi(inner, profiler), IFrameCaptureRenderBundleDecorator, IFrameCaptureExternalSurfacePresentationDecorator;
+    private sealed class Decorator_EP(IWebGpuApi inner, FrameGraphProfiler profiler) : FrameCaptureWebGpuApi(inner, profiler), IFrameCaptureRenderPassExtendedDecorator, IFrameCaptureExternalSurfacePresentationDecorator;
+    private sealed class Decorator_REP(IWebGpuApi inner, FrameGraphProfiler profiler) : FrameCaptureWebGpuApi(inner, profiler), IFrameCaptureRenderBundleDecorator, IFrameCaptureRenderPassExtendedDecorator, IFrameCaptureExternalSurfacePresentationDecorator;
+    private sealed class Decorator_TP(IWebGpuApi inner, FrameGraphProfiler profiler) : FrameCaptureWebGpuApi(inner, profiler), IFrameCaptureTimestampQueryDecorator, IFrameCaptureExternalSurfacePresentationDecorator;
+    private sealed class Decorator_RTP(IWebGpuApi inner, FrameGraphProfiler profiler) : FrameCaptureWebGpuApi(inner, profiler), IFrameCaptureRenderBundleDecorator, IFrameCaptureTimestampQueryDecorator, IFrameCaptureExternalSurfacePresentationDecorator;
+    private sealed class Decorator_ETP(IWebGpuApi inner, FrameGraphProfiler profiler) : FrameCaptureWebGpuApi(inner, profiler), IFrameCaptureRenderPassExtendedDecorator, IFrameCaptureTimestampQueryDecorator, IFrameCaptureExternalSurfacePresentationDecorator;
+    private sealed class Decorator_RETP(IWebGpuApi inner, FrameGraphProfiler profiler) : FrameCaptureWebGpuApi(inner, profiler), IFrameCaptureRenderBundleDecorator, IFrameCaptureRenderPassExtendedDecorator, IFrameCaptureTimestampQueryDecorator, IFrameCaptureExternalSurfacePresentationDecorator;
 }

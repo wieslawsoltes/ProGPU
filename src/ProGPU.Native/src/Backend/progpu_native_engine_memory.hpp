@@ -405,7 +405,12 @@ inline progpu_native_memory_census collect_census(progpu_native_engine& engine) 
         vector_bytes(engine.semantic_hit_test_cpu_primitive_indices) +
         vector_bytes(engine.semantic_hit_test_cpu_primitives) +
         vector_bytes(engine.semantic_hit_test_cpu_path_segments) +
-        vector_bytes(engine.semantic_hit_test_cpu_results));
+        vector_bytes(engine.semantic_hit_test_cpu_results) +
+        vector_bytes(engine.frame_capture_active_passes) +
+        vector_bytes(engine.frame_capture_last_bytes) +
+        vector_bytes(engine.frame_capture_last.command_stream) +
+        vector_bytes(engine.frame_capture_last.overdraw_grid) +
+        vector_bytes(engine.frame_capture_last.passes));
     // Layers, effects and pictures.
     {
         gpu_memory_inventory inventory;

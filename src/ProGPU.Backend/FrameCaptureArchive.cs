@@ -114,7 +114,7 @@ public readonly record struct FrameMemoryBudgetRecord(
     uint UtilizationBps,
     float TimestampPeriodNs)
 {
-    public ulong TotalOwnedGpuBytes => checked(OwnedBufferBytes + OwnedTextureBytes);
+    public ulong TotalOwnedGpuBytes => FrameCaptureArchive.SaturatingAdd(OwnedBufferBytes, OwnedTextureBytes);
 
     public bool IsWithinBudget => BudgetFlags == FrameMemoryBudgetFlags.None;
 }
@@ -122,6 +122,7 @@ public readonly record struct FrameMemoryBudgetRecord(
 /// <summary>
 /// Physical pixel draw bounding box fed into both canonical <c>FrameOverdrawAccumulate.wgsl</c>
 /// and the deterministic CPU overdraw reference.
+/// <c>Flags</c>: <c>0</c> = default active, bit 0 (<c>1</c>) = active, bit 1 (<c>2</c>) = disabled/skip.
 /// </summary>
 public readonly record struct FrameOverdrawBoxRecord(
     uint MinX,
@@ -150,7 +151,7 @@ public readonly record struct OverdrawHeatmapStats(
     uint Bucket5,
     uint Bucket6Plus)
 {
-    public uint TotalPixels => Width * Height;
+    public ulong TotalPixels => (ulong)Width * Height;
 }
 
 /// <summary>
@@ -188,6 +189,10 @@ public sealed class FrameGraphCapture
         byte[] overdrawGrid,
         FrameDeterminismTrailer trailer)
     {
+        ArgumentNullException.ThrowIfNull(passes);
+        ArgumentNullException.ThrowIfNull(commandStream);
+        ArgumentNullException.ThrowIfNull(overdrawGrid);
+
         FrameIndex = frameIndex;
         ViewportWidth = viewportWidth;
         ViewportHeight = viewportHeight;
@@ -282,11 +287,20 @@ public static class FrameCaptureArchive
     public const int MemoryRecordSize = 80;
     public const int TrailerSize = 64;
     public const uint MaxPasses = 4096u;
+    /// <summary>
+    /// Maximum passes with hardware WebGPU timestamp pairs inside a single query set
+    /// (WebGPU spec §11.1 caps <c>GPUQuerySet</c> at <c>4096</c> queries = <c>2048</c> begin/end pairs).
+    /// </summary>
+    public const uint MaxTimestampedPasses = 2048u;
+    public const uint MaxTimestampQueries = MaxTimestampedPasses * 2u;
     public const uint MaxLabelBytes = 1024u * 1024u;
     public const uint MaxCommandStreamBytes = 512u * 1024u * 1024u;
     public const uint MaxOverdrawPixels = 64u * 1024u * 1024u;
     public const uint NoParentPass = uint.MaxValue;
     public const uint NoTimestampSlot = uint.MaxValue;
+    public const uint OverdrawBoxFlagDisabled = 2u;
+
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     public const ulong Fnv1aOffsetBasis = 0xcbf29ce484222325UL;
     public const ulong Fnv1aPrime = 0x00000100000001b3UL;
@@ -363,7 +377,7 @@ public static class FrameCaptureArchive
             hash = HashUInt32(hash, p.DrawCalls);
             hash = HashUInt32(hash, p.DispatchCalls);
             hash = HashUInt32(hash, p.PrimitiveCount);
-            byte[] labelBytes = Encoding.UTF8.GetBytes(p.Label ?? string.Empty);
+            byte[] labelBytes = StrictUtf8.GetBytes(p.Label ?? string.Empty);
             hash = HashUInt32(hash, (uint)labelBytes.Length);
             hash = ComputeFnv1a64(labelBytes, hash);
         }
@@ -383,7 +397,7 @@ public static class FrameCaptureArchive
 
     /// <summary>
     /// Converts a non-decreasing pair of WebGPU timestamp ticks into nanoseconds using
-    /// saturating checked arithmetic.
+    /// monotone saturating floor arithmetic matching the Lean 4 formal model.
     /// </summary>
     public static ulong ComputeTimestampDurationNs(ulong beginTicks, ulong endTicks, float timestampPeriodNs)
     {
@@ -392,17 +406,27 @@ public static class FrameCaptureArchive
             return 0UL;
         }
         ulong delta = endTicks - beginTicks;
+        if (timestampPeriodNs == 1.0f)
+        {
+            return delta;
+        }
         double scaled = delta * (double)timestampPeriodNs;
         if (!double.IsFinite(scaled) || scaled <= 0.0)
         {
             return 0UL;
         }
-        return scaled >= ulong.MaxValue ? ulong.MaxValue : (ulong)Math.Round(scaled, MidpointRounding.AwayFromZero);
+        // 2^64 is exact in IEEE-754 double; any value >= 2^64 saturates to ulong.MaxValue.
+        const double TwoPow64 = 18446744073709551616.0;
+        if (scaled >= TwoPow64)
+        {
+            return ulong.MaxValue;
+        }
+        return (ulong)Math.Floor(scaled);
     }
 
     /// <summary>
     /// Allocates a disjoint timestamp query slot pair <c>(2 * passIndex, 2 * passIndex + 1)</c>
-    /// bounded strictly below <c>2 * maxPasses</c>.
+    /// bounded strictly below <c>2 * maxPasses &lt;= 4096</c> (WebGPU max query set size).
     /// </summary>
     public static bool TryAllocateTimestampPair(
         uint passIndex,
@@ -410,7 +434,7 @@ public static class FrameCaptureArchive
         out uint beginSlot,
         out uint endSlot)
     {
-        if (passIndex >= maxPasses || maxPasses > MaxPasses)
+        if (passIndex >= maxPasses || maxPasses > MaxTimestampedPasses)
         {
             beginSlot = NoTimestampSlot;
             endSlot = NoTimestampSlot;
@@ -423,8 +447,8 @@ public static class FrameCaptureArchive
 
     /// <summary>
     /// Computes exact logical texel bytes across mip levels matching ProGPU's native
-    /// memory inventory and Lean 4 formal model. Returns <c>false</c> for opaque formats
-    /// (such as Depth24Plus) or overflow.
+    /// memory inventory and Lean 4 formal model. Returns <c>false</c> for opaque/compressed
+    /// formats or overflow.
     /// </summary>
     public static bool TryComputeLogicalTextureBytes(
         uint width,
@@ -439,13 +463,21 @@ public static class FrameCaptureArchive
         totalBytes = 0UL;
         uint texelBytes = format switch
         {
-            TextureFormat.R8Unorm or TextureFormat.R8Snorm or TextureFormat.R8Uint or TextureFormat.R8Sint => 1u,
+            TextureFormat.R8Unorm or TextureFormat.R8Snorm or TextureFormat.R8Uint or TextureFormat.R8Sint or
+            TextureFormat.Stencil8 => 1u,
             TextureFormat.RG8Unorm or TextureFormat.RG8Snorm or TextureFormat.RG8Uint or TextureFormat.RG8Sint or
-            TextureFormat.R16float or TextureFormat.R16Uint or TextureFormat.R16Sint => 2u,
+            TextureFormat.R16float or TextureFormat.R16Uint or TextureFormat.R16Sint or
+            TextureFormat.Depth16Unorm => 2u,
             TextureFormat.Rgba8Unorm or TextureFormat.Rgba8UnormSrgb or
+            TextureFormat.Rgba8Snorm or TextureFormat.Rgba8Uint or TextureFormat.Rgba8Sint or
             TextureFormat.Bgra8Unorm or TextureFormat.Bgra8UnormSrgb or
-            TextureFormat.Rgb10A2Unorm or TextureFormat.R32float or TextureFormat.R32Uint or TextureFormat.R32Sint => 4u,
-            TextureFormat.Rgba16float or TextureFormat.RG32float or TextureFormat.RG32Uint or TextureFormat.RG32Sint => 8u,
+            TextureFormat.Rgb10A2Unorm or TextureFormat.Rgb10A2Uint or
+            TextureFormat.RG11B10Ufloat or TextureFormat.Rgb9E5Ufloat or
+            TextureFormat.RG16float or TextureFormat.RG16Uint or TextureFormat.RG16Sint or
+            TextureFormat.R32float or TextureFormat.R32Uint or TextureFormat.R32Sint or
+            TextureFormat.Depth32float => 4u,
+            TextureFormat.Rgba16float or TextureFormat.Rgba16Uint or TextureFormat.Rgba16Sint or
+            TextureFormat.RG32float or TextureFormat.RG32Uint or TextureFormat.RG32Sint => 8u,
             TextureFormat.Rgba32float or TextureFormat.Rgba32Uint or TextureFormat.Rgba32Sint => 16u,
             _ => 0u
         };
@@ -573,7 +605,8 @@ public static class FrameCaptureArchive
         for (int i = 0; i < boxes.Length; i++)
         {
             var box = boxes[i];
-            if (box.Weight == 0u || box.MinX >= box.MaxX || box.MinY >= box.MaxY)
+            if ((box.Flags & OverdrawBoxFlagDisabled) != 0u ||
+                box.Weight == 0u || box.MinX >= box.MaxX || box.MinY >= box.MaxY)
             {
                 continue;
             }
@@ -627,18 +660,18 @@ public static class FrameCaptureArchive
             byte c = grid[i];
             switch (c)
             {
-                case 0: b0++; break;
-                case 1: b1++; break;
-                case 2: b2++; break;
-                case 3: b3++; break;
-                case 4: b4++; break;
-                case 5: b5++; break;
-                default: b6++; break;
+                case 0: if (b0 < uint.MaxValue) b0++; break;
+                case 1: if (b1 < uint.MaxValue) b1++; break;
+                case 2: if (b2 < uint.MaxValue) b2++; break;
+                case 3: if (b3 < uint.MaxValue) b3++; break;
+                case 4: if (b4 < uint.MaxValue) b4++; break;
+                case 5: if (b5 < uint.MaxValue) b5++; break;
+                default: if (b6 < uint.MaxValue) b6++; break;
             }
             if (c > 0)
             {
-                covered++;
-                total += c;
+                if (covered < uint.MaxValue) covered++;
+                total = SaturatingAdd(total, c);
                 if (c > maxDepth) maxDepth = c;
             }
         }
@@ -646,6 +679,12 @@ public static class FrameCaptureArchive
         uint meanMilli = covered == 0 ? 0u : (uint)Math.Min((total * 1000UL) / covered, uint.MaxValue);
         return new OverdrawHeatmapStats(width, height, covered, total, maxDepth, meanMilli, b0, b1, b2, b3, b4, b5, b6);
     }
+
+    private static float SanitizeUnitChannel(float value) =>
+        float.IsFinite(value) ? Math.Clamp(value, 0f, 1f) : 0f;
+
+    private static byte QuantizeUnitChannel(float value) =>
+        (byte)Math.Floor(SanitizeUnitChannel(value) * 255.0 + 0.5);
 
     /// <summary>
     /// Colorizes an accumulated overdraw grid into premultiplied RGBA8 pixels matching
@@ -657,8 +696,18 @@ public static class FrameCaptureArchive
         ReadOnlySpan<byte> grid,
         ReadOnlySpan<Vector4> palette = default)
     {
+        if (width == 0u || height == 0u)
+        {
+            return Array.Empty<byte>();
+        }
+        ulong pixelCount64 = (ulong)width * height;
+        if (pixelCount64 > MaxOverdrawPixels || pixelCount64 > (ulong)(int.MaxValue / 4))
+        {
+            throw new ArgumentOutOfRangeException(nameof(width), "Overdraw grid exceeds PGFC maximum pixel budget.");
+        }
+
         var colors = palette.Length == 6 ? palette : DefaultOverdrawPalette.AsSpan();
-        int pixelCount = checked((int)((ulong)width * height));
+        int pixelCount = (int)pixelCount64;
         byte[] rgba = new byte[pixelCount * 4];
         int count = Math.Min(pixelCount, grid.Length);
         for (int i = 0; i < count; i++)
@@ -669,13 +718,63 @@ public static class FrameCaptureArchive
                 continue;
             }
             Vector4 c = colors[bucket];
-            float a = Math.Clamp(c.W, 0f, 1f);
-            rgba[i * 4 + 0] = (byte)Math.Round(Math.Clamp(c.X * a, 0f, 1f) * 255f);
-            rgba[i * 4 + 1] = (byte)Math.Round(Math.Clamp(c.Y * a, 0f, 1f) * 255f);
-            rgba[i * 4 + 2] = (byte)Math.Round(Math.Clamp(c.Z * a, 0f, 1f) * 255f);
-            rgba[i * 4 + 3] = (byte)Math.Round(a * 255f);
+            float a = SanitizeUnitChannel(c.W);
+            float r = SanitizeUnitChannel(c.X);
+            float g = SanitizeUnitChannel(c.Y);
+            float b = SanitizeUnitChannel(c.Z);
+            rgba[i * 4 + 0] = QuantizeUnitChannel(r * a);
+            rgba[i * 4 + 1] = QuantizeUnitChannel(g * a);
+            rgba[i * 4 + 2] = QuantizeUnitChannel(b * a);
+            rgba[i * 4 + 3] = QuantizeUnitChannel(a);
         }
         return rgba;
+    }
+
+    private static bool IsAllZero(ReadOnlySpan<byte> span)
+    {
+        for (int i = 0; i < span.Length; i++)
+        {
+            if (span[i] != 0)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// Computes canonical section hashes and the exact <c>PGFC</c> v1 <c>ArchiveChecksum</c>
+    /// for an in-memory <see cref="FrameGraphCapture"/> without a redundant decode round-trip.
+    /// </summary>
+    public static FrameGraphCapture FinalizeCapture(FrameGraphCapture capture)
+    {
+        ArgumentNullException.ThrowIfNull(capture);
+        ulong streamHash = ComputeFnv1a64(capture.CommandStream);
+        ulong graphHash = ComputePassGraphHash(capture.Passes);
+        ulong overdrawHash = ComputeOverdrawHash(capture.OverdrawWidth, capture.OverdrawHeight, capture.OverdrawGrid);
+        byte[] encoded = Encode(capture);
+        ulong archiveChecksum = BinaryPrimitives.ReadUInt64LittleEndian(encoded.AsSpan(encoded.Length - 8, 8));
+        var finalizedTrailer = capture.Trailer with
+        {
+            CommandStreamHash = streamHash,
+            PassGraphHash = graphHash,
+            OverdrawHash = overdrawHash,
+            ArchiveChecksum = archiveChecksum
+        };
+        return new FrameGraphCapture(
+            capture.FrameIndex,
+            capture.ViewportWidth,
+            capture.ViewportHeight,
+            capture.DpiScale,
+            capture.TargetFormat,
+            capture.Flags,
+            capture.Passes,
+            capture.MemoryBudget,
+            capture.CommandStream,
+            capture.OverdrawWidth,
+            capture.OverdrawHeight,
+            capture.OverdrawGrid,
+            finalizedTrailer);
     }
 
     /// <summary>
@@ -685,6 +784,14 @@ public static class FrameCaptureArchive
     public static byte[] Encode(FrameGraphCapture capture)
     {
         ArgumentNullException.ThrowIfNull(capture);
+        if (!float.IsFinite(capture.DpiScale) || capture.DpiScale <= 0f)
+        {
+            throw new ArgumentException("PGFC DpiScale must be finite and positive.", nameof(capture));
+        }
+        if (!float.IsFinite(capture.MemoryBudget.TimestampPeriodNs) || capture.MemoryBudget.TimestampPeriodNs <= 0f)
+        {
+            throw new ArgumentException("PGFC TimestampPeriodNs must be finite and positive.", nameof(capture));
+        }
         if (capture.Passes.Count > MaxPasses)
         {
             throw new InvalidOperationException($"PGFC supports at most {MaxPasses} passes.");
@@ -692,6 +799,10 @@ public static class FrameCaptureArchive
         if (capture.CommandStream.Length > MaxCommandStreamBytes)
         {
             throw new InvalidOperationException("Command stream exceeds PGFC maximum size.");
+        }
+        if ((capture.OverdrawWidth == 0u) != (capture.OverdrawHeight == 0u))
+        {
+            throw new ArgumentException("Overdraw dimensions must either both be zero or both be non-zero.", nameof(capture));
         }
         ulong expectedOverdrawBytes = (ulong)capture.OverdrawWidth * capture.OverdrawHeight;
         if (expectedOverdrawBytes > MaxOverdrawPixels)
@@ -703,11 +814,25 @@ public static class FrameCaptureArchive
             throw new ArgumentException("OverdrawGrid length must equal OverdrawWidth * OverdrawHeight.");
         }
 
-        // Build UTF-8 length-prefixed label table.
+        // Build UTF-8 length-prefixed label table and validate pass topology.
         using var labelStream = new MemoryStream();
         for (int i = 0; i < capture.Passes.Count; i++)
         {
-            byte[] utf8 = Encoding.UTF8.GetBytes(capture.Passes[i].Label ?? string.Empty);
+            var p = capture.Passes[i];
+            uint kindVal = (uint)p.Kind;
+            if (kindVal < (uint)FramePassKind.Render || kindVal > (uint)FramePassKind.Present)
+            {
+                throw new ArgumentException($"Invalid PGFC pass kind: {kindVal}.", nameof(capture));
+            }
+            if (p.PassIndex != (uint)i)
+            {
+                throw new ArgumentException($"PGFC pass index mismatch at position {i}: got {p.PassIndex}.", nameof(capture));
+            }
+            if (p.ParentPassIndex != NoParentPass && p.ParentPassIndex >= p.PassIndex)
+            {
+                throw new ArgumentException($"PGFC pass parent index {p.ParentPassIndex} must be < pass index {p.PassIndex} or NoParentPass.", nameof(capture));
+            }
+            byte[] utf8 = StrictUtf8.GetBytes(p.Label ?? string.Empty);
             if (utf8.Length > ushort.MaxValue)
             {
                 throw new InvalidOperationException("Pass label exceeds 65535 UTF-8 bytes.");
@@ -828,8 +953,8 @@ public static class FrameCaptureArchive
 
     /// <summary>
     /// Decodes and strictly validates a canonical <c>PGFC</c> v1 binary capture archive.
-    /// Rejects truncation, magic/version/endian mismatch, out-of-bounds lengths,
-    /// hash drift, or corrupted checksums.
+    /// Rejects truncation, magic/version/endian mismatch, out-of-bounds lengths, non-zero padding,
+    /// invalid UTF-8, invalid floats/DAG indices, hash drift, or corrupted checksums.
     /// </summary>
     public static FrameGraphCapture Decode(ReadOnlySpan<byte> data)
     {
@@ -859,6 +984,10 @@ public static class FrameCaptureArchive
         uint viewportWidth = BinaryPrimitives.ReadUInt32LittleEndian(data[24..28]);
         uint viewportHeight = BinaryPrimitives.ReadUInt32LittleEndian(data[28..32]);
         float dpiScale = BitConverter.UInt32BitsToSingle(BinaryPrimitives.ReadUInt32LittleEndian(data[32..36]));
+        if (!float.IsFinite(dpiScale) || dpiScale <= 0f)
+        {
+            throw new InvalidDataException("PGFC header DpiScale must be finite and positive.");
+        }
         uint targetFormat = BinaryPrimitives.ReadUInt32LittleEndian(data[36..40]);
         uint passCount = BinaryPrimitives.ReadUInt32LittleEndian(data[40..44]);
         uint labelTableBytes = BinaryPrimitives.ReadUInt32LittleEndian(data[44..48]);
@@ -871,14 +1000,21 @@ public static class FrameCaptureArchive
         {
             throw new InvalidDataException("PGFC header counts exceed admitted limits.");
         }
+        if ((overdrawWidth == 0u) != (overdrawHeight == 0u))
+        {
+            throw new InvalidDataException("PGFC overdraw dimensions must either both be zero or both be non-zero.");
+        }
         ulong overdrawBytes = (ulong)overdrawWidth * overdrawHeight;
         if (overdrawBytes > MaxOverdrawPixels)
         {
             throw new InvalidDataException("PGFC overdraw grid exceeds admitted limits.");
         }
 
+        ulong labelsAligned = AlignUp8(labelTableBytes);
+        ulong streamAligned = AlignUp8(commandStreamBytes);
+        ulong overdrawAligned = AlignUp8(overdrawBytes);
         ulong expectedTotal = HeaderSize + (ulong)passCount * PassRecordSize + MemoryRecordSize +
-            AlignUp8(labelTableBytes) + AlignUp8(commandStreamBytes) + AlignUp8(overdrawBytes) + TrailerSize;
+            labelsAligned + streamAligned + overdrawAligned + TrailerSize;
         if (declaredTotalBytes != expectedTotal || (ulong)data.Length != expectedTotal)
         {
             throw new InvalidDataException(
@@ -897,11 +1033,58 @@ public static class FrameCaptureArchive
         int passSectionStart = HeaderSize;
         int memSectionStart = checked(passSectionStart + (int)passCount * PassRecordSize);
         int labelSectionStart = checked(memSectionStart + MemoryRecordSize);
-        int streamSectionStart = checked(labelSectionStart + (int)AlignUp8(labelTableBytes));
-        int overdrawSectionStart = checked(streamSectionStart + (int)AlignUp8(commandStreamBytes));
-        int trailerStart = checked(overdrawSectionStart + (int)AlignUp8(overdrawBytes));
+        int streamSectionStart = checked(labelSectionStart + (int)labelsAligned);
+        int overdrawSectionStart = checked(streamSectionStart + (int)streamAligned);
+        int trailerStart = checked(overdrawSectionStart + (int)overdrawAligned);
 
-        // Decode pass labels first so each FramePassRecord gets its exact UTF-8 label.
+        // Enforce strict zero alignment padding and zero reserved fields for canonical uniqueness.
+        if (!IsAllZero(data.Slice(labelSectionStart + (int)labelTableBytes, (int)(labelsAligned - labelTableBytes))) ||
+            !IsAllZero(data.Slice(streamSectionStart + (int)commandStreamBytes, (int)(streamAligned - commandStreamBytes))) ||
+            !IsAllZero(data.Slice(overdrawSectionStart + (int)overdrawBytes, (int)(overdrawAligned - overdrawBytes))))
+        {
+            throw new InvalidDataException("PGFC alignment padding bytes must be zero.");
+        }
+
+        ReadOnlySpan<byte> memSpan = data.Slice(memSectionStart, MemoryRecordSize);
+        if (BinaryPrimitives.ReadUInt32LittleEndian(memSpan[76..80]) != 0u)
+        {
+            throw new InvalidDataException("PGFC memory record reserved field must be zero.");
+        }
+        float timestampPeriodNs = BitConverter.UInt32BitsToSingle(BinaryPrimitives.ReadUInt32LittleEndian(memSpan[72..76]));
+        if (!float.IsFinite(timestampPeriodNs) || timestampPeriodNs <= 0f)
+        {
+            throw new InvalidDataException("PGFC TimestampPeriodNs must be finite and positive.");
+        }
+
+        ReadOnlySpan<byte> tr = data.Slice(trailerStart, TrailerSize);
+        if (BinaryPrimitives.ReadUInt32LittleEndian(tr[52..56]) != 0u)
+        {
+            throw new InvalidDataException("PGFC trailer reserved field must be zero.");
+        }
+
+        var trailer = new FrameDeterminismTrailer(
+            CommandStreamHash: BinaryPrimitives.ReadUInt64LittleEndian(tr[0..8]),
+            PassGraphHash: BinaryPrimitives.ReadUInt64LittleEndian(tr[8..16]),
+            OverdrawHash: BinaryPrimitives.ReadUInt64LittleEndian(tr[16..24]),
+            FramebufferHash: BinaryPrimitives.ReadUInt64LittleEndian(tr[24..32]),
+            TextProofDigest: BinaryPrimitives.ReadUInt64LittleEndian(tr[32..40]),
+            GeometryProofDigest: BinaryPrimitives.ReadUInt64LittleEndian(tr[40..48]),
+            GateFlags: (FrameReplayGateFlags)BinaryPrimitives.ReadUInt32LittleEndian(tr[48..52]),
+            ArchiveChecksum: storedChecksum);
+
+        // Verify raw stream and overdraw slice hashes BEFORE allocating payload copies.
+        ReadOnlySpan<byte> streamSlice = data.Slice(streamSectionStart, (int)commandStreamBytes);
+        ReadOnlySpan<byte> overdrawSlice = data.Slice(overdrawSectionStart, (int)overdrawBytes);
+        if (ComputeFnv1a64(streamSlice) != trailer.CommandStreamHash)
+        {
+            throw new InvalidDataException("PGFC command stream hash mismatch.");
+        }
+        if (ComputeOverdrawHash(overdrawWidth, overdrawHeight, overdrawSlice) != trailer.OverdrawHash)
+        {
+            throw new InvalidDataException("PGFC overdraw grid hash mismatch.");
+        }
+
+        // Decode pass labels with strict UTF-8 validation matching Rust and C++.
         string[] labels = new string[passCount];
         int labelCursor = 0;
         ReadOnlySpan<byte> labelSpan = data.Slice(labelSectionStart, (int)labelTableBytes);
@@ -917,7 +1100,14 @@ public static class FrameCaptureArchive
             {
                 throw new InvalidDataException("PGFC label table truncated inside UTF-8 payload.");
             }
-            labels[i] = Encoding.UTF8.GetString(labelSpan.Slice(labelCursor, len));
+            try
+            {
+                labels[i] = StrictUtf8.GetString(labelSpan.Slice(labelCursor, len));
+            }
+            catch (DecoderFallbackException ex)
+            {
+                throw new InvalidDataException("PGFC pass label contains invalid UTF-8 bytes.", ex);
+            }
             labelCursor += len;
         }
         if (labelCursor != labelSpan.Length)
@@ -929,15 +1119,25 @@ public static class FrameCaptureArchive
         for (int i = 0; i < passCount; i++)
         {
             ReadOnlySpan<byte> rec = data.Slice(passSectionStart + i * PassRecordSize, PassRecordSize);
+            uint passIndex = BinaryPrimitives.ReadUInt32LittleEndian(rec[0..4]);
+            if (passIndex != (uint)i)
+            {
+                throw new InvalidDataException($"PGFC pass index mismatch at position {i}: got {passIndex}.");
+            }
             uint kindVal = BinaryPrimitives.ReadUInt32LittleEndian(rec[4..8]);
             if (kindVal < (uint)FramePassKind.Render || kindVal > (uint)FramePassKind.Present)
             {
                 throw new InvalidDataException($"Unknown PGFC pass kind: {kindVal}.");
             }
+            uint parentPassIndex = BinaryPrimitives.ReadUInt32LittleEndian(rec[8..12]);
+            if (parentPassIndex != NoParentPass && parentPassIndex >= passIndex)
+            {
+                throw new InvalidDataException($"Invalid PGFC parent pass index {parentPassIndex} for pass {passIndex}.");
+            }
             passes[i] = new FramePassRecord(
-                PassIndex: BinaryPrimitives.ReadUInt32LittleEndian(rec[0..4]),
+                PassIndex: passIndex,
                 Kind: (FramePassKind)kindVal,
-                ParentPassIndex: BinaryPrimitives.ReadUInt32LittleEndian(rec[8..12]),
+                ParentPassIndex: parentPassIndex,
                 DrawCalls: BinaryPrimitives.ReadUInt32LittleEndian(rec[12..16]),
                 DispatchCalls: BinaryPrimitives.ReadUInt32LittleEndian(rec[16..20]),
                 PrimitiveCount: BinaryPrimitives.ReadUInt32LittleEndian(rec[20..24]),
@@ -950,7 +1150,11 @@ public static class FrameCaptureArchive
                 Label: labels[i]);
         }
 
-        ReadOnlySpan<byte> memSpan = data.Slice(memSectionStart, MemoryRecordSize);
+        if (ComputePassGraphHash(passes) != trailer.PassGraphHash)
+        {
+            throw new InvalidDataException("PGFC pass graph hash mismatch.");
+        }
+
         var memory = new FrameMemoryBudgetRecord(
             MaxGpuBytes: BinaryPrimitives.ReadUInt64LittleEndian(memSpan[0..8]),
             MaxStagingBytes: BinaryPrimitives.ReadUInt64LittleEndian(memSpan[8..16]),
@@ -963,35 +1167,10 @@ public static class FrameCaptureArchive
             OwnedTextureCount: BinaryPrimitives.ReadUInt32LittleEndian(memSpan[60..64]),
             BudgetFlags: (FrameMemoryBudgetFlags)BinaryPrimitives.ReadUInt32LittleEndian(memSpan[64..68]),
             UtilizationBps: BinaryPrimitives.ReadUInt32LittleEndian(memSpan[68..72]),
-            TimestampPeriodNs: BitConverter.UInt32BitsToSingle(BinaryPrimitives.ReadUInt32LittleEndian(memSpan[72..76])));
+            TimestampPeriodNs: timestampPeriodNs);
 
-        byte[] commandStream = data.Slice(streamSectionStart, (int)commandStreamBytes).ToArray();
-        byte[] overdrawGrid = data.Slice(overdrawSectionStart, (int)overdrawBytes).ToArray();
-
-        ReadOnlySpan<byte> tr = data.Slice(trailerStart, TrailerSize);
-        var trailer = new FrameDeterminismTrailer(
-            CommandStreamHash: BinaryPrimitives.ReadUInt64LittleEndian(tr[0..8]),
-            PassGraphHash: BinaryPrimitives.ReadUInt64LittleEndian(tr[8..16]),
-            OverdrawHash: BinaryPrimitives.ReadUInt64LittleEndian(tr[16..24]),
-            FramebufferHash: BinaryPrimitives.ReadUInt64LittleEndian(tr[24..32]),
-            TextProofDigest: BinaryPrimitives.ReadUInt64LittleEndian(tr[32..40]),
-            GeometryProofDigest: BinaryPrimitives.ReadUInt64LittleEndian(tr[40..48]),
-            GateFlags: (FrameReplayGateFlags)BinaryPrimitives.ReadUInt32LittleEndian(tr[48..52]),
-            ArchiveChecksum: storedChecksum);
-
-        // Verify internal section hashes match decoded sections.
-        if (ComputeFnv1a64(commandStream) != trailer.CommandStreamHash)
-        {
-            throw new InvalidDataException("PGFC command stream hash mismatch.");
-        }
-        if (ComputePassGraphHash(passes) != trailer.PassGraphHash)
-        {
-            throw new InvalidDataException("PGFC pass graph hash mismatch.");
-        }
-        if (ComputeOverdrawHash(overdrawWidth, overdrawHeight, overdrawGrid) != trailer.OverdrawHash)
-        {
-            throw new InvalidDataException("PGFC overdraw grid hash mismatch.");
-        }
+        byte[] commandStream = streamSlice.ToArray();
+        byte[] overdrawGrid = overdrawSlice.ToArray();
 
         return new FrameGraphCapture(
             frameIndex,
@@ -1010,9 +1189,9 @@ public static class FrameCaptureArchive
     }
 
     /// <summary>
-    /// Compares a deterministic replay capture against a golden baseline, enforcing
-    /// topology/stream/overdraw/framebuffer determinism, memory/latency/overdraw budgets,
-    /// and Lean 4 text/geometry proof digests.
+    /// Compares a deterministic replay capture against a golden baseline, recomputing payload hashes
+    /// from the live command stream, pass graph, and overdraw grid, enforcing viewport/DPI/format parity,
+    /// fail-closed framebuffer verification, memory/latency/overdraw budgets, and Lean 4 proof digests.
     /// </summary>
     public static FrameReplayVerificationReport VerifyDeterministicReplay(
         FrameGraphCapture baseline,
@@ -1023,27 +1202,71 @@ public static class FrameCaptureArchive
         ArgumentNullException.ThrowIfNull(baseline);
         ArgumentNullException.ThrowIfNull(replay);
 
-        bool streamEq = baseline.Trailer.CommandStreamHash == replay.Trailer.CommandStreamHash;
-        bool graphEq = baseline.Trailer.PassGraphHash == replay.Trailer.PassGraphHash;
-        bool overdrawEq = baseline.Trailer.OverdrawHash == replay.Trailer.OverdrawHash;
+        // Always recompute canonical payload hashes directly from payload buffers so unfinalized
+        // or mutated in-memory trailers can never falsely match.
+        ulong baseStreamHash = ComputeFnv1a64(baseline.CommandStream);
+        ulong repStreamHash = ComputeFnv1a64(replay.CommandStream);
+        ulong baseGraphHash = ComputePassGraphHash(baseline.Passes);
+        ulong repGraphHash = ComputePassGraphHash(replay.Passes);
+        ulong baseOverdrawHash = ComputeOverdrawHash(baseline.OverdrawWidth, baseline.OverdrawHeight, baseline.OverdrawGrid);
+        ulong repOverdrawHash = ComputeOverdrawHash(replay.OverdrawWidth, replay.OverdrawHeight, replay.OverdrawGrid);
+
+        bool metadataEq =
+            baseline.ViewportWidth == replay.ViewportWidth &&
+            baseline.ViewportHeight == replay.ViewportHeight &&
+            baseline.TargetFormat == replay.TargetFormat &&
+            BitConverter.SingleToUInt32Bits(baseline.DpiScale) == BitConverter.SingleToUInt32Bits(replay.DpiScale);
+
+        bool streamEq = baseStreamHash == repStreamHash &&
+            (baseline.Trailer.CommandStreamHash == 0 || baseline.Trailer.CommandStreamHash == baseStreamHash) &&
+            (replay.Trailer.CommandStreamHash == 0 || replay.Trailer.CommandStreamHash == repStreamHash);
+        bool graphEq = metadataEq && baseGraphHash == repGraphHash &&
+            (baseline.Trailer.PassGraphHash == 0 || baseline.Trailer.PassGraphHash == baseGraphHash) &&
+            (replay.Trailer.PassGraphHash == 0 || replay.Trailer.PassGraphHash == repGraphHash);
+        bool overdrawEq = baseOverdrawHash == repOverdrawHash &&
+            (baseline.Trailer.OverdrawHash == 0 || baseline.Trailer.OverdrawHash == baseOverdrawHash) &&
+            (replay.Trailer.OverdrawHash == 0 || replay.Trailer.OverdrawHash == repOverdrawHash);
+
+        // Fail-closed: if the golden baseline carries a non-zero framebuffer hash, the replay MUST match it
+        // (a dropped/zero replay framebuffer hash fails closed).
         bool fbEq = baseline.Trailer.FramebufferHash == 0 ||
-            replay.Trailer.FramebufferHash == 0 ||
             baseline.Trailer.FramebufferHash == replay.Trailer.FramebufferHash;
 
         var replayStats = replay.ComputeOverdrawStats();
-        var evaluatedMem = EvaluateMemoryBudget(
-            budgetPolicy,
-            replay.MemoryBudget.OwnedBufferBytes,
-            replay.MemoryBudget.OwnedTextureBytes,
-            replay.MemoryBudget.StagingUploadBytes,
-            replay.MemoryBudget.PeakGpuBytes,
-            replay.MemoryBudget.OwnedBufferCount,
-            replay.MemoryBudget.OwnedTextureCount,
-            replay.TotalGpuDurationNs,
-            replayStats,
-            replay.MemoryBudget.TimestampPeriodNs);
+        bool policyValid = budgetPolicy.IsValid;
+        FrameMemoryBudgetRecord evaluatedMem;
+        if (policyValid)
+        {
+            evaluatedMem = EvaluateMemoryBudget(
+                budgetPolicy,
+                replay.MemoryBudget.OwnedBufferBytes,
+                replay.MemoryBudget.OwnedTextureBytes,
+                replay.MemoryBudget.StagingUploadBytes,
+                replay.MemoryBudget.PeakGpuBytes,
+                replay.MemoryBudget.OwnedBufferCount,
+                replay.MemoryBudget.OwnedTextureCount,
+                replay.TotalGpuDurationNs,
+                replayStats,
+                replay.MemoryBudget.TimestampPeriodNs);
+        }
+        else
+        {
+            evaluatedMem = new FrameMemoryBudgetRecord(
+                budgetPolicy.MaxGpuBytes,
+                budgetPolicy.MaxStagingBytes,
+                budgetPolicy.SuspendTargetBytes,
+                replay.MemoryBudget.OwnedBufferBytes,
+                replay.MemoryBudget.OwnedTextureBytes,
+                replay.MemoryBudget.StagingUploadBytes,
+                Math.Max(replay.MemoryBudget.PeakGpuBytes, replay.MemoryBudget.TotalOwnedGpuBytes),
+                replay.MemoryBudget.OwnedBufferCount,
+                replay.MemoryBudget.OwnedTextureCount,
+                FrameMemoryBudgetFlags.GpuBudgetExceeded,
+                0u,
+                replay.MemoryBudget.TimestampPeriodNs);
+        }
 
-        bool memOk = evaluatedMem.BudgetFlags == FrameMemoryBudgetFlags.None;
+        bool memOk = policyValid && evaluatedMem.BudgetFlags == FrameMemoryBudgetFlags.None;
         bool textOk = replay.Trailer.TextProofDigest != 0 &&
             (baseline.Trailer.TextProofDigest == 0 || baseline.Trailer.TextProofDigest == replay.Trailer.TextProofDigest);
         bool geomOk = replay.Trailer.GeometryProofDigest != 0 &&
@@ -1059,11 +1282,13 @@ public static class FrameCaptureArchive
         if (fbEq) gateFlags |= FrameReplayGateFlags.FramebufferMatched;
 
         var failures = new List<string>();
+        if (!metadataEq) failures.Add("viewport_or_format_mismatch");
         if (!streamEq) failures.Add("command_stream_hash_mismatch");
         if (!graphEq) failures.Add("pass_graph_hash_mismatch");
         if (!overdrawEq) failures.Add("overdraw_hash_mismatch");
         if (!fbEq) failures.Add("framebuffer_hash_mismatch");
-        if (!memOk) failures.Add($"budget_violation:{evaluatedMem.BudgetFlags}");
+        if (!policyValid) failures.Add("invalid_budget_policy");
+        else if (!memOk) failures.Add($"budget_violation:{evaluatedMem.BudgetFlags}");
         if (requireFormalAttestation && !textOk) failures.Add("missing_or_drifted_text_proof_digest");
         if (requireFormalAttestation && !geomOk) failures.Add("missing_or_drifted_geometry_proof_digest");
 
@@ -1086,8 +1311,15 @@ public static class FrameCaptureArchive
             FailureSummary: passed ? string.Empty : string.Join(", ", failures));
     }
 
+    private static ulong NsToRoundedMicros(ulong ns)
+    {
+        ulong q = ns / 1000UL;
+        ulong r = ns % 1000UL;
+        return r >= 500UL ? SaturatingAdd(q, 1UL) : q;
+    }
+
     /// <summary>
-    /// Exports a Chrome Trace Event (<c>chrome://tracing</c> / Perfetto) JSON document
+    /// Exports a valid RFC 8259 Chrome Trace Event (<c>chrome://tracing</c> / Perfetto) JSON document
     /// visualizing every captured GPU pass, CPU encode span, memory counters, and overdraw stats.
     /// </summary>
     public static string ExportChromeTraceJson(FrameGraphCapture capture)
@@ -1096,12 +1328,40 @@ public static class FrameCaptureArchive
         var stats = capture.ComputeOverdrawStats();
         var sb = new StringBuilder(1024);
         sb.Append("{\"traceEvents\":[");
+
+        bool useHwTicks = (capture.Flags & FrameCaptureFlags.HasTimestampQueries) != 0 &&
+            float.IsFinite(capture.MemoryBudget.TimestampPeriodNs) &&
+            capture.MemoryBudget.TimestampPeriodNs > 0f;
+        ulong minBeginTick = ulong.MaxValue;
+        if (useHwTicks)
+        {
+            for (int i = 0; i < capture.Passes.Count; i++)
+            {
+                var p = capture.Passes[i];
+                if (p.GpuEndTicks > p.GpuBeginTicks && p.GpuBeginTicks < minBeginTick)
+                {
+                    minBeginTick = p.GpuBeginTicks;
+                }
+            }
+            if (minBeginTick == ulong.MaxValue)
+            {
+                useHwTicks = false;
+            }
+        }
+
         ulong cursorUs = 0;
+        bool wroteEvent = false;
         for (int i = 0; i < capture.Passes.Count; i++)
         {
-            if (i > 0) sb.Append(',');
+            if (wroteEvent) sb.Append(',');
+            wroteEvent = true;
             var p = capture.Passes[i];
-            ulong durUs = Math.Max(1UL, p.GpuDurationNs > 0 ? (p.GpuDurationNs + 500UL) / 1000UL : (p.CpuEncodeNs + 500UL) / 1000UL);
+            ulong rawNs = p.GpuDurationNs > 0 ? p.GpuDurationNs : p.CpuEncodeNs;
+            ulong durUs = Math.Max(1UL, NsToRoundedMicros(rawNs));
+            ulong tsUs = (useHwTicks && p.GpuEndTicks > p.GpuBeginTicks && p.GpuBeginTicks >= minBeginTick)
+                ? NsToRoundedMicros(ComputeTimestampDurationNs(minBeginTick, p.GpuBeginTicks, capture.MemoryBudget.TimestampPeriodNs))
+                : cursorUs;
+
             sb.Append("{\"name\":\"");
             AppendJsonEscaped(sb, p.Label);
             sb.Append("\",\"cat\":\"");
@@ -1109,11 +1369,13 @@ public static class FrameCaptureArchive
             sb.Append("\",\"ph\":\"X\",\"pid\":1,\"tid\":");
             sb.Append(p.Kind == FramePassKind.Compute || p.Kind == FramePassKind.Overdraw ? 2 : 1);
             sb.Append(",\"ts\":");
-            sb.Append(cursorUs.ToString(CultureInfo.InvariantCulture));
+            sb.Append(tsUs.ToString(CultureInfo.InvariantCulture));
             sb.Append(",\"dur\":");
             sb.Append(durUs.ToString(CultureInfo.InvariantCulture));
             sb.Append(",\"args\":{\"passIndex\":");
             sb.Append(p.PassIndex.ToString(CultureInfo.InvariantCulture));
+            sb.Append(",\"parentPassIndex\":");
+            sb.Append(p.ParentPassIndex.ToString(CultureInfo.InvariantCulture));
             sb.Append(",\"drawCalls\":");
             sb.Append(p.DrawCalls.ToString(CultureInfo.InvariantCulture));
             sb.Append(",\"dispatchCalls\":");
@@ -1125,8 +1387,21 @@ public static class FrameCaptureArchive
             sb.Append(",\"cpuEncodeNs\":");
             sb.Append(p.CpuEncodeNs.ToString(CultureInfo.InvariantCulture));
             sb.Append("}}");
-            cursorUs += durUs;
+            cursorUs = SaturatingAdd(cursorUs, durUs);
         }
+
+        // Emit Chrome Trace memory counter track ("ph":"C").
+        if (wroteEvent) sb.Append(',');
+        sb.Append("{\"name\":\"ProGPU Memory\",\"cat\":\"Memory\",\"ph\":\"C\",\"pid\":1,\"tid\":3,\"ts\":0,\"args\":{\"ownedGpuBytes\":");
+        sb.Append(capture.MemoryBudget.TotalOwnedGpuBytes.ToString(CultureInfo.InvariantCulture));
+        sb.Append(",\"stagingUploadBytes\":");
+        sb.Append(capture.MemoryBudget.StagingUploadBytes.ToString(CultureInfo.InvariantCulture));
+        sb.Append(",\"peakGpuBytes\":");
+        sb.Append(capture.MemoryBudget.PeakGpuBytes.ToString(CultureInfo.InvariantCulture));
+        sb.Append(",\"utilizationBps\":");
+        sb.Append(capture.MemoryBudget.UtilizationBps.ToString(CultureInfo.InvariantCulture));
+        sb.Append("}}");
+
         sb.Append("],\"progpuFrameSummary\":{\"frameIndex\":");
         sb.Append(capture.FrameIndex.ToString(CultureInfo.InvariantCulture));
         sb.Append(",\"viewport\":[");
@@ -1137,10 +1412,16 @@ public static class FrameCaptureArchive
         sb.Append(capture.TotalGpuDurationNs.ToString(CultureInfo.InvariantCulture));
         sb.Append(",\"ownedGpuBytes\":");
         sb.Append(capture.MemoryBudget.TotalOwnedGpuBytes.ToString(CultureInfo.InvariantCulture));
+        sb.Append(",\"stagingUploadBytes\":");
+        sb.Append(capture.MemoryBudget.StagingUploadBytes.ToString(CultureInfo.InvariantCulture));
+        sb.Append(",\"peakGpuBytes\":");
+        sb.Append(capture.MemoryBudget.PeakGpuBytes.ToString(CultureInfo.InvariantCulture));
         sb.Append(",\"maxGpuBytes\":");
         sb.Append(capture.MemoryBudget.MaxGpuBytes.ToString(CultureInfo.InvariantCulture));
         sb.Append(",\"utilizationBps\":");
         sb.Append(capture.MemoryBudget.UtilizationBps.ToString(CultureInfo.InvariantCulture));
+        sb.Append(",\"budgetFlags\":");
+        sb.Append(((uint)capture.MemoryBudget.BudgetFlags).ToString(CultureInfo.InvariantCulture));
         sb.Append(",\"maxOverdraw\":");
         sb.Append(stats.MaxOverdraw.ToString(CultureInfo.InvariantCulture));
         sb.Append(",\"meanOverdrawMilli\":");
@@ -1151,6 +1432,12 @@ public static class FrameCaptureArchive
         sb.Append(capture.Trailer.PassGraphHash.ToString("x16", CultureInfo.InvariantCulture));
         sb.Append("\",\"overdrawHash\":\"0x");
         sb.Append(capture.Trailer.OverdrawHash.ToString("x16", CultureInfo.InvariantCulture));
+        sb.Append("\",\"framebufferHash\":\"0x");
+        sb.Append(capture.Trailer.FramebufferHash.ToString("x16", CultureInfo.InvariantCulture));
+        sb.Append("\",\"textProofDigest\":\"0x");
+        sb.Append(capture.Trailer.TextProofDigest.ToString("x16", CultureInfo.InvariantCulture));
+        sb.Append("\",\"geometryProofDigest\":\"0x");
+        sb.Append(capture.Trailer.GeometryProofDigest.ToString("x16", CultureInfo.InvariantCulture));
         sb.Append("\"}}");
         return sb.ToString();
     }
@@ -1164,10 +1451,22 @@ public static class FrameCaptureArchive
             {
                 case '\\': sb.Append("\\\\"); break;
                 case '"': sb.Append("\\\""); break;
+                case '\b': sb.Append("\\b"); break;
+                case '\f': sb.Append("\\f"); break;
                 case '\n': sb.Append("\\n"); break;
                 case '\r': sb.Append("\\r"); break;
                 case '\t': sb.Append("\\t"); break;
-                default: sb.Append(c); break;
+                default:
+                    if (c < 0x20)
+                    {
+                        sb.Append("\\u");
+                        sb.Append(((int)c).ToString("x4", CultureInfo.InvariantCulture));
+                    }
+                    else
+                    {
+                        sb.Append(c);
+                    }
+                    break;
             }
         }
     }

@@ -147,16 +147,89 @@ inline const char* pass_kind_name(frame_pass_kind kind) noexcept {
 }
 
 inline void append_json_escaped(std::string& out, std::string_view text) {
+    static constexpr char kHex[] = "0123456789abcdef";
     for (const char ch : text) {
+        const auto uc = static_cast<unsigned char>(ch);
         switch (ch) {
             case '\\': out.append("\\\\"); break;
             case '"': out.append("\\\""); break;
+            case '\b': out.append("\\b"); break;
+            case '\f': out.append("\\f"); break;
             case '\n': out.append("\\n"); break;
             case '\r': out.append("\\r"); break;
             case '\t': out.append("\\t"); break;
-            default: out.push_back(ch); break;
+            default:
+                if (uc < 0x20U) {
+                    char esc[7] = {'\\', 'u', '0', '0', kHex[(uc >> 4U) & 0xFU], kHex[uc & 0xFU], '\0'};
+                    out.append(esc, 6U);
+                } else {
+                    out.push_back(ch);
+                }
+                break;
         }
     }
+}
+
+inline bool is_all_zero(const std::uint8_t* data, std::size_t len) noexcept {
+    if (data == nullptr || len == 0U) {
+        return true;
+    }
+    for (std::size_t i = 0U; i < len; ++i) {
+        if (data[i] != 0U) {
+            return false;
+        }
+    }
+    return true;
+}
+
+inline std::uint64_t saturating_add_u64(std::uint64_t a, std::uint64_t b) noexcept {
+    return a > UINT64_MAX - b ? UINT64_MAX : (a + b);
+}
+
+inline std::uint64_t ns_to_rounded_micros(std::uint64_t ns) noexcept {
+    const std::uint64_t q = ns / 1000ULL;
+    const std::uint64_t r = ns % 1000ULL;
+    return r >= 500ULL ? saturating_add_u64(q, 1ULL) : q;
+}
+
+inline std::uint32_t compute_utilization_bps_exact(
+    std::uint64_t total_owned, std::uint64_t max_gpu_bytes) noexcept {
+    if (max_gpu_bytes == 0ULL) {
+        return 0U;
+    }
+    // Portable exact 128-bit (hi:lo) / 64-bit long division with zero floating-point drift.
+    const std::uint64_t a_lo = total_owned & 0xffffffffULL;
+    const std::uint64_t a_hi = total_owned >> 32U;
+    const std::uint64_t p0 = a_lo * 10000ULL;
+    const std::uint64_t p1 = a_hi * 10000ULL + (p0 >> 32U);
+    const std::uint64_t num_hi = p1 >> 32U;
+    const std::uint64_t num_lo = (p1 << 32U) | (p0 & 0xffffffffULL);
+    if (num_hi >= max_gpu_bytes) {
+        return UINT32_MAX;
+    }
+    std::uint64_t rem = num_hi;
+    std::uint64_t quot = 0ULL;
+    for (int bit = 63; bit >= 0; --bit) {
+        const bool carry = (rem & (1ULL << 63U)) != 0ULL;
+        rem = (rem << 1U) | ((num_lo >> static_cast<unsigned>(bit)) & 1ULL);
+        if (carry || rem >= max_gpu_bytes) {
+            rem -= max_gpu_bytes;
+            quot |= (1ULL << static_cast<unsigned>(bit));
+        }
+    }
+    return quot > UINT32_MAX ? UINT32_MAX : static_cast<std::uint32_t>(quot);
+}
+
+inline float sanitize_unit_channel(float v) noexcept {
+    if (!std::isfinite(v)) {
+        return 0.0f;
+    }
+    return std::clamp(v, 0.0f, 1.0f);
+}
+
+inline std::uint8_t quantize_unit_channel(float v) noexcept {
+    const double scaled = static_cast<double>(sanitize_unit_channel(v)) * 255.0 + 0.5;
+    return static_cast<std::uint8_t>(std::floor(scaled));
 }
 
 } // namespace
@@ -164,10 +237,7 @@ inline void append_json_escaped(std::string& out, std::string_view text) {
 std::uint64_t frame_graph_capture::total_gpu_duration_ns() const noexcept {
     std::uint64_t total = 0ULL;
     for (const auto& pass : passes) {
-        if (pass.gpu_duration_ns > UINT64_MAX - total) {
-            return UINT64_MAX;
-        }
-        total += pass.gpu_duration_ns;
+        total = saturating_add_u64(total, pass.gpu_duration_ns);
     }
     return total;
 }
@@ -175,10 +245,7 @@ std::uint64_t frame_graph_capture::total_gpu_duration_ns() const noexcept {
 std::uint64_t frame_graph_capture::total_cpu_encode_ns() const noexcept {
     std::uint64_t total = 0ULL;
     for (const auto& pass : passes) {
-        if (pass.cpu_encode_ns > UINT64_MAX - total) {
-            return UINT64_MAX;
-        }
-        total += pass.cpu_encode_ns;
+        total = saturating_add_u64(total, pass.cpu_encode_ns);
     }
     return total;
 }
@@ -243,7 +310,7 @@ bool try_allocate_timestamp_pair(
     std::uint32_t max_passes,
     std::uint32_t& begin_slot,
     std::uint32_t& end_slot) noexcept {
-    if (pass_index >= max_passes || max_passes > kPgfcMaxPasses) {
+    if (pass_index >= max_passes || max_passes > kPgfcMaxTimestampedPasses) {
         begin_slot = kPgfcNoTimestampSlot;
         end_slot = kPgfcNoTimestampSlot;
         return false;
@@ -263,14 +330,19 @@ std::uint64_t compute_timestamp_duration_ns(
         return 0ULL;
     }
     const std::uint64_t delta = end_ticks - begin_ticks;
+    if (timestamp_period_ns == 1.0f) {
+        return delta;
+    }
     const double scaled = static_cast<double>(delta) * static_cast<double>(timestamp_period_ns);
     if (!std::isfinite(scaled) || scaled <= 0.0) {
         return 0ULL;
     }
-    if (scaled >= static_cast<double>(UINT64_MAX)) {
+    // 2^64 is exact in IEEE-754 double; clamp strictly below 2^64 before uint64_t conversion.
+    static constexpr double kTwoPow64 = 18446744073709551616.0;
+    if (scaled >= kTwoPow64) {
         return UINT64_MAX;
     }
-    return static_cast<std::uint64_t>(std::llround(scaled));
+    return static_cast<std::uint64_t>(std::floor(scaled));
 }
 
 bool try_compute_logical_texture_bytes(
@@ -331,10 +403,7 @@ bool evaluate_memory_budget(
     if (!policy.is_valid()) {
         return false;
     }
-    const std::uint64_t total_owned =
-        (owned_buffer_bytes > UINT64_MAX - owned_texture_bytes)
-            ? UINT64_MAX
-            : (owned_buffer_bytes + owned_texture_bytes);
+    const std::uint64_t total_owned = saturating_add_u64(owned_buffer_bytes, owned_texture_bytes);
     const std::uint64_t effective_peak = std::max(peak_gpu_bytes, total_owned);
     std::uint32_t flags = 0U;
     if (policy.max_gpu_bytes > 0ULL && total_owned > policy.max_gpu_bytes) {
@@ -354,24 +423,7 @@ bool evaluate_memory_budget(
         flags |= kMemoryBudgetFlagOverdrawExceeded;
     }
 
-    std::uint32_t util_bps = 0U;
-    if (policy.max_gpu_bytes > 0ULL) {
-        const std::uint64_t q = total_owned / policy.max_gpu_bytes;
-        const std::uint64_t r = total_owned % policy.max_gpu_bytes;
-        std::uint64_t scaled = 0ULL;
-        if (q > UINT64_MAX / 10000ULL) {
-            scaled = UINT64_MAX;
-        } else {
-            const std::uint64_t hi = q * 10000ULL;
-            const std::uint64_t lo = (r <= UINT64_MAX / 10000ULL)
-                ? ((r * 10000ULL) / policy.max_gpu_bytes)
-                : static_cast<std::uint64_t>(
-                      (static_cast<long double>(r) * 10000.0L) /
-                      static_cast<long double>(policy.max_gpu_bytes));
-            scaled = (lo > UINT64_MAX - hi) ? UINT64_MAX : (hi + lo);
-        }
-        util_bps = scaled > UINT32_MAX ? UINT32_MAX : static_cast<std::uint32_t>(scaled);
-    }
+    const std::uint32_t util_bps = compute_utilization_bps_exact(total_owned, policy.max_gpu_bytes);
 
     out_record = frame_memory_budget_record{};
     out_record.max_gpu_bytes = policy.max_gpu_bytes;
@@ -385,7 +437,10 @@ bool evaluate_memory_budget(
     out_record.owned_texture_count = owned_texture_count;
     out_record.budget_flags = flags;
     out_record.utilization_bps = util_bps;
-    out_record.timestamp_period_ns = timestamp_period_ns;
+    out_record.timestamp_period_ns =
+        (std::isfinite(timestamp_period_ns) && timestamp_period_ns > 0.0f)
+            ? timestamp_period_ns
+            : 1.0f;
     return true;
 }
 
@@ -418,7 +473,8 @@ bool rasterize_overdraw_grid(
     }
     for (std::size_t i = 0U; i < box_count; ++i) {
         const auto& b = boxes[i];
-        if (b.weight == 0U || b.min_x >= b.max_x || b.min_y >= b.max_y) {
+        if ((b.flags & kOverdrawBoxFlagDisabled) != 0U ||
+            b.weight == 0U || b.min_x >= b.max_x || b.min_y >= b.max_y) {
             continue;
         }
         const std::uint32_t x0 = std::min(b.min_x, width);
@@ -460,10 +516,14 @@ overdraw_heatmap_stats summarize_overdraw_grid(
     for (std::size_t i = 0U; i < count; ++i) {
         const std::uint8_t c = grid[i];
         const std::size_t b = c > 6U ? 6U : static_cast<std::size_t>(c);
-        stats.buckets[b] += 1U;
+        if (stats.buckets[b] < UINT32_MAX) {
+            stats.buckets[b] += 1U;
+        }
         if (c > 0U) {
-            stats.covered_pixels += 1U;
-            stats.total_overdraw += static_cast<std::uint64_t>(c);
+            if (stats.covered_pixels < UINT32_MAX) {
+                stats.covered_pixels += 1U;
+            }
+            stats.total_overdraw = saturating_add_u64(stats.total_overdraw, static_cast<std::uint64_t>(c));
             if (static_cast<std::uint32_t>(c) > stats.max_overdraw) {
                 stats.max_overdraw = static_cast<std::uint32_t>(c);
             }
@@ -471,7 +531,9 @@ overdraw_heatmap_stats summarize_overdraw_grid(
     }
     if (stats.covered_pixels > 0U) {
         const std::uint64_t milli =
-            (stats.total_overdraw * 1000ULL) / static_cast<std::uint64_t>(stats.covered_pixels);
+            (stats.total_overdraw > UINT64_MAX / 1000ULL)
+                ? UINT64_MAX
+                : ((stats.total_overdraw * 1000ULL) / static_cast<std::uint64_t>(stats.covered_pixels));
         stats.mean_overdraw_milli =
             milli > UINT32_MAX ? UINT32_MAX : static_cast<std::uint32_t>(milli);
     }
@@ -483,10 +545,18 @@ std::vector<std::uint8_t> colorize_overdraw_grid_rgba8(
     std::uint32_t height,
     const std::uint8_t* grid,
     std::size_t grid_size) {
-    const std::size_t total_pixels =
-        static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
+    if (width == 0U || height == 0U) {
+        return {};
+    }
+    const std::uint64_t total_pixels_u64 =
+        static_cast<std::uint64_t>(width) * static_cast<std::uint64_t>(height);
+    if (total_pixels_u64 > kPgfcMaxOverdrawPixels ||
+        total_pixels_u64 > static_cast<std::uint64_t>(SIZE_MAX / 4U)) {
+        return {};
+    }
+    const std::size_t total_pixels = static_cast<std::size_t>(total_pixels_u64);
     std::vector<std::uint8_t> rgba(total_pixels * 4U, 0U);
-    if (grid == nullptr || grid_size == 0U || total_pixels == 0U) {
+    if (grid == nullptr || grid_size == 0U) {
         return rgba;
     }
     const std::size_t n = std::min(total_pixels, grid_size);
@@ -496,25 +566,40 @@ std::vector<std::uint8_t> colorize_overdraw_grid_rgba8(
             continue;
         }
         const auto& c = kDefaultOverdrawPalette[static_cast<std::size_t>(bucket)];
-        const float a = std::clamp(c[3], 0.0f, 1.0f);
-        rgba[i * 4U + 0U] =
-            static_cast<std::uint8_t>(std::lround(std::clamp(c[0] * a, 0.0f, 1.0f) * 255.0f));
-        rgba[i * 4U + 1U] =
-            static_cast<std::uint8_t>(std::lround(std::clamp(c[1] * a, 0.0f, 1.0f) * 255.0f));
-        rgba[i * 4U + 2U] =
-            static_cast<std::uint8_t>(std::lround(std::clamp(c[2] * a, 0.0f, 1.0f) * 255.0f));
-        rgba[i * 4U + 3U] =
-            static_cast<std::uint8_t>(std::lround(a * 255.0f));
+        const float a = sanitize_unit_channel(c[3]);
+        const float r = sanitize_unit_channel(c[0]);
+        const float g = sanitize_unit_channel(c[1]);
+        const float b = sanitize_unit_channel(c[2]);
+        rgba[i * 4U + 0U] = quantize_unit_channel(r * a);
+        rgba[i * 4U + 1U] = quantize_unit_channel(g * a);
+        rgba[i * 4U + 2U] = quantize_unit_channel(b * a);
+        rgba[i * 4U + 3U] = quantize_unit_channel(a);
     }
     return rgba;
+}
+
+void finalize_capture_trailer(frame_graph_capture& capture) noexcept {
+    capture.trailer.command_stream_hash = compute_fnv1a64(
+        capture.command_stream.data(), capture.command_stream.size(), kFnv1aOffsetBasis);
+    capture.trailer.pass_graph_hash = compute_pass_graph_hash(capture.passes);
+    capture.trailer.overdraw_hash = compute_overdraw_hash(
+        capture.overdraw_width, capture.overdraw_height, capture.overdraw_grid);
 }
 
 bool encode_pgfc(
     const frame_graph_capture& capture,
     std::vector<std::uint8_t>& out_bytes) {
     out_bytes.clear();
+    if (!std::isfinite(capture.dpi_scale) || capture.dpi_scale <= 0.0f ||
+        !std::isfinite(capture.memory_budget.timestamp_period_ns) ||
+        capture.memory_budget.timestamp_period_ns <= 0.0f) {
+        return false;
+    }
     if (capture.passes.size() > kPgfcMaxPasses ||
         capture.command_stream.size() > kPgfcMaxCommandStreamBytes) {
+        return false;
+    }
+    if ((capture.overdraw_width == 0U) != (capture.overdraw_height == 0U)) {
         return false;
     }
     const std::uint64_t expected_od =
@@ -526,8 +611,17 @@ bool encode_pgfc(
     }
 
     std::vector<std::uint8_t> label_table;
-    for (const auto& p : capture.passes) {
-        if (p.label.size() > UINT16_MAX) {
+    for (std::size_t i = 0U; i < capture.passes.size(); ++i) {
+        const auto& p = capture.passes[i];
+        const auto kind_raw = static_cast<std::uint32_t>(p.kind);
+        if (kind_raw < 1U || kind_raw > 6U || p.pass_index != static_cast<std::uint32_t>(i)) {
+            return false;
+        }
+        if (p.parent_pass_index != kPgfcNoParentPass && p.parent_pass_index >= p.pass_index) {
+            return false;
+        }
+        if (p.label.size() > UINT16_MAX ||
+            !is_valid_utf8(reinterpret_cast<const std::uint8_t*>(p.label.data()), p.label.size())) {
             return false;
         }
         append_u16_le(label_table, static_cast<std::uint16_t>(p.label.size()));
@@ -659,6 +753,9 @@ bool decode_pgfc(
     const std::uint32_t viewport_width = read_u32_le(data + 24U);
     const std::uint32_t viewport_height = read_u32_le(data + 28U);
     const float dpi_scale = bits_to_float(read_u32_le(data + 32U));
+    if (!std::isfinite(dpi_scale) || dpi_scale <= 0.0f) {
+        return false;
+    }
     const std::uint32_t target_format = read_u32_le(data + 36U);
     const std::uint32_t pass_count = read_u32_le(data + 40U);
     const std::uint32_t label_table_bytes = read_u32_le(data + 44U);
@@ -669,7 +766,8 @@ bool decode_pgfc(
 
     if (pass_count > kPgfcMaxPasses ||
         label_table_bytes > kPgfcMaxLabelBytes ||
-        command_stream_bytes > kPgfcMaxCommandStreamBytes) {
+        command_stream_bytes > kPgfcMaxCommandStreamBytes ||
+        (overdraw_width == 0U) != (overdraw_height == 0U)) {
         return false;
     }
     const std::uint64_t overdraw_bytes =
@@ -710,6 +808,44 @@ bool decode_pgfc(
     const std::size_t od_start = stream_start + static_cast<std::size_t>(stream_aligned);
     const std::size_t trailer_start = od_start + static_cast<std::size_t>(od_aligned);
 
+    // Enforce strict zero alignment padding and zero reserved fields for canonical uniqueness.
+    if (!is_all_zero(data + label_start + label_table_bytes, static_cast<std::size_t>(labels_aligned - label_table_bytes)) ||
+        !is_all_zero(data + stream_start + command_stream_bytes, static_cast<std::size_t>(stream_aligned - command_stream_bytes)) ||
+        !is_all_zero(data + od_start + static_cast<std::size_t>(overdraw_bytes), static_cast<std::size_t>(od_aligned - overdraw_bytes)) ||
+        read_u32_le(data + mem_start + 76U) != 0U ||
+        read_u32_le(data + trailer_start + 52U) != 0U) {
+        return false;
+    }
+
+    const float timestamp_period_ns = bits_to_float(read_u32_le(data + mem_start + 72U));
+    if (!std::isfinite(timestamp_period_ns) || timestamp_period_ns <= 0.0f) {
+        return false;
+    }
+
+    frame_determinism_trailer trailer{};
+    trailer.command_stream_hash = read_u64_le(data + trailer_start + 0U);
+    trailer.pass_graph_hash = read_u64_le(data + trailer_start + 8U);
+    trailer.overdraw_hash = read_u64_le(data + trailer_start + 16U);
+    trailer.framebuffer_hash = read_u64_le(data + trailer_start + 24U);
+    trailer.text_proof_digest = read_u64_le(data + trailer_start + 32U);
+    trailer.geometry_proof_digest = read_u64_le(data + trailer_start + 40U);
+    trailer.gate_flags = read_u32_le(data + trailer_start + 48U);
+    trailer.archive_checksum = stored_checksum;
+
+    // Verify raw command stream and overdraw slice hashes BEFORE allocating payload vectors.
+    if (compute_fnv1a64(data + stream_start, command_stream_bytes, kFnv1aOffsetBasis) !=
+        trailer.command_stream_hash) {
+        return false;
+    }
+    {
+        std::uint64_t od_hash = hash_u32_le(overdraw_width, kFnv1aOffsetBasis);
+        od_hash = hash_u32_le(overdraw_height, od_hash);
+        od_hash = compute_fnv1a64(data + od_start, static_cast<std::size_t>(overdraw_bytes), od_hash);
+        if (od_hash != trailer.overdraw_hash) {
+            return false;
+        }
+    }
+
     std::vector<std::string> labels;
     labels.reserve(pass_count);
     std::size_t cursor = 0U;
@@ -737,14 +873,17 @@ bool decode_pgfc(
     passes.reserve(pass_count);
     for (std::uint32_t i = 0U; i < pass_count; ++i) {
         const std::uint8_t* p = data + pass_start + static_cast<std::size_t>(i) * kPgfcPassRecordSize;
+        const std::uint32_t pass_index = read_u32_le(p + 0U);
         const std::uint32_t kind_raw = read_u32_le(p + 4U);
-        if (kind_raw < 1U || kind_raw > 6U) {
+        const std::uint32_t parent_idx = read_u32_le(p + 8U);
+        if (pass_index != i || kind_raw < 1U || kind_raw > 6U ||
+            (parent_idx != kPgfcNoParentPass && parent_idx >= pass_index)) {
             return false;
         }
         frame_pass_record rec{};
-        rec.pass_index = read_u32_le(p + 0U);
+        rec.pass_index = pass_index;
         rec.kind = static_cast<frame_pass_kind>(kind_raw);
-        rec.parent_pass_index = read_u32_le(p + 8U);
+        rec.parent_pass_index = parent_idx;
         rec.draw_calls = read_u32_le(p + 12U);
         rec.dispatch_calls = read_u32_le(p + 16U);
         rec.primitive_count = read_u32_le(p + 20U);
@@ -756,6 +895,10 @@ bool decode_pgfc(
         rec.cpu_encode_ns = read_u64_le(p + 56U);
         rec.label = std::move(labels[i]);
         passes.push_back(std::move(rec));
+    }
+
+    if (compute_pass_graph_hash(passes) != trailer.pass_graph_hash) {
+        return false;
     }
 
     frame_memory_budget_record mem{};
@@ -770,30 +913,12 @@ bool decode_pgfc(
     mem.owned_texture_count = read_u32_le(data + mem_start + 60U);
     mem.budget_flags = read_u32_le(data + mem_start + 64U);
     mem.utilization_bps = read_u32_le(data + mem_start + 68U);
-    mem.timestamp_period_ns = bits_to_float(read_u32_le(data + mem_start + 72U));
+    mem.timestamp_period_ns = timestamp_period_ns;
 
     std::vector<std::uint8_t> command_stream(
         data + stream_start, data + stream_start + command_stream_bytes);
     std::vector<std::uint8_t> overdraw_grid(
         data + od_start, data + od_start + static_cast<std::size_t>(overdraw_bytes));
-
-    frame_determinism_trailer trailer{};
-    trailer.command_stream_hash = read_u64_le(data + trailer_start + 0U);
-    trailer.pass_graph_hash = read_u64_le(data + trailer_start + 8U);
-    trailer.overdraw_hash = read_u64_le(data + trailer_start + 16U);
-    trailer.framebuffer_hash = read_u64_le(data + trailer_start + 24U);
-    trailer.text_proof_digest = read_u64_le(data + trailer_start + 32U);
-    trailer.geometry_proof_digest = read_u64_le(data + trailer_start + 40U);
-    trailer.gate_flags = read_u32_le(data + trailer_start + 48U);
-    trailer.archive_checksum = stored_checksum;
-
-    if (compute_fnv1a64(command_stream.data(), command_stream.size(), kFnv1aOffsetBasis) !=
-            trailer.command_stream_hash ||
-        compute_pass_graph_hash(passes) != trailer.pass_graph_hash ||
-        compute_overdraw_hash(overdraw_width, overdraw_height, overdraw_grid) !=
-            trailer.overdraw_hash) {
-        return false;
-    }
 
     out_capture.frame_index = frame_index;
     out_capture.viewport_width = viewport_width;
@@ -817,18 +942,51 @@ frame_replay_verification_report verify_deterministic_replay(
     const frame_memory_budget_policy& budget_policy,
     bool require_formal_attestation) {
     frame_replay_verification_report report{};
-    const bool stream_eq = baseline.trailer.command_stream_hash == replay.trailer.command_stream_hash;
-    const bool graph_eq = baseline.trailer.pass_graph_hash == replay.trailer.pass_graph_hash;
-    const bool overdraw_eq = baseline.trailer.overdraw_hash == replay.trailer.overdraw_hash;
+
+    // Recompute payload hashes from live data so unfinalized/mutated in-memory structs cannot bypass.
+    const std::uint64_t base_stream_hash = compute_fnv1a64(
+        baseline.command_stream.data(), baseline.command_stream.size(), kFnv1aOffsetBasis);
+    const std::uint64_t rep_stream_hash = compute_fnv1a64(
+        replay.command_stream.data(), replay.command_stream.size(), kFnv1aOffsetBasis);
+    const std::uint64_t base_graph_hash = compute_pass_graph_hash(baseline.passes);
+    const std::uint64_t rep_graph_hash = compute_pass_graph_hash(replay.passes);
+    const std::uint64_t base_od_hash = compute_overdraw_hash(
+        baseline.overdraw_width, baseline.overdraw_height, baseline.overdraw_grid);
+    const std::uint64_t rep_od_hash = compute_overdraw_hash(
+        replay.overdraw_width, replay.overdraw_height, replay.overdraw_grid);
+
+    const bool metadata_eq =
+        baseline.viewport_width == replay.viewport_width &&
+        baseline.viewport_height == replay.viewport_height &&
+        baseline.target_format == replay.target_format &&
+        float_to_bits(baseline.dpi_scale) == float_to_bits(replay.dpi_scale);
+
+    const bool stream_eq = base_stream_hash == rep_stream_hash &&
+        (baseline.trailer.command_stream_hash == 0ULL ||
+         baseline.trailer.command_stream_hash == base_stream_hash) &&
+        (replay.trailer.command_stream_hash == 0ULL ||
+         replay.trailer.command_stream_hash == rep_stream_hash);
+    const bool graph_eq = metadata_eq && base_graph_hash == rep_graph_hash &&
+        (baseline.trailer.pass_graph_hash == 0ULL ||
+         baseline.trailer.pass_graph_hash == base_graph_hash) &&
+        (replay.trailer.pass_graph_hash == 0ULL ||
+         replay.trailer.pass_graph_hash == rep_graph_hash);
+    const bool overdraw_eq = base_od_hash == rep_od_hash &&
+        (baseline.trailer.overdraw_hash == 0ULL ||
+         baseline.trailer.overdraw_hash == base_od_hash) &&
+        (replay.trailer.overdraw_hash == 0ULL ||
+         replay.trailer.overdraw_hash == rep_od_hash);
+
+    // Fail-closed: if the golden baseline carries a non-zero framebuffer hash, replay MUST match it.
     const bool fb_eq = baseline.trailer.framebuffer_hash == 0ULL ||
-        replay.trailer.framebuffer_hash == 0ULL ||
         baseline.trailer.framebuffer_hash == replay.trailer.framebuffer_hash;
 
     const overdraw_heatmap_stats od_stats = replay.overdraw_stats();
     frame_memory_budget_record eval_mem{};
     std::uint32_t budget_violations = 0U;
     std::uint64_t owned_bytes = replay.memory_budget.total_owned_gpu_bytes();
-    if (evaluate_memory_budget(
+    const bool policy_valid = budget_policy.is_valid();
+    if (policy_valid && evaluate_memory_budget(
             budget_policy,
             replay.memory_budget.owned_buffer_bytes,
             replay.memory_budget.owned_texture_bytes,
@@ -846,7 +1004,7 @@ frame_replay_verification_report verify_deterministic_replay(
         budget_violations = kMemoryBudgetFlagGpuExceeded;
     }
 
-    const bool mem_ok = budget_violations == 0U;
+    const bool mem_ok = policy_valid && budget_violations == 0U;
     const bool text_ok = replay.trailer.text_proof_digest != 0ULL &&
         (baseline.trailer.text_proof_digest == 0ULL ||
          baseline.trailer.text_proof_digest == replay.trailer.text_proof_digest);
@@ -869,11 +1027,13 @@ frame_replay_verification_report verify_deterministic_replay(
         }
         report.failure_summary.append(msg);
     };
+    if (!metadata_eq) append_fail("viewport_or_format_mismatch");
     if (!stream_eq) append_fail("command_stream_hash_mismatch");
     if (!graph_eq) append_fail("pass_graph_hash_mismatch");
     if (!overdraw_eq) append_fail("overdraw_hash_mismatch");
     if (!fb_eq) append_fail("framebuffer_hash_mismatch");
-    if (!mem_ok) append_fail("budget_violation");
+    if (!policy_valid) append_fail("invalid_budget_policy");
+    else if (!mem_ok) append_fail("budget_violation");
     if (require_formal_attestation && !text_ok) {
         append_fail("missing_or_drifted_text_proof_digest");
     }
@@ -903,15 +1063,38 @@ std::string export_chrome_trace_json(const frame_graph_capture& capture) {
     std::string out;
     out.reserve(1024U);
     out.append("{\"traceEvents\":[");
+
+    bool use_hw_ticks = (capture.flags & kCaptureFlagHasTimestamps) != 0U &&
+        std::isfinite(capture.memory_budget.timestamp_period_ns) &&
+        capture.memory_budget.timestamp_period_ns > 0.0f;
+    std::uint64_t min_begin_tick = UINT64_MAX;
+    if (use_hw_ticks) {
+        for (const auto& p : capture.passes) {
+            if (p.gpu_end_ticks > p.gpu_begin_ticks && p.gpu_begin_ticks < min_begin_tick) {
+                min_begin_tick = p.gpu_begin_ticks;
+            }
+        }
+        if (min_begin_tick == UINT64_MAX) {
+            use_hw_ticks = false;
+        }
+    }
+
     std::uint64_t cursor_us = 0ULL;
-    char buf[512];
+    bool wrote_event = false;
+    char buf[768];
     for (std::size_t i = 0U; i < capture.passes.size(); ++i) {
         const auto& p = capture.passes[i];
-        if (i > 0U) {
+        if (wrote_event) {
             out.push_back(',');
         }
+        wrote_event = true;
         const std::uint64_t raw_ns = p.gpu_duration_ns > 0ULL ? p.gpu_duration_ns : p.cpu_encode_ns;
-        const std::uint64_t dur_us = std::max<std::uint64_t>(1ULL, (raw_ns + 500ULL) / 1000ULL);
+        const std::uint64_t dur_us = std::max<std::uint64_t>(1ULL, ns_to_rounded_micros(raw_ns));
+        const std::uint64_t ts_us =
+            (use_hw_ticks && p.gpu_end_ticks > p.gpu_begin_ticks && p.gpu_begin_ticks >= min_begin_tick)
+                ? ns_to_rounded_micros(compute_timestamp_duration_ns(
+                      min_begin_tick, p.gpu_begin_ticks, capture.memory_budget.timestamp_period_ns))
+                : cursor_us;
         const std::uint32_t tid =
             (p.kind == frame_pass_kind::compute || p.kind == frame_pass_kind::overdraw) ? 2U : 1U;
         out.append("{\"name\":\"");
@@ -920,41 +1103,65 @@ std::string export_chrome_trace_json(const frame_graph_capture& capture) {
             buf,
             sizeof(buf),
             "\",\"cat\":\"%s\",\"ph\":\"X\",\"pid\":1,\"tid\":%u,\"ts\":%llu,\"dur\":%llu,"
-            "\"args\":{\"passIndex\":%u,\"drawCalls\":%u,\"dispatchCalls\":%u,\"primitives\":%u,"
-            "\"gpuDurationNs\":%llu,\"cpuEncodeNs\":%llu}}",
+            "\"args\":{\"passIndex\":%u,\"parentPassIndex\":%u,\"drawCalls\":%u,\"dispatchCalls\":%u,"
+            "\"primitives\":%u,\"gpuDurationNs\":%llu,\"cpuEncodeNs\":%llu}}",
             pass_kind_name(p.kind),
             tid,
-            static_cast<unsigned long long>(cursor_us),
+            static_cast<unsigned long long>(ts_us),
             static_cast<unsigned long long>(dur_us),
             p.pass_index,
+            p.parent_pass_index,
             p.draw_calls,
             p.dispatch_calls,
             p.primitive_count,
             static_cast<unsigned long long>(p.gpu_duration_ns),
             static_cast<unsigned long long>(p.cpu_encode_ns));
         out.append(buf);
-        cursor_us += dur_us;
+        cursor_us = saturating_add_u64(cursor_us, dur_us);
+    }
+
+    if (wrote_event) {
+        out.push_back(',');
     }
     std::snprintf(
         buf,
         sizeof(buf),
+        "{\"name\":\"ProGPU Memory\",\"cat\":\"Memory\",\"ph\":\"C\",\"pid\":1,\"tid\":3,\"ts\":0,"
+        "\"args\":{\"ownedGpuBytes\":%llu,\"stagingUploadBytes\":%llu,\"peakGpuBytes\":%llu,\"utilizationBps\":%u}}",
+        static_cast<unsigned long long>(capture.memory_budget.total_owned_gpu_bytes()),
+        static_cast<unsigned long long>(capture.memory_budget.staging_upload_bytes),
+        static_cast<unsigned long long>(capture.memory_budget.peak_gpu_bytes),
+        capture.memory_budget.utilization_bps);
+    out.append(buf);
+
+    std::snprintf(
+        buf,
+        sizeof(buf),
         "],\"progpuFrameSummary\":{\"frameIndex\":%llu,\"viewport\":[%u,%u],"
-        "\"totalGpuDurationNs\":%llu,\"ownedGpuBytes\":%llu,\"maxGpuBytes\":%llu,"
-        "\"utilizationBps\":%u,\"maxOverdraw\":%u,\"meanOverdrawMilli\":%u,"
+        "\"totalGpuDurationNs\":%llu,\"ownedGpuBytes\":%llu,\"stagingUploadBytes\":%llu,"
+        "\"peakGpuBytes\":%llu,\"maxGpuBytes\":%llu,\"utilizationBps\":%u,\"budgetFlags\":%u,"
+        "\"maxOverdraw\":%u,\"meanOverdrawMilli\":%u,"
         "\"commandStreamHash\":\"0x%016llx\",\"passGraphHash\":\"0x%016llx\","
-        "\"overdrawHash\":\"0x%016llx\"}}",
+        "\"overdrawHash\":\"0x%016llx\",\"framebufferHash\":\"0x%016llx\","
+        "\"textProofDigest\":\"0x%016llx\",\"geometryProofDigest\":\"0x%016llx\"}}",
         static_cast<unsigned long long>(capture.frame_index),
         capture.viewport_width,
         capture.viewport_height,
         static_cast<unsigned long long>(capture.total_gpu_duration_ns()),
         static_cast<unsigned long long>(capture.memory_budget.total_owned_gpu_bytes()),
+        static_cast<unsigned long long>(capture.memory_budget.staging_upload_bytes),
+        static_cast<unsigned long long>(capture.memory_budget.peak_gpu_bytes),
         static_cast<unsigned long long>(capture.memory_budget.max_gpu_bytes),
         capture.memory_budget.utilization_bps,
+        capture.memory_budget.budget_flags,
         stats.max_overdraw,
         stats.mean_overdraw_milli,
         static_cast<unsigned long long>(capture.trailer.command_stream_hash),
         static_cast<unsigned long long>(capture.trailer.pass_graph_hash),
-        static_cast<unsigned long long>(capture.trailer.overdraw_hash));
+        static_cast<unsigned long long>(capture.trailer.overdraw_hash),
+        static_cast<unsigned long long>(capture.trailer.framebuffer_hash),
+        static_cast<unsigned long long>(capture.trailer.text_proof_digest),
+        static_cast<unsigned long long>(capture.trailer.geometry_proof_digest));
     out.append(buf);
     return out;
 }

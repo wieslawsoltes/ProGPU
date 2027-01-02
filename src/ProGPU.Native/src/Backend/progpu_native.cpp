@@ -28,20 +28,792 @@
 #include "progpu_native_pipeline_record.hpp"
 #include "progpu_native_prewarm.hpp"
 #include "progpu_native_child_engine.hpp"
+#include "FrameOverdrawAccumulateWgsl.generated.hpp"
 
 #include <algorithm>
+#include <array>
 #include <bit>
+#include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <span>
 #include <memory>
 #include <new>
 #include <thread>
+#include <vector>
+
+static_assert(sizeof(progpu_native_frame_capture_options) == 72U,
+    "progpu_native_frame_capture_options must stay 72 bytes on ABI v5.");
+static_assert(offsetof(progpu_native_frame_capture_options, struct_size) == 0U);
+static_assert(offsetof(progpu_native_frame_capture_options, flags) == 4U);
+static_assert(offsetof(progpu_native_frame_capture_options, max_profiled_passes) == 8U);
+static_assert(offsetof(progpu_native_frame_capture_options, max_overdraw_depth) == 12U);
+static_assert(offsetof(progpu_native_frame_capture_options, max_mean_overdraw_milli) == 16U);
+static_assert(offsetof(progpu_native_frame_capture_options, reserved0) == 20U);
+static_assert(offsetof(progpu_native_frame_capture_options, max_gpu_bytes) == 24U);
+static_assert(offsetof(progpu_native_frame_capture_options, max_staging_bytes) == 32U);
+static_assert(offsetof(progpu_native_frame_capture_options, suspend_target_bytes) == 40U);
+static_assert(offsetof(progpu_native_frame_capture_options, max_frame_gpu_duration_ns) == 48U);
+static_assert(offsetof(progpu_native_frame_capture_options, text_proof_digest) == 56U);
+static_assert(offsetof(progpu_native_frame_capture_options, geometry_proof_digest) == 64U);
+
+static_assert(sizeof(progpu_native_frame_capture_summary) == 136U,
+    "progpu_native_frame_capture_summary must stay 136 bytes on ABI v5.");
+static_assert(offsetof(progpu_native_frame_capture_summary, struct_size) == 0U);
+static_assert(offsetof(progpu_native_frame_capture_summary, flags) == 4U);
+static_assert(offsetof(progpu_native_frame_capture_summary, frame_index) == 8U);
+static_assert(offsetof(progpu_native_frame_capture_summary, viewport_width) == 16U);
+static_assert(offsetof(progpu_native_frame_capture_summary, viewport_height) == 20U);
+static_assert(offsetof(progpu_native_frame_capture_summary, pass_count) == 24U);
+static_assert(offsetof(progpu_native_frame_capture_summary, budget_flags) == 28U);
+static_assert(offsetof(progpu_native_frame_capture_summary, utilization_bps) == 32U);
+static_assert(offsetof(progpu_native_frame_capture_summary, max_overdraw) == 36U);
+static_assert(offsetof(progpu_native_frame_capture_summary, mean_overdraw_milli) == 40U);
+static_assert(offsetof(progpu_native_frame_capture_summary, gate_flags) == 44U);
+static_assert(offsetof(progpu_native_frame_capture_summary, total_gpu_duration_ns) == 48U);
+static_assert(offsetof(progpu_native_frame_capture_summary, total_cpu_encode_ns) == 56U);
+static_assert(offsetof(progpu_native_frame_capture_summary, owned_gpu_bytes) == 64U);
+static_assert(offsetof(progpu_native_frame_capture_summary, archive_byte_size) == 72U);
+static_assert(offsetof(progpu_native_frame_capture_summary, command_stream_hash) == 80U);
+static_assert(offsetof(progpu_native_frame_capture_summary, pass_graph_hash) == 88U);
+static_assert(offsetof(progpu_native_frame_capture_summary, overdraw_hash) == 96U);
+static_assert(offsetof(progpu_native_frame_capture_summary, framebuffer_hash) == 104U);
+static_assert(offsetof(progpu_native_frame_capture_summary, text_proof_digest) == 112U);
+static_assert(offsetof(progpu_native_frame_capture_summary, geometry_proof_digest) == 120U);
+static_assert(offsetof(progpu_native_frame_capture_summary, archive_checksum) == 128U);
 
 namespace {
 
 using progpu::native::initial_vertex_buffer_size;
+
+inline progpu::profiler::frame_memory_budget_policy frame_capture_policy_from_options(
+    const progpu_native_frame_capture_options& options) noexcept {
+    progpu::profiler::frame_memory_budget_policy policy{};
+    policy.max_gpu_bytes = options.max_gpu_bytes;
+    policy.max_staging_bytes = options.max_staging_bytes;
+    policy.suspend_target_bytes = options.suspend_target_bytes;
+    policy.max_frame_gpu_duration_ns = options.max_frame_gpu_duration_ns;
+    policy.max_overdraw_depth = options.max_overdraw_depth;
+    policy.max_mean_overdraw_milli = options.max_mean_overdraw_milli;
+    return policy;
+}
+
+inline void populate_frame_capture_summary(
+    const progpu::profiler::frame_graph_capture& cap,
+    std::size_t archive_bytes,
+    progpu_native_frame_capture_summary& summary) noexcept {
+    const std::uint32_t out_size = summary.struct_size;
+    summary = progpu_native_frame_capture_summary{};
+    summary.struct_size = out_size;
+    const auto od = cap.overdraw_stats();
+    summary.flags = cap.flags;
+    summary.frame_index = cap.frame_index;
+    summary.viewport_width = cap.viewport_width;
+    summary.viewport_height = cap.viewport_height;
+    summary.pass_count = static_cast<std::uint32_t>(cap.passes.size());
+    summary.budget_flags = cap.memory_budget.budget_flags;
+    summary.utilization_bps = cap.memory_budget.utilization_bps;
+    summary.max_overdraw = od.max_overdraw;
+    summary.mean_overdraw_milli = od.mean_overdraw_milli;
+    summary.gate_flags = cap.trailer.gate_flags;
+    summary.total_gpu_duration_ns = cap.total_gpu_duration_ns();
+    summary.total_cpu_encode_ns = cap.total_cpu_encode_ns();
+    summary.owned_gpu_bytes = cap.memory_budget.total_owned_gpu_bytes();
+    summary.archive_byte_size = static_cast<std::uint64_t>(archive_bytes);
+    summary.command_stream_hash = cap.trailer.command_stream_hash;
+    summary.pass_graph_hash = cap.trailer.pass_graph_hash;
+    summary.overdraw_hash = cap.trailer.overdraw_hash;
+    summary.framebuffer_hash = cap.trailer.framebuffer_hash;
+    summary.text_proof_digest = cap.trailer.text_proof_digest;
+    summary.geometry_proof_digest = cap.trailer.geometry_proof_digest;
+    summary.archive_checksum = cap.trailer.archive_checksum;
+}
+
+inline void ensure_frame_capture_timestamp_resources(
+    progpu_native_engine& engine) noexcept {
+    const bool want_timestamps = engine.frame_capture_enabled &&
+        (engine.frame_capture_options.flags & PROGPU_NATIVE_FRAME_CAPTURE_OPT_TIMESTAMPS) != 0U;
+    if (!want_timestamps || engine.device_lost || engine.device == nullptr) {
+        if (engine.frame_capture_query_set != nullptr ||
+            engine.frame_capture_timestamp_resolve_buffer != nullptr ||
+            engine.frame_capture_timestamp_readback_buffer != nullptr) {
+            const progpu::native::webgpu::dispatch_scope dispatch_scope(&engine.webgpu_dispatch);
+            if (engine.frame_capture_query_set != nullptr) {
+                progpu::native::webgpu::counted::query_set_destroy_opt(engine.frame_capture_query_set);
+                progpu::native::webgpu::counted::query_set_release_opt(engine.frame_capture_query_set);
+                engine.frame_capture_query_set = nullptr;
+            }
+            if (engine.frame_capture_timestamp_resolve_buffer != nullptr) {
+                wgpuBufferDestroy(engine.frame_capture_timestamp_resolve_buffer);
+                wgpuBufferRelease(engine.frame_capture_timestamp_resolve_buffer);
+                engine.frame_capture_timestamp_resolve_buffer = nullptr;
+            }
+            if (engine.frame_capture_timestamp_readback_buffer != nullptr) {
+                wgpuBufferDestroy(engine.frame_capture_timestamp_readback_buffer);
+                wgpuBufferRelease(engine.frame_capture_timestamp_readback_buffer);
+                engine.frame_capture_timestamp_readback_buffer = nullptr;
+            }
+            engine.frame_capture_allocated_max_passes = 0U;
+        }
+        return;
+    }
+
+    const std::uint32_t ts_passes = std::clamp(
+        engine.frame_capture_max_passes,
+        1U,
+        progpu::profiler::kPgfcMaxTimestampedPasses);
+    if (engine.frame_capture_query_set != nullptr &&
+        engine.frame_capture_allocated_max_passes == ts_passes) {
+        return;
+    }
+
+    const progpu::native::webgpu::dispatch_scope dispatch_scope(&engine.webgpu_dispatch);
+    if (engine.frame_capture_query_set != nullptr) {
+        progpu::native::webgpu::counted::query_set_destroy_opt(engine.frame_capture_query_set);
+        progpu::native::webgpu::counted::query_set_release_opt(engine.frame_capture_query_set);
+        engine.frame_capture_query_set = nullptr;
+    }
+    if (engine.frame_capture_timestamp_resolve_buffer != nullptr) {
+        wgpuBufferDestroy(engine.frame_capture_timestamp_resolve_buffer);
+        wgpuBufferRelease(engine.frame_capture_timestamp_resolve_buffer);
+        engine.frame_capture_timestamp_resolve_buffer = nullptr;
+    }
+    if (engine.frame_capture_timestamp_readback_buffer != nullptr) {
+        wgpuBufferDestroy(engine.frame_capture_timestamp_readback_buffer);
+        wgpuBufferRelease(engine.frame_capture_timestamp_readback_buffer);
+        engine.frame_capture_timestamp_readback_buffer = nullptr;
+    }
+    engine.frame_capture_allocated_max_passes = 0U;
+
+    if (!progpu::native::webgpu::counted::has_timestamp_query_support(engine.device)) {
+        return;
+    }
+
+    WGPUQuerySetDescriptor qd{};
+    qd.label = progpu::native::webgpu::string_view("ProGPU FrameProfiler TimestampQuerySet");
+    qd.type = WGPUQueryType_Timestamp;
+    qd.count = ts_passes * 2U;
+    WGPUQuerySet qs = progpu::native::webgpu::counted::device_create_query_set_opt(
+        engine.device, &qd);
+    if (qs == nullptr) {
+        return;
+    }
+
+    const std::uint64_t byte_size = static_cast<std::uint64_t>(qd.count) * 8ULL;
+    WGPUBufferDescriptor resolve_desc{};
+    resolve_desc.label =
+        progpu::native::webgpu::string_view("ProGPU FrameProfiler TimestampResolve");
+    resolve_desc.size = byte_size;
+    resolve_desc.usage = WGPUBufferUsage_QueryResolve | WGPUBufferUsage_CopySrc;
+    resolve_desc.mappedAtCreation = 0U;
+    WGPUBuffer resolve_buf = wgpuDeviceCreateBuffer(engine.device, &resolve_desc);
+
+    WGPUBufferDescriptor readback_desc{};
+    readback_desc.label =
+        progpu::native::webgpu::string_view("ProGPU FrameProfiler TimestampReadback");
+    readback_desc.size = byte_size;
+    readback_desc.usage = WGPUBufferUsage_CopyDst | WGPUBufferUsage_MapRead;
+    readback_desc.mappedAtCreation = 0U;
+    WGPUBuffer readback_buf = wgpuDeviceCreateBuffer(engine.device, &readback_desc);
+
+    if (resolve_buf != nullptr && readback_buf != nullptr) {
+        engine.frame_capture_query_set = qs;
+        engine.frame_capture_timestamp_resolve_buffer = resolve_buf;
+        engine.frame_capture_timestamp_readback_buffer = readback_buf;
+        engine.frame_capture_allocated_max_passes = ts_passes;
+    } else {
+        progpu::native::webgpu::counted::query_set_destroy_opt(qs);
+        progpu::native::webgpu::counted::query_set_release_opt(qs);
+        if (resolve_buf != nullptr) {
+            wgpuBufferDestroy(resolve_buf);
+            wgpuBufferRelease(resolve_buf);
+        }
+        if (readback_buf != nullptr) {
+            wgpuBufferDestroy(readback_buf);
+            wgpuBufferRelease(readback_buf);
+        }
+    }
+}
+
+inline bool ensure_frame_overdraw_pipeline(progpu_native_engine& engine) noexcept {
+    if (engine.frame_capture_overdraw_pipeline != nullptr) {
+        return true;
+    }
+    if (engine.device_lost || engine.device == nullptr || engine.no_compute_raster_fallback()) {
+        return false;
+    }
+    const progpu::native::webgpu::dispatch_scope dispatch_scope(&engine.webgpu_dispatch);
+    progpu::native::webgpu::wgsl_source wgsl(
+        ::progpu::native::generated::frame_overdraw_accumulate_wgsl,
+        ::progpu::native::generated::frame_overdraw_accumulate_wgsl_size);
+    WGPUShaderModuleDescriptor shader_desc{};
+    shader_desc.nextInChain = wgsl.chain();
+    shader_desc.label = progpu::native::webgpu::string_view(
+        "ProGPU shared FrameOverdrawAccumulate.wgsl");
+    WGPUShaderModule shader = wgpuDeviceCreateShaderModule(engine.device, &shader_desc);
+    if (shader == nullptr) {
+        return false;
+    }
+
+    std::array<WGPUBindGroupLayoutEntry, 4U> entries{};
+    entries[0].binding = 0U;
+    entries[0].visibility = WGPUShaderStage_Compute;
+    entries[0].buffer.type = WGPUBufferBindingType_Uniform;
+    entries[0].buffer.minBindingSize = 128U;
+    entries[1].binding = 1U;
+    entries[1].visibility = WGPUShaderStage_Compute;
+    entries[1].buffer.type = WGPUBufferBindingType_ReadOnlyStorage;
+    entries[1].buffer.minBindingSize = 32U;
+    entries[2].binding = 2U;
+    entries[2].visibility = WGPUShaderStage_Compute;
+    entries[2].storageTexture.access = WGPUStorageTextureAccess_WriteOnly;
+    entries[2].storageTexture.format = WGPUTextureFormat_RGBA8Unorm;
+    entries[2].storageTexture.viewDimension = WGPUTextureViewDimension_2D;
+    entries[3].binding = 3U;
+    entries[3].visibility = WGPUShaderStage_Compute;
+    entries[3].buffer.type = WGPUBufferBindingType_Storage;
+    entries[3].buffer.minBindingSize = 16U;
+
+    WGPUBindGroupLayoutDescriptor bgl_desc{};
+    bgl_desc.label = progpu::native::webgpu::string_view("ProGPU FrameOverdraw BindGroupLayout");
+    bgl_desc.entryCount = entries.size();
+    bgl_desc.entries = entries.data();
+    WGPUBindGroupLayout bgl = wgpuDeviceCreateBindGroupLayout(engine.device, &bgl_desc);
+    if (bgl == nullptr) {
+        wgpuShaderModuleRelease(shader);
+        return false;
+    }
+
+    WGPUPipelineLayoutDescriptor pl_desc{};
+    pl_desc.label = progpu::native::webgpu::string_view("ProGPU FrameOverdraw PipelineLayout");
+    pl_desc.bindGroupLayoutCount = 1U;
+    pl_desc.bindGroupLayouts = &bgl;
+    WGPUPipelineLayout pl = wgpuDeviceCreatePipelineLayout(engine.device, &pl_desc);
+    if (pl == nullptr) {
+        wgpuBindGroupLayoutRelease(bgl);
+        wgpuShaderModuleRelease(shader);
+        return false;
+    }
+
+    WGPUComputePipelineDescriptor pipe_desc{};
+    pipe_desc.label = progpu::native::webgpu::string_view("ProGPU FrameOverdraw ComputePipeline");
+    pipe_desc.layout = pl;
+    pipe_desc.compute.module = shader;
+    pipe_desc.compute.entryPoint = progpu::native::webgpu::string_view("cs_main");
+    WGPUComputePipeline pipeline = wgpuDeviceCreateComputePipeline(engine.device, &pipe_desc);
+    if (pipeline == nullptr) {
+        wgpuPipelineLayoutRelease(pl);
+        wgpuBindGroupLayoutRelease(bgl);
+        wgpuShaderModuleRelease(shader);
+        return false;
+    }
+
+    engine.frame_capture_overdraw_shader = shader;
+    engine.frame_capture_overdraw_layout = bgl;
+    engine.frame_capture_overdraw_pipeline_layout = pl;
+    engine.frame_capture_overdraw_pipeline = pipeline;
+    return true;
+}
+
+#if !defined(PROGPU_NATIVE_BROWSER)
+#if defined(PROGPU_NATIVE_DAWN_ABI)
+void frame_capture_timestamp_map_complete(
+    WGPUMapAsyncStatus status,
+    WGPUStringView,
+    void* userdata,
+    void*) noexcept {
+    auto* state = static_cast<progpu::native::webgpu::buffer_map_read_state*>(userdata);
+    if (state != nullptr) {
+        state->completion.store(
+            status == WGPUMapAsyncStatus_Success
+                ? progpu::native::webgpu::buffer_map_succeeded
+                : progpu::native::webgpu::buffer_map_failed,
+            std::memory_order_release);
+        progpu::native::webgpu::release_buffer_map_read_state(state);
+    }
+}
+#else
+void frame_capture_timestamp_map_complete(
+    WGPUBufferMapAsyncStatus status,
+    void* userdata) noexcept {
+    auto* state = static_cast<progpu::native::webgpu::buffer_map_read_state*>(userdata);
+    if (state != nullptr) {
+        state->completion.store(
+            status == WGPUBufferMapAsyncStatus_Success
+                ? progpu::native::webgpu::buffer_map_succeeded
+                : progpu::native::webgpu::buffer_map_failed,
+            std::memory_order_release);
+        progpu::native::webgpu::release_buffer_map_read_state(state);
+    }
+}
+#endif
+#endif
+
+inline bool readback_frame_capture_timestamps(
+    progpu_native_engine& engine,
+    std::uint32_t slot_count,
+    std::vector<std::uint64_t>& out_ticks) noexcept {
+    out_ticks.clear();
+#if defined(PROGPU_NATIVE_BROWSER)
+    (void)engine;
+    (void)slot_count;
+    return false;
+#else
+    if (slot_count == 0U ||
+        engine.device_lost ||
+        engine.device == nullptr ||
+        engine.frame_capture_timestamp_readback_buffer == nullptr ||
+        slot_count > engine.frame_capture_allocated_max_passes * 2U) {
+        return false;
+    }
+    const std::uint64_t map_bytes = static_cast<std::uint64_t>(slot_count) * 8ULL;
+    auto* map_state = progpu::native::webgpu::create_buffer_map_read_state();
+    if (map_state == nullptr) {
+        return false;
+    }
+    const progpu::native::webgpu::dispatch_scope dispatch_scope(&engine.webgpu_dispatch);
+    progpu::native::webgpu::retain_buffer_map_read_state(map_state);
+#if defined(PROGPU_NATIVE_DAWN_ABI)
+    if (engine.instance == nullptr) {
+        progpu::native::webgpu::release_buffer_map_read_state(map_state);
+        progpu::native::webgpu::release_buffer_map_read_state(map_state);
+        return false;
+    }
+    WGPUBufferMapCallbackInfo callback = WGPU_BUFFER_MAP_CALLBACK_INFO_INIT;
+    callback.mode = WGPUCallbackMode_AllowSpontaneous;
+    callback.callback = frame_capture_timestamp_map_complete;
+    callback.userdata1 = map_state;
+    const std::uint64_t map_future = progpu::native::webgpu::buffer_map_async(
+        engine.frame_capture_timestamp_readback_buffer,
+        WGPUMapMode_Read,
+        0U,
+        map_bytes,
+        callback);
+    const bool waited = progpu::native::webgpu::poll_submission(
+        engine.instance, engine.device, engine.queue, map_future, true);
+    const WGPUBufferMapState map_status = waited
+        ? progpu::native::webgpu::poll_buffer_map(
+            engine.device, engine.frame_capture_timestamp_readback_buffer, *map_state)
+        : WGPUBufferMapState_Pending;
+#else
+    wgpuBufferMapAsync(
+        engine.frame_capture_timestamp_readback_buffer,
+        WGPUMapMode_Read,
+        0U,
+        map_bytes,
+        frame_capture_timestamp_map_complete,
+        map_state);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    WGPUBufferMapState map_status = WGPUBufferMapState_Pending;
+    while (!engine.device_lost) {
+        map_status = progpu::native::webgpu::poll_buffer_map(
+            engine.device, engine.frame_capture_timestamp_readback_buffer, *map_state);
+        if (map_status != WGPUBufferMapState_Pending ||
+            std::chrono::steady_clock::now() >= deadline) {
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+#endif
+    bool ok = false;
+    if (map_status == WGPUBufferMapState_Mapped) {
+        const auto* mapped = static_cast<const std::uint64_t*>(
+            progpu::native::webgpu::buffer_get_const_mapped_range(
+                engine.frame_capture_timestamp_readback_buffer,
+                map_bytes));
+        if (mapped != nullptr) {
+            try {
+                out_ticks.assign(mapped, mapped + slot_count);
+                ok = true;
+            } catch (...) {
+                out_ticks.clear();
+                ok = false;
+            }
+        }
+        progpu::native::webgpu::buffer_unmap(engine.frame_capture_timestamp_readback_buffer);
+    }
+    progpu::native::webgpu::release_buffer_map_read_state(map_state);
+    return ok;
+#endif
+}
+
+struct frame_capture_encoder_range final {
+    void* encoder = nullptr;
+    std::uint32_t first_slot = 0U;
+    std::uint32_t slot_count = 0U;
+};
+
+struct frame_capture_session final {
+    progpu_native_engine* engine = nullptr;
+    std::uint32_t next_timestamp_pass = 0U;
+    std::uint32_t resolved_slot_count = 0U;
+    bool pass_open = false;
+    std::chrono::steady_clock::time_point pass_start{};
+    std::vector<frame_capture_encoder_range> encoder_ranges;
+
+    void record_encoder_slots(void* encoder, std::uint32_t begin_slot, std::uint32_t end_slot) noexcept {
+        for (auto& entry : encoder_ranges) {
+            if (entry.encoder == encoder) {
+                const std::uint32_t range_end = std::max(entry.first_slot + entry.slot_count, end_slot + 1U);
+                entry.first_slot = std::min(entry.first_slot, begin_slot);
+                entry.slot_count = range_end - entry.first_slot;
+                return;
+            }
+        }
+        try {
+            encoder_ranges.push_back({encoder, begin_slot, end_slot - begin_slot + 1U});
+        } catch (...) {
+        }
+    }
+
+    void take_encoder_slots(
+        void* encoder,
+        std::uint32_t& out_first_slot,
+        std::uint32_t& out_slot_count) noexcept {
+        out_first_slot = 0U;
+        out_slot_count = 0U;
+        for (std::size_t i = 0U; i < encoder_ranges.size(); ++i) {
+            if (encoder_ranges[i].encoder == encoder) {
+                out_first_slot = encoder_ranges[i].first_slot;
+                out_slot_count = encoder_ranges[i].slot_count;
+                resolved_slot_count = std::max(resolved_slot_count, out_first_slot + out_slot_count);
+                encoder_ranges.erase(encoder_ranges.begin() + static_cast<std::ptrdiff_t>(i));
+                return;
+            }
+        }
+    }
+};
+
+inline std::uint32_t saturating_add_u32(std::uint32_t a, std::uint32_t b) noexcept {
+    const std::uint64_t sum = static_cast<std::uint64_t>(a) + static_cast<std::uint64_t>(b);
+    return sum > 0xffffffffULL ? 0xffffffffU : static_cast<std::uint32_t>(sum);
+}
+
+inline std::uint64_t saturating_add_u64(std::uint64_t a, std::uint64_t b) noexcept {
+    return (std::numeric_limits<std::uint64_t>::max() - a < b)
+        ? std::numeric_limits<std::uint64_t>::max()
+        : (a + b);
+}
+
+template<typename RenderFn>
+inline progpu_native_status execute_render_with_optional_frame_capture(
+    progpu_native_engine* engine,
+    const progpu_native_scene_frame& target,
+    const void* stream_bytes,
+    std::size_t stream_size,
+    RenderFn&& render_fn) noexcept {
+    if (!engine->frame_capture_enabled || engine->frame_capture_in_bands) {
+        return render_fn();
+    }
+
+    ensure_frame_capture_timestamp_resources(*engine);
+    engine->frame_capture_active_passes.clear();
+
+    frame_capture_session session{};
+    session.engine = engine;
+
+    struct frame_capture_sink_guard final {
+        progpu::native::webgpu::counted::frame_capture_pass_sink* previous;
+        explicit frame_capture_sink_guard(
+            progpu::native::webgpu::counted::frame_capture_pass_sink* current) noexcept
+            : previous(progpu::native::webgpu::counted::active_frame_capture_sink) {
+            progpu::native::webgpu::counted::active_frame_capture_sink = current;
+        }
+        ~frame_capture_sink_guard() noexcept {
+            progpu::native::webgpu::counted::active_frame_capture_sink = previous;
+        }
+    };
+
+    progpu::native::webgpu::counted::frame_capture_pass_sink sink{};
+    sink.user_data = &session;
+    sink.query_set = engine->frame_capture_query_set;
+    sink.resolve_buffer = engine->frame_capture_timestamp_resolve_buffer;
+    sink.readback_buffer = engine->frame_capture_timestamp_readback_buffer;
+    sink.max_timestamp_slots = engine->frame_capture_allocated_max_passes * 2U;
+    sink.on_begin_pass = [](
+        void* ud,
+        void* encoder,
+        bool is_compute,
+        bool allow_timestamp,
+        std::string_view label,
+        std::uint32_t& begin_slot,
+        std::uint32_t& end_slot) noexcept -> bool {
+        auto* sess = static_cast<frame_capture_session*>(ud);
+        auto* eng = sess->engine;
+        if (eng->frame_capture_active_passes.size() >= progpu::profiler::kPgfcMaxPasses) {
+            return false;
+        }
+        const std::uint32_t idx =
+            static_cast<std::uint32_t>(eng->frame_capture_active_passes.size());
+        bool has_ts = false;
+        if (allow_timestamp &&
+            eng->frame_capture_query_set != nullptr &&
+            progpu::profiler::try_allocate_timestamp_pair(
+                sess->next_timestamp_pass,
+                eng->frame_capture_allocated_max_passes,
+                begin_slot,
+                end_slot)) {
+            ++sess->next_timestamp_pass;
+            has_ts = true;
+            sess->record_encoder_slots(encoder, begin_slot, end_slot);
+        }
+        progpu::profiler::frame_pass_record rec{};
+        rec.pass_index = idx;
+        rec.kind = is_compute ? progpu::profiler::frame_pass_kind::compute
+                              : progpu::profiler::frame_pass_kind::render;
+        rec.parent_pass_index = progpu::profiler::kPgfcNoParentPass;
+        rec.begin_timestamp_slot = has_ts ? begin_slot : progpu::profiler::kPgfcNoTimestampSlot;
+        rec.end_timestamp_slot = has_ts ? end_slot : progpu::profiler::kPgfcNoTimestampSlot;
+        try {
+            rec.label = label.empty()
+                ? (is_compute ? "ProGPU::ComputePass" : "ProGPU::RenderPass")
+                : std::string(label);
+            eng->frame_capture_active_passes.push_back(std::move(rec));
+            sess->pass_open = true;
+            sess->pass_start = std::chrono::steady_clock::now();
+        } catch (...) {
+            return false;
+        }
+        return has_ts;
+    };
+    sink.on_end_pass = [](void* ud) noexcept {
+        auto* sess = static_cast<frame_capture_session*>(ud);
+        auto* eng = sess->engine;
+        if (sess->pass_open && !eng->frame_capture_active_passes.empty()) {
+            const auto elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                std::chrono::steady_clock::now() - sess->pass_start).count();
+            eng->frame_capture_active_passes.back().cpu_encode_ns =
+                elapsed > 0 ? static_cast<std::uint64_t>(elapsed) : 0ULL;
+            sess->pass_open = false;
+        }
+    };
+    sink.on_draw = [](void* ud, std::uint32_t primitives) noexcept {
+        auto* sess = static_cast<frame_capture_session*>(ud);
+        auto* eng = sess->engine;
+        if (!eng->frame_capture_active_passes.empty()) {
+            auto& active = eng->frame_capture_active_passes.back();
+            active.draw_calls = saturating_add_u32(active.draw_calls, 1U);
+            active.primitive_count = saturating_add_u32(active.primitive_count, primitives);
+        }
+    };
+    sink.on_dispatch = [](void* ud, std::uint32_t workgroups) noexcept {
+        auto* sess = static_cast<frame_capture_session*>(ud);
+        auto* eng = sess->engine;
+        if (!eng->frame_capture_active_passes.empty()) {
+            auto& active = eng->frame_capture_active_passes.back();
+            active.dispatch_calls = saturating_add_u32(active.dispatch_calls, 1U);
+            active.primitive_count = saturating_add_u32(active.primitive_count, workgroups);
+        }
+    };
+    sink.on_finish_encoder = [](
+        void* ud,
+        void* encoder,
+        std::uint32_t& out_first_slot,
+        std::uint32_t& out_slot_count) noexcept {
+        auto* sess = static_cast<frame_capture_session*>(ud);
+        sess->take_encoder_slots(encoder, out_first_slot, out_slot_count);
+    };
+
+    progpu_native_status render_status = PROGPU_NATIVE_STATUS_SUCCESS;
+    {
+        const frame_capture_sink_guard sink_guard(&sink);
+        render_status = render_fn();
+    }
+    if (render_status != PROGPU_NATIVE_STATUS_SUCCESS) {
+        engine->frame_capture_active_passes.clear();
+        return render_status;
+    }
+
+    try {
+        bool has_hw_timestamps = false;
+        std::uint64_t total_gpu_duration_ns = 0ULL;
+        if (session.resolved_slot_count > 0U) {
+            std::vector<std::uint64_t> ticks;
+            if (readback_frame_capture_timestamps(*engine, session.resolved_slot_count, ticks)) {
+                has_hw_timestamps = true;
+                for (auto& pass : engine->frame_capture_active_passes) {
+                    if (pass.begin_timestamp_slot != progpu::profiler::kPgfcNoTimestampSlot &&
+                        pass.end_timestamp_slot != progpu::profiler::kPgfcNoTimestampSlot &&
+                        pass.begin_timestamp_slot < ticks.size() &&
+                        pass.end_timestamp_slot < ticks.size()) {
+                        pass.gpu_begin_ticks = ticks[pass.begin_timestamp_slot];
+                        pass.gpu_end_ticks = ticks[pass.end_timestamp_slot];
+                        pass.gpu_duration_ns = progpu::profiler::compute_timestamp_duration_ns(
+                            pass.gpu_begin_ticks, pass.gpu_end_ticks, 1.0f);
+                        total_gpu_duration_ns =
+                            saturating_add_u64(total_gpu_duration_ns, pass.gpu_duration_ns);
+                    }
+                }
+            }
+        }
+
+        progpu_native_gpu_memory_snapshot snap{};
+        snap.struct_size = sizeof(snap);
+        if (progpu_native_engine_get_gpu_memory_snapshot(engine, &snap) !=
+            PROGPU_NATIVE_STATUS_SUCCESS) {
+            snap = progpu_native_gpu_memory_snapshot{};
+        }
+
+        const auto policy = frame_capture_policy_from_options(engine->frame_capture_options);
+
+        std::vector<std::uint8_t> od_grid;
+        std::uint32_t od_w = 0U;
+        std::uint32_t od_h = 0U;
+        const bool want_overdraw =
+            (engine->frame_capture_options.flags & PROGPU_NATIVE_FRAME_CAPTURE_OPT_OVERDRAW) != 0U;
+        if (want_overdraw && target.width > 0U && target.height > 0U &&
+            stream_bytes != nullptr && stream_size >= sizeof(progpu_native_scene_header)) {
+            progpu_native_scene_header hdr{};
+            std::memcpy(&hdr, stream_bytes, sizeof(hdr));
+            if (hdr.magic == PROGPU_NATIVE_SCENE_STREAM_MAGIC &&
+                hdr.command_stride >= sizeof(progpu_native_scene_command)) {
+                std::vector<progpu::profiler::frame_overdraw_box> boxes;
+                const auto* raw_bytes = static_cast<const std::uint8_t*>(stream_bytes);
+                const float scale =
+                    (std::isfinite(target.dpi_scale) && target.dpi_scale > 0.0f)
+                        ? target.dpi_scale
+                        : 1.0f;
+                const float fw = static_cast<float>(target.width);
+                const float fh = static_cast<float>(target.height);
+                for (std::uint32_t ci = 0U; ci < hdr.command_count; ++ci) {
+                    const std::uint64_t off64 =
+                        static_cast<std::uint64_t>(hdr.command_offset) +
+                        static_cast<std::uint64_t>(ci) * static_cast<std::uint64_t>(hdr.command_stride);
+                    if (off64 > stream_size ||
+                        stream_size - static_cast<std::size_t>(off64) < sizeof(progpu_native_scene_command)) {
+                        break;
+                    }
+                    progpu_native_scene_command cmd{};
+                    std::memcpy(&cmd, raw_bytes + static_cast<std::size_t>(off64), sizeof(cmd));
+                    if (cmd.kind < PROGPU_NATIVE_SCENE_COMMAND_DRAW_ANALYTIC ||
+                        cmd.kind > PROGPU_NATIVE_SCENE_COMMAND_DRAW_SOURCE_PATH ||
+                        !std::isfinite(cmd.bounds_x) ||
+                        !std::isfinite(cmd.bounds_y) ||
+                        !std::isfinite(cmd.bounds_width) ||
+                        !std::isfinite(cmd.bounds_height) ||
+                        cmd.bounds_width <= 0.0f ||
+                        cmd.bounds_height <= 0.0f) {
+                        continue;
+                    }
+                    const float x0 = std::clamp(cmd.bounds_x * scale, 0.0f, fw);
+                    const float y0 = std::clamp(cmd.bounds_y * scale, 0.0f, fh);
+                    const float x1 = std::clamp((cmd.bounds_x + cmd.bounds_width) * scale, 0.0f, fw);
+                    const float y1 = std::clamp((cmd.bounds_y + cmd.bounds_height) * scale, 0.0f, fh);
+                    if (!std::isfinite(x0) || !std::isfinite(y0) ||
+                        !std::isfinite(x1) || !std::isfinite(y1)) {
+                        continue;
+                    }
+                    const std::uint32_t min_x = static_cast<std::uint32_t>(std::floor(x0));
+                    const std::uint32_t min_y = static_cast<std::uint32_t>(std::floor(y0));
+                    const std::uint32_t max_x = static_cast<std::uint32_t>(std::ceil(x1));
+                    const std::uint32_t max_y = static_cast<std::uint32_t>(std::ceil(y1));
+                    if (max_x > min_x && max_y > min_y) {
+                        boxes.push_back({min_x, min_y, max_x, max_y, 1U, 0U, 1U, 0U});
+                    }
+                }
+                if (!boxes.empty()) {
+                    (void)ensure_frame_overdraw_pipeline(*engine);
+                    if (progpu::profiler::rasterize_overdraw_grid(
+                            target.width, target.height, boxes.data(), boxes.size(), od_grid)) {
+                        od_w = target.width;
+                        od_h = target.height;
+                    }
+                }
+            }
+        }
+        const auto od_stats = progpu::profiler::summarize_overdraw_grid(
+            od_w, od_h, od_grid.data(), od_grid.size());
+        const std::uint64_t total_owned =
+            saturating_add_u64(snap.owned_buffer_bytes, snap.owned_texture_bytes);
+        engine->frame_capture_peak_gpu_bytes =
+            std::max(engine->frame_capture_peak_gpu_bytes, total_owned);
+        const std::uint64_t staging_bytes =
+            engine->webgpu_dispatch.counters != nullptr
+                ? saturating_add_u64(
+                    engine->webgpu_dispatch.counters->current.buffer_upload_bytes,
+                    engine->webgpu_dispatch.counters->current.texture_upload_bytes)
+                : 0ULL;
+        const std::uint32_t owned_buf_count = static_cast<std::uint32_t>(
+            std::min<std::uint64_t>(snap.owned_buffer_count, 0xffffffffULL));
+        const std::uint32_t owned_tex_count = static_cast<std::uint32_t>(
+            std::min<std::uint64_t>(snap.owned_texture_count, 0xffffffffULL));
+        progpu::profiler::frame_memory_budget_record mem{};
+        (void)progpu::profiler::evaluate_memory_budget(
+            policy,
+            snap.owned_buffer_bytes,
+            snap.owned_texture_bytes,
+            staging_bytes,
+            engine->frame_capture_peak_gpu_bytes,
+            owned_buf_count,
+            owned_tex_count,
+            total_gpu_duration_ns,
+            od_stats,
+            1.0f,
+            mem);
+
+        progpu::profiler::frame_graph_capture draft{};
+        draft.frame_index = engine->webgpu_dispatch.counters != nullptr
+            ? (engine->webgpu_dispatch.counters->frames + 1ULL)
+            : target.generation;
+        draft.viewport_width = target.width;
+        draft.viewport_height = target.height;
+        draft.dpi_scale = target.dpi_scale;
+        draft.target_format = static_cast<std::uint32_t>(engine->target_format);
+        draft.flags = 0U;
+        if (has_hw_timestamps) {
+            draft.flags |= progpu::profiler::kCaptureFlagHasTimestamps;
+        }
+        if (stream_bytes != nullptr && stream_size > 0U) {
+            draft.flags |= progpu::profiler::kCaptureFlagHasCommandStream;
+            const auto* raw_stream = static_cast<const std::uint8_t*>(stream_bytes);
+            draft.command_stream.assign(raw_stream, raw_stream + stream_size);
+        }
+        if (!od_grid.empty()) {
+            draft.flags |= progpu::profiler::kCaptureFlagHasOverdraw;
+        }
+        if (engine->frame_capture_options.text_proof_digest != 0ULL &&
+            engine->frame_capture_options.geometry_proof_digest != 0ULL) {
+            draft.flags |= progpu::profiler::kCaptureFlagHasFormalAttestation;
+        }
+        draft.passes = engine->frame_capture_active_passes;
+        draft.memory_budget = mem;
+        draft.overdraw_width = od_w;
+        draft.overdraw_height = od_h;
+        draft.overdraw_grid = std::move(od_grid);
+        draft.trailer.text_proof_digest = engine->frame_capture_options.text_proof_digest;
+        draft.trailer.geometry_proof_digest = engine->frame_capture_options.geometry_proof_digest;
+        draft.trailer.gate_flags = 0U;
+        if (mem.is_within_budget()) {
+            draft.trailer.gate_flags |= progpu::profiler::kReplayGateFlagMemoryBudgetPassed;
+        }
+        if (draft.trailer.text_proof_digest != 0ULL) {
+            draft.trailer.gate_flags |= progpu::profiler::kReplayGateFlagTextProofAttested;
+        }
+        if (draft.trailer.geometry_proof_digest != 0ULL) {
+            draft.trailer.gate_flags |= progpu::profiler::kReplayGateFlagGeometryProofAttested;
+        }
+        std::vector<std::uint8_t> encoded;
+        progpu::profiler::frame_graph_capture decoded{};
+        if (progpu::profiler::encode_pgfc(draft, encoded) &&
+            progpu::profiler::decode_pgfc(encoded.data(), encoded.size(), decoded)) {
+            engine->frame_capture_last_bytes = std::move(encoded);
+            engine->frame_capture_last = std::move(decoded);
+            engine->frame_capture_has_result = true;
+        } else {
+            engine->frame_capture_has_result = false;
+            engine->frame_capture_last = {};
+            engine->frame_capture_last_bytes.clear();
+        }
+    } catch (...) {
+        engine->frame_capture_has_result = false;
+        engine->frame_capture_last = {};
+        engine->frame_capture_last_bytes.clear();
+    }
+    return render_status;
+}
 
 constexpr bool valid_engine_flags(std::uint64_t flags) noexcept {
     constexpr std::uint64_t glyph_flags =
@@ -844,7 +1616,23 @@ progpu_native_status progpu_native_engine_render_scene(
     const progpu::native::frame_counter_frame counted(
         *engine->webgpu_dispatch.counters);
     engine->begin_semantic_image_frame();
-    return progpu::native::execution::render_scene(engine, frame, metrics);
+    if (!engine->frame_capture_enabled || frame == nullptr) {
+        return progpu::native::execution::render_scene(engine, frame, metrics);
+    }
+    progpu_native_scene_frame target{};
+    std::memcpy(&target, frame, std::min<std::size_t>(frame->struct_size, sizeof(target)));
+    const void* stream_ptr = engine->semantic_scene_snapshot.empty()
+        ? nullptr
+        : static_cast<const void*>(engine->semantic_scene_snapshot.data());
+    const std::size_t stream_len = engine->semantic_scene_snapshot.size();
+    return execute_render_with_optional_frame_capture(
+        engine,
+        target,
+        stream_ptr,
+        stream_len,
+        [&]() noexcept {
+            return progpu::native::execution::render_scene(engine, frame, metrics);
+        });
 }
 
 progpu_native_status progpu_native_engine_render_scene_borrowed(
@@ -1000,193 +1788,14 @@ progpu_native_status progpu_native_engine_render_scene_borrowed(
     target.scene_id = header.scene_id;
     target.generation = header.generation;
     engine->begin_semantic_image_frame();
-    if (!engine->frame_capture_enabled) {
-        return progpu::native::execution::render_scene(engine, &target, frame_metrics);
-    }
-
-    engine->frame_capture_active_passes.clear();
-    struct frame_capture_sink_guard final {
-        progpu::native::webgpu::counted::frame_capture_pass_sink* previous;
-        explicit frame_capture_sink_guard(
-            progpu::native::webgpu::counted::frame_capture_pass_sink* current) noexcept
-            : previous(progpu::native::webgpu::counted::active_frame_capture_sink) {
-            progpu::native::webgpu::counted::active_frame_capture_sink = current;
-        }
-        ~frame_capture_sink_guard() noexcept {
-            progpu::native::webgpu::counted::active_frame_capture_sink = previous;
-        }
-    };
-    progpu::native::webgpu::counted::frame_capture_pass_sink sink{};
-    sink.user_data = engine;
-    sink.query_set = engine->frame_capture_query_set;
-    sink.on_begin_pass = [](void* ud, bool is_compute, std::string_view label,
-                            std::uint32_t& begin_slot, std::uint32_t& end_slot) noexcept -> bool {
-        auto* eng = static_cast<progpu_native_engine*>(ud);
-        const std::uint32_t idx =
-            static_cast<std::uint32_t>(eng->frame_capture_active_passes.size());
-        const bool has_ts = eng->frame_capture_query_set != nullptr &&
-            progpu::profiler::try_allocate_timestamp_pair(
-                idx, eng->frame_capture_max_passes, begin_slot, end_slot);
-        progpu::profiler::frame_pass_record rec{};
-        rec.pass_index = idx;
-        rec.kind = is_compute ? progpu::profiler::frame_pass_kind::compute
-                              : progpu::profiler::frame_pass_kind::render;
-        rec.parent_pass_index = progpu::profiler::kPgfcNoParentPass;
-        rec.begin_timestamp_slot = has_ts ? begin_slot : progpu::profiler::kPgfcNoTimestampSlot;
-        rec.end_timestamp_slot = has_ts ? end_slot : progpu::profiler::kPgfcNoTimestampSlot;
-        try {
-            rec.label = label.empty()
-                ? (is_compute ? "ProGPU::ComputePass" : "ProGPU::RenderPass")
-                : std::string(label);
-            eng->frame_capture_active_passes.push_back(std::move(rec));
-        } catch (...) {
-            return false;
-        }
-        return has_ts;
-    };
-    sink.on_draw = [](void* ud, std::uint32_t primitives) noexcept {
-        auto* eng = static_cast<progpu_native_engine*>(ud);
-        if (!eng->frame_capture_active_passes.empty()) {
-            auto& active = eng->frame_capture_active_passes.back();
-            active.draw_calls += 1U;
-            active.primitive_count += primitives;
-        }
-    };
-    sink.on_dispatch = [](void* ud, std::uint32_t workgroups) noexcept {
-        auto* eng = static_cast<progpu_native_engine*>(ud);
-        if (!eng->frame_capture_active_passes.empty()) {
-            auto& active = eng->frame_capture_active_passes.back();
-            active.dispatch_calls += 1U;
-            active.primitive_count += workgroups;
-        }
-    };
-
-    progpu_native_status render_status = PROGPU_NATIVE_STATUS_SUCCESS;
-    {
-        const frame_capture_sink_guard sink_guard(&sink);
-        render_status = progpu::native::execution::render_scene(engine, &target, frame_metrics);
-    }
-    if (render_status == PROGPU_NATIVE_STATUS_SUCCESS) {
-        progpu_native_gpu_memory_snapshot snap{};
-        snap.struct_size = sizeof(snap);
-        (void)progpu_native_engine_get_gpu_memory_snapshot(engine, &snap);
-
-        progpu::profiler::frame_memory_budget_policy policy{};
-        policy.max_gpu_bytes = engine->frame_capture_options.max_gpu_bytes;
-        policy.max_staging_bytes = engine->frame_capture_options.max_staging_bytes;
-        policy.suspend_target_bytes = engine->frame_capture_options.suspend_target_bytes;
-        policy.max_frame_gpu_duration_ns = engine->frame_capture_options.max_frame_gpu_duration_ns;
-        policy.max_overdraw_depth = engine->frame_capture_options.max_overdraw_depth;
-        policy.max_mean_overdraw_milli = engine->frame_capture_options.max_mean_overdraw_milli;
-
-        std::vector<std::uint8_t> od_grid;
-        std::uint32_t od_w = 0U;
-        std::uint32_t od_h = 0U;
-        const bool want_overdraw =
-            (engine->frame_capture_options.flags & PROGPU_NATIVE_FRAME_CAPTURE_OPT_OVERDRAW) != 0U;
-        if (want_overdraw && target.width > 0U && target.height > 0U) {
-            std::vector<progpu::profiler::frame_overdraw_box> boxes;
-            const auto* raw_bytes = static_cast<const std::uint8_t*>(stream);
-            const float scale = (target.dpi_scale > 0.0f) ? target.dpi_scale : 1.0f;
-            for (std::uint32_t ci = 0U; ci < header.command_count; ++ci) {
-                const std::size_t off =
-                    static_cast<std::size_t>(header.command_offset) +
-                    static_cast<std::size_t>(ci) * static_cast<std::size_t>(header.command_stride);
-                if (off + sizeof(progpu_native_scene_command) > stream_size) {
-                    break;
-                }
-                progpu_native_scene_command cmd{};
-                std::memcpy(&cmd, raw_bytes + off, sizeof(cmd));
-                if (cmd.kind < 16U || cmd.bounds_width <= 0.0f || cmd.bounds_height <= 0.0f) {
-                    continue;
-                }
-                const float x0 = std::clamp(cmd.bounds_x * scale, 0.0f, static_cast<float>(target.width));
-                const float y0 = std::clamp(cmd.bounds_y * scale, 0.0f, static_cast<float>(target.height));
-                const float x1 = std::clamp((cmd.bounds_x + cmd.bounds_width) * scale, 0.0f, static_cast<float>(target.width));
-                const float y1 = std::clamp((cmd.bounds_y + cmd.bounds_height) * scale, 0.0f, static_cast<float>(target.height));
-                const std::uint32_t min_x = static_cast<std::uint32_t>(std::floor(x0));
-                const std::uint32_t min_y = static_cast<std::uint32_t>(std::floor(y0));
-                const std::uint32_t max_x = static_cast<std::uint32_t>(std::ceil(x1));
-                const std::uint32_t max_y = static_cast<std::uint32_t>(std::ceil(y1));
-                if (max_x > min_x && max_y > min_y) {
-                    boxes.push_back({min_x, min_y, max_x, max_y, 1U, 0U, 1U, 0U});
-                }
-            }
-            if (!boxes.empty() &&
-                progpu::profiler::rasterize_overdraw_grid(
-                    target.width, target.height, boxes.data(), boxes.size(), od_grid)) {
-                od_w = target.width;
-                od_h = target.height;
-            }
-        }
-        const auto od_stats = progpu::profiler::summarize_overdraw_grid(
-            od_w, od_h, od_grid.data(), od_grid.size());
-        const std::uint64_t total_owned = snap.owned_buffer_bytes + snap.owned_texture_bytes;
-        engine->frame_capture_peak_gpu_bytes =
-            std::max(engine->frame_capture_peak_gpu_bytes, total_owned);
-        const std::uint64_t staging_bytes =
-            engine->webgpu_dispatch.counters != nullptr
-                ? (engine->webgpu_dispatch.counters->current.buffer_upload_bytes +
-                   engine->webgpu_dispatch.counters->current.texture_upload_bytes)
-                : 0ULL;
-        progpu::profiler::frame_memory_budget_record mem{};
-        (void)progpu::profiler::evaluate_memory_budget(
-            policy,
-            snap.owned_buffer_bytes,
-            snap.owned_texture_bytes,
-            staging_bytes,
-            engine->frame_capture_peak_gpu_bytes,
-            snap.owned_buffer_count,
-            snap.owned_texture_count,
-            0ULL,
-            od_stats,
-            1.0f,
-            mem);
-
-        progpu::profiler::frame_graph_capture draft{};
-        draft.frame_index = engine->webgpu_dispatch.counters != nullptr
-            ? (engine->webgpu_dispatch.counters->frames + 1ULL)
-            : header.generation;
-        draft.viewport_width = target.width;
-        draft.viewport_height = target.height;
-        draft.dpi_scale = target.dpi_scale;
-        draft.target_format = static_cast<std::uint32_t>(engine->target_format);
-        draft.flags = progpu::profiler::kCaptureFlagHasCommandStream;
-        if (!od_grid.empty()) {
-            draft.flags |= progpu::profiler::kCaptureFlagHasOverdraw;
-        }
-        if (engine->frame_capture_options.text_proof_digest != 0ULL &&
-            engine->frame_capture_options.geometry_proof_digest != 0ULL) {
-            draft.flags |= progpu::profiler::kCaptureFlagHasFormalAttestation;
-        }
-        draft.passes = engine->frame_capture_active_passes;
-        draft.memory_budget = mem;
-        const auto* raw_stream = static_cast<const std::uint8_t*>(stream);
-        draft.command_stream.assign(raw_stream, raw_stream + stream_size);
-        draft.overdraw_width = od_w;
-        draft.overdraw_height = od_h;
-        draft.overdraw_grid = std::move(od_grid);
-        draft.trailer.text_proof_digest = engine->frame_capture_options.text_proof_digest;
-        draft.trailer.geometry_proof_digest = engine->frame_capture_options.geometry_proof_digest;
-        draft.trailer.gate_flags = 0U;
-        if (mem.is_within_budget()) {
-            draft.trailer.gate_flags |= progpu::profiler::kReplayGateFlagMemoryBudgetPassed;
-        }
-        if (draft.trailer.text_proof_digest != 0ULL) {
-            draft.trailer.gate_flags |= progpu::profiler::kReplayGateFlagTextProofAttested;
-        }
-        if (draft.trailer.geometry_proof_digest != 0ULL) {
-            draft.trailer.gate_flags |= progpu::profiler::kReplayGateFlagGeometryProofAttested;
-        }
-        if (progpu::profiler::encode_pgfc(draft, engine->frame_capture_last_bytes) &&
-            progpu::profiler::decode_pgfc(
-                engine->frame_capture_last_bytes.data(),
-                engine->frame_capture_last_bytes.size(),
-                engine->frame_capture_last)) {
-            engine->frame_capture_has_result = true;
-        }
-    }
-    return render_status;
+    return execute_render_with_optional_frame_capture(
+        engine,
+        target,
+        stream,
+        stream_size,
+        [&]() noexcept {
+            return progpu::native::execution::render_scene(engine, &target, frame_metrics);
+        });
 }
 
 progpu_native_status progpu_native_engine_render_scene_bands_borrowed(
@@ -1223,6 +1832,20 @@ progpu_native_status progpu_native_engine_render_scene_bands_borrowed(
                 "A multi-band scene descriptor is invalid or out of bounds.");
         }
     }
+    struct band_capture_guard final {
+        progpu_native_engine* eng;
+        bool prev;
+        explicit band_capture_guard(progpu_native_engine* e) noexcept
+            : eng(e), prev(e->frame_capture_in_bands) {
+            e->frame_capture_in_bands = true;
+            e->frame_capture_has_result = false;
+            e->frame_capture_last_bytes.clear();
+            e->frame_capture_last = {};
+        }
+        ~band_capture_guard() noexcept {
+            eng->frame_capture_in_bands = prev;
+        }
+    } band_guard(engine);
     progpu_native_scene_metrics total_scene{};
     total_scene.struct_size = sizeof(progpu_native_scene_metrics);
     progpu_native_scene_frame_metrics total_frame{};
@@ -1717,6 +2340,8 @@ progpu_native_status progpu_native_engine_submit_scene_stream(
     progpu_native_scene_header header{};
     std::memcpy(&header, stream, sizeof(header));
     engine->begin_semantic_image_frame();
+    const void* capture_stream_ptr = stream;
+    std::size_t capture_stream_size = stream_size;
     if (header.flags == PROGPU_NATIVE_SCENE_FLAG_GROUP_DELTA) {
         // A frame of groups: the delta changes the tree, and the tree is drawn
         // as the scene it flattens to. An unchanged tree keeps its stream, which
@@ -1736,9 +2361,22 @@ progpu_native_status progpu_native_engine_submit_scene_stream(
         // WebGPU procedures of the engine are those of its dispatch (a provider
         // resolves them at run time).
         const progpu::native::webgpu::dispatch_scope dispatch_scope(&engine->webgpu_dispatch);
-        const progpu_native_status rendered = progpu::native::execution::render_group_tree(engine, target,
-            header.scene_id, header.generation, delta_metrics.record_count != 0U, scene_metrics, frame_metrics,
-            drawn);
+        const progpu_native_status rendered = execute_render_with_optional_frame_capture(
+            engine,
+            target,
+            stream,
+            stream_size,
+            [&]() noexcept {
+                return progpu::native::execution::render_group_tree(
+                    engine,
+                    target,
+                    header.scene_id,
+                    header.generation,
+                    delta_metrics.record_count != 0U,
+                    scene_metrics,
+                    frame_metrics,
+                    drawn);
+            });
         if (rendered != PROGPU_NATIVE_STATUS_SUCCESS || drawn) {
             // The flattened stream no longer follows the tree.
             engine->group_streams.erase(header.scene_id);
@@ -1756,6 +2394,8 @@ progpu_native_status progpu_native_engine_submit_scene_stream(
             if (updated != PROGPU_NATIVE_STATUS_SUCCESS) {
                 return updated;
             }
+            capture_stream_ptr = flattened.data();
+            capture_stream_size = flattened.size();
         } catch (const std::bad_alloc&) {
             return engine->fail(PROGPU_NATIVE_STATUS_OUT_OF_MEMORY, "The groups could not be flattened.");
         }
@@ -1770,7 +2410,14 @@ progpu_native_status progpu_native_engine_submit_scene_stream(
     std::memcpy(&target, frame, std::min<std::size_t>(frame->struct_size, sizeof(target)));
     target.scene_id = header.scene_id;
     target.generation = header.generation;
-    return progpu::native::execution::render_scene(engine, &target, frame_metrics);
+    return execute_render_with_optional_frame_capture(
+        engine,
+        target,
+        capture_stream_ptr,
+        capture_stream_size,
+        [&]() noexcept {
+            return progpu::native::execution::render_scene(engine, &target, frame_metrics);
+        });
 }
 
 progpu_native_status progpu_native_engine_get_last_submission(
@@ -2446,13 +3093,7 @@ progpu_native_status progpu_native_engine_set_frame_capture_options(
             PROGPU_NATIVE_STATUS_WRONG_THREAD,
             "Frame capture configuration is owner-thread affine.");
     }
-    progpu::profiler::frame_memory_budget_policy policy{};
-    policy.max_gpu_bytes = options->max_gpu_bytes;
-    policy.max_staging_bytes = options->max_staging_bytes;
-    policy.suspend_target_bytes = options->suspend_target_bytes;
-    policy.max_frame_gpu_duration_ns = options->max_frame_gpu_duration_ns;
-    policy.max_overdraw_depth = options->max_overdraw_depth;
-    policy.max_mean_overdraw_milli = options->max_mean_overdraw_milli;
+    const auto policy = frame_capture_policy_from_options(*options);
     if (!policy.is_valid()) {
         return engine->fail(
             PROGPU_NATIVE_STATUS_INVALID_ARGUMENT,
@@ -2465,58 +3106,22 @@ progpu_native_status progpu_native_engine_set_frame_capture_options(
         (options->flags & PROGPU_NATIVE_FRAME_CAPTURE_OPT_ENABLE) != 0U;
     const std::uint32_t requested_passes =
         options->max_profiled_passes == 0U ? 256U : options->max_profiled_passes;
-    engine->frame_capture_max_passes =
-        std::clamp(requested_passes, 1U, progpu::profiler::kPgfcMaxPasses);
-
     const bool want_timestamps = engine->frame_capture_enabled &&
         (options->flags & PROGPU_NATIVE_FRAME_CAPTURE_OPT_TIMESTAMPS) != 0U;
-    if (!want_timestamps) {
+    const std::uint32_t pass_cap = want_timestamps
+        ? progpu::profiler::kPgfcMaxTimestampedPasses
+        : progpu::profiler::kPgfcMaxPasses;
+    engine->frame_capture_max_passes = std::clamp(requested_passes, 1U, pass_cap);
+
+    if (!engine->frame_capture_enabled) {
         const progpu::native::webgpu::dispatch_scope dispatch_scope(&engine->webgpu_dispatch);
         engine->release_frame_capture_resources();
-    } else if (!engine->device_lost && engine->device != nullptr &&
-               engine->frame_capture_query_set == nullptr) {
-        const progpu::native::webgpu::dispatch_scope dispatch_scope(&engine->webgpu_dispatch);
-        WGPUQuerySetDescriptor qd{};
-        qd.label = progpu::native::webgpu::string_view("ProGPU FrameProfiler TimestampQuerySet");
-        qd.type = WGPUQueryType_Timestamp;
-        qd.count = engine->frame_capture_max_passes * 2U;
-        WGPUQuerySet qs = progpu::native::webgpu::counted::device_create_query_set_opt(
-            engine->device, &qd);
-        if (qs != nullptr) {
-            const std::uint64_t byte_size = static_cast<std::uint64_t>(qd.count) * 8ULL;
-            WGPUBufferDescriptor resolve_desc{};
-            resolve_desc.label =
-                progpu::native::webgpu::string_view("ProGPU FrameProfiler TimestampResolve");
-            resolve_desc.size = byte_size;
-            resolve_desc.usage = WGPUBufferUsage_QueryResolve | WGPUBufferUsage_CopySrc;
-            resolve_desc.mappedAtCreation = 0U;
-            WGPUBuffer resolve_buf = wgpuDeviceCreateBuffer(engine->device, &resolve_desc);
-
-            WGPUBufferDescriptor readback_desc{};
-            readback_desc.label =
-                progpu::native::webgpu::string_view("ProGPU FrameProfiler TimestampReadback");
-            readback_desc.size = byte_size;
-            readback_desc.usage = WGPUBufferUsage_CopyDst | WGPUBufferUsage_MapRead;
-            readback_desc.mappedAtCreation = 0U;
-            WGPUBuffer readback_buf = wgpuDeviceCreateBuffer(engine->device, &readback_desc);
-
-            if (resolve_buf != nullptr && readback_buf != nullptr) {
-                engine->frame_capture_query_set = qs;
-                engine->frame_capture_timestamp_resolve_buffer = resolve_buf;
-                engine->frame_capture_timestamp_readback_buffer = readback_buf;
-            } else {
-                progpu::native::webgpu::counted::query_set_destroy_opt(qs);
-                progpu::native::webgpu::counted::query_set_release_opt(qs);
-                if (resolve_buf != nullptr) {
-                    wgpuBufferDestroy(resolve_buf);
-                    wgpuBufferRelease(resolve_buf);
-                }
-                if (readback_buf != nullptr) {
-                    wgpuBufferDestroy(readback_buf);
-                    wgpuBufferRelease(readback_buf);
-                }
-            }
-        }
+        std::vector<progpu::profiler::frame_pass_record>().swap(engine->frame_capture_active_passes);
+        std::vector<std::uint8_t>().swap(engine->frame_capture_last_bytes);
+        engine->frame_capture_last = {};
+        engine->frame_capture_has_result = false;
+    } else {
+        ensure_frame_capture_timestamp_resources(*engine);
     }
 
     engine->last_error.clear();
@@ -2539,30 +3144,10 @@ progpu_native_status progpu_native_engine_get_frame_capture_summary(
     if (!engine->frame_capture_has_result) {
         return PROGPU_NATIVE_STATUS_SUCCESS;
     }
-
-    const auto& cap = engine->frame_capture_last;
-    const auto od = cap.overdraw_stats();
-    summary->flags = cap.flags;
-    summary->frame_index = cap.frame_index;
-    summary->viewport_width = cap.viewport_width;
-    summary->viewport_height = cap.viewport_height;
-    summary->pass_count = static_cast<std::uint32_t>(cap.passes.size());
-    summary->budget_flags = cap.memory_budget.budget_flags;
-    summary->utilization_bps = cap.memory_budget.utilization_bps;
-    summary->max_overdraw = od.max_overdraw;
-    summary->mean_overdraw_milli = od.mean_overdraw_milli;
-    summary->gate_flags = cap.trailer.gate_flags;
-    summary->total_gpu_duration_ns = cap.total_gpu_duration_ns();
-    summary->total_cpu_encode_ns = cap.total_cpu_encode_ns();
-    summary->owned_gpu_bytes = cap.memory_budget.total_owned_gpu_bytes();
-    summary->archive_byte_size = static_cast<std::uint64_t>(engine->frame_capture_last_bytes.size());
-    summary->command_stream_hash = cap.trailer.command_stream_hash;
-    summary->pass_graph_hash = cap.trailer.pass_graph_hash;
-    summary->overdraw_hash = cap.trailer.overdraw_hash;
-    summary->framebuffer_hash = cap.trailer.framebuffer_hash;
-    summary->text_proof_digest = cap.trailer.text_proof_digest;
-    summary->geometry_proof_digest = cap.trailer.geometry_proof_digest;
-    summary->archive_checksum = cap.trailer.archive_checksum;
+    populate_frame_capture_summary(
+        engine->frame_capture_last,
+        engine->frame_capture_last_bytes.size(),
+        *summary);
     return PROGPU_NATIVE_STATUS_SUCCESS;
 }
 
@@ -2605,30 +3190,266 @@ progpu_native_status progpu_native_engine_verify_frame_capture_replay(
     if (!engine->is_owner_thread()) {
         return PROGPU_NATIVE_STATUS_WRONG_THREAD;
     }
-    progpu::profiler::frame_graph_capture baseline{};
-    if (!progpu::profiler::decode_pgfc(baseline_pgfc, baseline_pgfc_size, baseline)) {
+    try {
+        progpu::profiler::frame_graph_capture baseline{};
+        if (!progpu::profiler::decode_pgfc(baseline_pgfc, baseline_pgfc_size, baseline)) {
+            return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+        }
+        const auto policy = frame_capture_policy_from_options(engine->frame_capture_options);
+        const bool require_formal = require_formal_attestation != 0U ||
+            (engine->frame_capture_options.flags & PROGPU_NATIVE_FRAME_CAPTURE_OPT_REQUIRE_FORMAL) != 0U;
+        const auto report = progpu::profiler::verify_deterministic_replay(
+            baseline,
+            engine->frame_capture_last,
+            policy,
+            require_formal);
+        if (out_gate_flags != nullptr) {
+            *out_gate_flags = report.gate_flags;
+        }
+        if (out_budget_violations != nullptr) {
+            *out_budget_violations = report.budget_violations;
+        }
+        return report.passed ? PROGPU_NATIVE_STATUS_SUCCESS : PROGPU_NATIVE_STATUS_INTERNAL_ERROR;
+    } catch (const std::bad_alloc&) {
+        return PROGPU_NATIVE_STATUS_OUT_OF_MEMORY;
+    } catch (...) {
+        return PROGPU_NATIVE_STATUS_INTERNAL_ERROR;
+    }
+}
+
+progpu_native_status progpu_native_engine_replay_frame_capture(
+    progpu_native_engine* engine,
+    const progpu_native_scene_frame* frame,
+    const uint8_t* baseline_pgfc,
+    size_t baseline_pgfc_size,
+    uint32_t require_formal_attestation,
+    uint32_t* out_gate_flags,
+    uint32_t* out_budget_violations,
+    progpu_native_frame_capture_summary* out_replay_summary) {
+    const progpu_native_status status = require_gpu_engine(engine);
+    if (status != PROGPU_NATIVE_STATUS_SUCCESS) {
+        return status;
+    }
+    if (frame == nullptr ||
+        frame->struct_size < offsetof(progpu_native_scene_frame, generation) + sizeof(frame->generation) ||
+        baseline_pgfc == nullptr ||
+        baseline_pgfc_size == 0U ||
+        (out_replay_summary != nullptr &&
+         out_replay_summary->struct_size < sizeof(progpu_native_frame_capture_summary))) {
+        return engine->fail(
+            PROGPU_NATIVE_STATUS_INVALID_ARGUMENT,
+            "Replay frame capture requires valid frame, baseline PGFC archive, and summary size.");
+    }
+
+    try {
+        progpu::profiler::frame_graph_capture baseline{};
+        if (!progpu::profiler::decode_pgfc(baseline_pgfc, baseline_pgfc_size, baseline) ||
+            baseline.command_stream.empty()) {
+            return engine->fail(
+                PROGPU_NATIVE_STATUS_INVALID_ARGUMENT,
+                "Baseline PGFC archive is invalid or lacks an embedded PGS1 command stream.");
+        }
+
+        const auto saved_options = engine->frame_capture_options;
+        const bool saved_enabled = engine->frame_capture_enabled;
+        const std::uint32_t saved_max_passes = engine->frame_capture_max_passes;
+        const bool saved_has_result = engine->frame_capture_has_result;
+        auto saved_last = engine->frame_capture_last;
+        auto saved_last_bytes = engine->frame_capture_last_bytes;
+
+        progpu_native_frame_capture_options replay_options = saved_options;
+        replay_options.struct_size = sizeof(progpu_native_frame_capture_options);
+        replay_options.flags |= PROGPU_NATIVE_FRAME_CAPTURE_OPT_ENABLE;
+        if ((baseline.flags & progpu::profiler::kCaptureFlagHasOverdraw) != 0U) {
+            replay_options.flags |= PROGPU_NATIVE_FRAME_CAPTURE_OPT_OVERDRAW;
+        }
+        if ((baseline.flags & progpu::profiler::kCaptureFlagHasTimestamps) != 0U) {
+            replay_options.flags |= PROGPU_NATIVE_FRAME_CAPTURE_OPT_TIMESTAMPS;
+        }
+
+        engine->frame_capture_options = replay_options;
+        engine->frame_capture_enabled = true;
+        engine->frame_capture_max_passes = std::clamp(
+            replay_options.max_profiled_passes == 0U ? 256U : replay_options.max_profiled_passes,
+            1U,
+            progpu::profiler::kPgfcMaxTimestampedPasses);
+
+        progpu_native_scene_frame replay_frame{};
+        std::memcpy(&replay_frame, frame, std::min<std::size_t>(frame->struct_size, sizeof(replay_frame)));
+        replay_frame.struct_size = sizeof(replay_frame);
+        if (replay_frame.width == 0U) {
+            replay_frame.width = baseline.viewport_width;
+        }
+        if (replay_frame.height == 0U) {
+            replay_frame.height = baseline.viewport_height;
+        }
+        if (!std::isfinite(replay_frame.dpi_scale) || replay_frame.dpi_scale <= 0.0f) {
+            replay_frame.dpi_scale = baseline.dpi_scale;
+        }
+
+        const progpu_native_status render_status = progpu_native_engine_render_scene_borrowed(
+            engine,
+            &replay_frame,
+            baseline.command_stream.data(),
+            baseline.command_stream.size(),
+            nullptr,
+            nullptr);
+
+        // Always restore the caller's capture configuration (releasing any temporary
+        // timestamp resources if timestamps were not previously active).
+        engine->frame_capture_options = saved_options;
+        engine->frame_capture_enabled = saved_enabled;
+        engine->frame_capture_max_passes = saved_max_passes;
+        ensure_frame_capture_timestamp_resources(*engine);
+
+        if (render_status != PROGPU_NATIVE_STATUS_SUCCESS || !engine->frame_capture_has_result) {
+            engine->frame_capture_has_result = saved_has_result;
+            engine->frame_capture_last = std::move(saved_last);
+            engine->frame_capture_last_bytes = std::move(saved_last_bytes);
+            return render_status != PROGPU_NATIVE_STATUS_SUCCESS
+                ? render_status
+                : engine->fail(
+                    PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+                    "Replay frame capture did not produce a valid PGFC archive.");
+        }
+
+        if (out_replay_summary != nullptr) {
+            populate_frame_capture_summary(
+                engine->frame_capture_last,
+                engine->frame_capture_last_bytes.size(),
+                *out_replay_summary);
+        }
+
+        const auto policy = frame_capture_policy_from_options(saved_options);
+        const bool require_formal = require_formal_attestation != 0U ||
+            (saved_options.flags & PROGPU_NATIVE_FRAME_CAPTURE_OPT_REQUIRE_FORMAL) != 0U;
+        const auto report = progpu::profiler::verify_deterministic_replay(
+            baseline,
+            engine->frame_capture_last,
+            policy,
+            require_formal);
+        if (out_gate_flags != nullptr) {
+            *out_gate_flags = report.gate_flags;
+        }
+        if (out_budget_violations != nullptr) {
+            *out_budget_violations = report.budget_violations;
+        }
+        if (!report.passed) {
+            return engine->fail(
+                PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+                report.failure_summary.empty()
+                    ? "Deterministic replay gate failed."
+                    : report.failure_summary.c_str());
+        }
+        engine->last_error.clear();
+        return PROGPU_NATIVE_STATUS_SUCCESS;
+    } catch (const std::bad_alloc&) {
+        return engine->fail(
+            PROGPU_NATIVE_STATUS_OUT_OF_MEMORY,
+            "Out of memory during deterministic frame capture replay.");
+    } catch (...) {
+        return engine->fail(
+            PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+            "Deterministic frame capture replay failed unexpectedly.");
+    }
+}
+
+progpu_native_status progpu_native_engine_export_frame_capture_chrome_trace(
+    const progpu_native_engine* engine,
+    uint8_t* destination,
+    size_t destination_capacity,
+    size_t* written_bytes) {
+    if (engine == nullptr || written_bytes == nullptr) {
         return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
     }
-    progpu::profiler::frame_memory_budget_policy policy{};
-    policy.max_gpu_bytes = engine->frame_capture_options.max_gpu_bytes;
-    policy.max_staging_bytes = engine->frame_capture_options.max_staging_bytes;
-    policy.suspend_target_bytes = engine->frame_capture_options.suspend_target_bytes;
-    policy.max_frame_gpu_duration_ns = engine->frame_capture_options.max_frame_gpu_duration_ns;
-    policy.max_overdraw_depth = engine->frame_capture_options.max_overdraw_depth;
-    policy.max_mean_overdraw_milli = engine->frame_capture_options.max_mean_overdraw_milli;
+    if (!engine->is_owner_thread()) {
+        return PROGPU_NATIVE_STATUS_WRONG_THREAD;
+    }
+    if (!engine->frame_capture_has_result) {
+        *written_bytes = 0U;
+        return PROGPU_NATIVE_STATUS_SUCCESS;
+    }
+    try {
+        const std::string json =
+            progpu::profiler::export_chrome_trace_json(engine->frame_capture_last);
+        *written_bytes = json.size();
+        if (destination == nullptr || json.empty()) {
+            return PROGPU_NATIVE_STATUS_SUCCESS;
+        }
+        if (destination_capacity < json.size()) {
+            return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+        }
+        std::memcpy(destination, json.data(), json.size());
+        return PROGPU_NATIVE_STATUS_SUCCESS;
+    } catch (const std::bad_alloc&) {
+        return PROGPU_NATIVE_STATUS_OUT_OF_MEMORY;
+    } catch (...) {
+        return PROGPU_NATIVE_STATUS_INTERNAL_ERROR;
+    }
+}
 
-    const auto report = progpu::profiler::verify_deterministic_replay(
-        baseline,
-        engine->frame_capture_last,
-        policy,
-        require_formal_attestation != 0U);
-    if (out_gate_flags != nullptr) {
-        *out_gate_flags = report.gate_flags;
+progpu_native_status progpu_native_engine_export_frame_capture_overdraw_rgba8(
+    const progpu_native_engine* engine,
+    uint8_t* destination,
+    size_t destination_capacity,
+    uint32_t* out_width,
+    uint32_t* out_height,
+    size_t* written_bytes) {
+    if (engine == nullptr || written_bytes == nullptr) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
     }
-    if (out_budget_violations != nullptr) {
-        *out_budget_violations = report.budget_violations;
+    if (!engine->is_owner_thread()) {
+        return PROGPU_NATIVE_STATUS_WRONG_THREAD;
     }
-    return report.passed ? PROGPU_NATIVE_STATUS_SUCCESS : PROGPU_NATIVE_STATUS_INTERNAL_ERROR;
+    if (!engine->frame_capture_has_result || engine->frame_capture_last.overdraw_grid.empty()) {
+        if (out_width != nullptr) {
+            *out_width = 0U;
+        }
+        if (out_height != nullptr) {
+            *out_height = 0U;
+        }
+        *written_bytes = 0U;
+        return PROGPU_NATIVE_STATUS_SUCCESS;
+    }
+    const auto& cap = engine->frame_capture_last;
+    const std::uint64_t pixels =
+        static_cast<std::uint64_t>(cap.overdraw_width) *
+        static_cast<std::uint64_t>(cap.overdraw_height);
+    if (pixels != cap.overdraw_grid.size() ||
+        pixels > (std::numeric_limits<std::size_t>::max() / 4U)) {
+        return PROGPU_NATIVE_STATUS_INTERNAL_ERROR;
+    }
+    const std::size_t required = static_cast<std::size_t>(pixels) * 4U;
+    if (out_width != nullptr) {
+        *out_width = cap.overdraw_width;
+    }
+    if (out_height != nullptr) {
+        *out_height = cap.overdraw_height;
+    }
+    *written_bytes = required;
+    if (destination == nullptr || required == 0U) {
+        return PROGPU_NATIVE_STATUS_SUCCESS;
+    }
+    if (destination_capacity < required) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    try {
+        const std::vector<std::uint8_t> rgba8 =
+            progpu::profiler::colorize_overdraw_grid_rgba8(
+                cap.overdraw_width,
+                cap.overdraw_height,
+                cap.overdraw_grid.data(),
+                cap.overdraw_grid.size());
+        if (rgba8.size() != required) {
+            return PROGPU_NATIVE_STATUS_INTERNAL_ERROR;
+        }
+        std::memcpy(destination, rgba8.data(), required);
+        return PROGPU_NATIVE_STATUS_SUCCESS;
+    } catch (const std::bad_alloc&) {
+        return PROGPU_NATIVE_STATUS_OUT_OF_MEMORY;
+    } catch (...) {
+        return PROGPU_NATIVE_STATUS_INTERNAL_ERROR;
+    }
 }
 
 } // extern "C"

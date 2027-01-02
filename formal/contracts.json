@@ -25531,6 +25531,24 @@
       "file": "src/ProGPU.Rust/src/native_scene.rs",
       "pattern": "pub mod frame_profiler;",
       "law": "ProGpuLean.Src.ProGPURust.Root.Files.shaders_and_native_scene_frame_overdraw_exports_sound"
+    },
+    {
+      "id": "bindings.rust.progpu_native_sys.frame_capture_ffi_abi",
+      "file": "bindings/rust/progpu-native-sys/src/gaming.rs",
+      "pattern": "progpu_native_engine_export_frame_capture_overdraw_rgba8",
+      "law": "ProGpuLean.Api.RustBindingsApi.rust_frame_capture_ffi_abi_parity"
+    },
+    {
+      "id": "bindings.rust.progpu_native.frame_capture_wrappers",
+      "file": "bindings/rust/progpu-native/src/gaming.rs",
+      "pattern": "pub unsafe fn export_frame_capture_overdraw_rgba8",
+      "law": "ProGpuLean.Api.RustBindingsApi.rust_frame_capture_ffi_abi_parity"
+    },
+    {
+      "id": "bindings.rust.progpu_native.frame_capture_reexports",
+      "file": "bindings/rust/progpu-native/src/lib.rs",
+      "pattern": "export_frame_capture_overdraw_rgba8",
+      "law": "ProGpuLean.Api.RustBindingsApi.rust_frame_capture_ffi_abi_parity"
     }
   ]
 }

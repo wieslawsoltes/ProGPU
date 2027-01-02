@@ -28,6 +28,11 @@ pub const PGFC_MEMORY_RECORD_SIZE: usize = 80;
 pub const PGFC_TRAILER_SIZE: usize = 64;
 /// Maximum number of passes admitted in one `PGFC` archive.
 pub const PGFC_MAX_PASSES: u32 = 4096;
+/// Maximum number of passes with hardware WebGPU timestamp pairs in a single `QuerySet`
+/// (WebGPU spec §11.1 caps `QUERY_SET_MAX_QUERIES` at `4096` queries = `2048` pairs).
+pub const PGFC_MAX_TIMESTAMPED_PASSES: u32 = 2048;
+/// Maximum hardware WebGPU timestamp query slots (`2 * PGFC_MAX_TIMESTAMPED_PASSES = 4096`).
+pub const PGFC_MAX_TIMESTAMP_QUERIES: u32 = PGFC_MAX_TIMESTAMPED_PASSES * 2;
 /// Maximum UTF-8 pass label table byte size.
 pub const PGFC_MAX_LABEL_BYTES: u32 = 1024 * 1024;
 /// Maximum embedded batched command stream byte size.
@@ -38,6 +43,8 @@ pub const PGFC_MAX_OVERDRAW_PIXELS: u32 = 64 * 1024 * 1024;
 pub const PGFC_NO_PARENT_PASS: u32 = u32::MAX;
 /// Sentinel indicating a pass without hardware timestamp query slots.
 pub const PGFC_NO_TIMESTAMP_SLOT: u32 = u32::MAX;
+/// Overdraw box flag bit (`1 << 1`): skips accumulating the box when set.
+pub const OVERDRAW_BOX_FLAG_DISABLED: u32 = 2;
 
 /// FNV-1a 64-bit offset basis shared across C#, Rust, C++, and Python CI gates.
 pub const FNV1A_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
@@ -76,7 +83,7 @@ pub const REPLAY_GATE_FLAG_MEMORY_BUDGET_PASSED: u32 = 1 << 3;
 pub const REPLAY_GATE_FLAG_TEXT_PROOF_ATTESTED: u32 = 1 << 4;
 /// Replay gate flag: Lean 4 geometry-stack proof digest attested and unchanged.
 pub const REPLAY_GATE_FLAG_GEOMETRY_PROOF_ATTESTED: u32 = 1 << 5;
-/// Replay gate flag: framebuffer pixel hash matched (or absent on topology-only replay).
+/// Replay gate flag: framebuffer pixel hash matched (or absent on baseline).
 pub const REPLAY_GATE_FLAG_FRAMEBUFFER_MATCHED: u32 = 1 << 6;
 
 /// Canonical six-tier overdraw heatmap palette matching `OverdrawColorFilter.wgsl`
@@ -175,6 +182,18 @@ pub enum FrameCaptureError {
     /// Budget policy failed validation (`suspend_target_bytes > max_gpu_bytes`).
     #[error("invalid memory budget policy")]
     InvalidBudgetPolicy,
+    /// Header or memory budget floating-point metadata (`dpi_scale` or `timestamp_period_ns`) is non-finite or non-positive.
+    #[error("invalid PGFC float metadata")]
+    InvalidMetadata,
+    /// Alignment padding or reserved bytes are non-zero (non-canonical wire encoding).
+    #[error("PGFC alignment padding or reserved field is non-zero")]
+    NonCanonicalPadding,
+    /// Pass index sequence or parent pass DAG links are invalid or cyclic.
+    #[error("invalid PGFC pass index or parent DAG link")]
+    InvalidPassTopology,
+    /// Input `PGS1` native scene command stream failed envelope validation.
+    #[error("malformed PGS1 scene command stream")]
+    InvalidCommandStream,
 }
 
 /// One profiled pass record stored inside a `PGFC` v1 frame graph (64-byte wire record + UTF-8 label).
@@ -295,7 +314,7 @@ pub struct FrameOverdrawBox {
     pub weight: u32,
     /// Owning frame-graph pass index.
     pub pass_index: u32,
-    /// Active/diagnostic flags (`1` = active).
+    /// Active/diagnostic flags (`0` or `1` = active; bit 1 (`OVERDRAW_BOX_FLAG_DISABLED = 2`) skips the box).
     pub flags: u32,
     /// Reserved alignment padding (`0`).
     pub reserved: u32,
@@ -325,18 +344,47 @@ const _: () = assert!(size_of::<FrameOverdrawParams>() == 112);
 pub struct FrameOverdrawSummaryRaw {
     /// Number of pixels with overlap depth `>= 1`.
     pub covered_pixels: u32,
-    /// Sum of saturated overlap depths across covered pixels.
+    /// Low 32 bits of the sum of saturated overlap depths across covered pixels.
     pub total_overdraw: u32,
     /// Peak per-pixel overdraw depth (`0..=255`).
     pub max_overdraw: u32,
-    /// Reserved alignment field.
-    pub reserved: u32,
+    /// High 32 bits carry accumulator for `total_overdraw` (exact 64-bit GPU sum).
+    pub total_overdraw_hi: u32,
     /// Histogram pixel counts for depths `[0, 1, 2, 3, 4, 5, 6+]`.
     pub buckets: [u32; 7],
     /// Trailing alignment padding to 48 bytes.
     pub tail_pad: u32,
 }
 const _: () = assert!(size_of::<FrameOverdrawSummaryRaw>() == 48);
+
+impl FrameOverdrawSummaryRaw {
+    /// Reconstructs the exact 64-bit sum of saturated overdraw counts from `(total_overdraw_hi, total_overdraw)`.
+    #[must_use]
+    pub const fn total_overdraw_u64(self) -> u64 {
+        ((self.total_overdraw_hi as u64) << 32) | (self.total_overdraw as u64)
+    }
+
+    /// Converts the raw GPU atomic summary into [`OverdrawHeatmapStats`] for `(width, height)`.
+    #[must_use]
+    pub fn into_stats(self, width: u32, height: u32) -> OverdrawHeatmapStats {
+        let total = self.total_overdraw_u64();
+        let mean_overdraw_milli = if self.covered_pixels == 0 {
+            0
+        } else {
+            ((total.saturating_mul(1000)) / u64::from(self.covered_pixels)).min(u64::from(u32::MAX))
+                as u32
+        };
+        OverdrawHeatmapStats {
+            width,
+            height,
+            covered_pixels: self.covered_pixels,
+            total_overdraw: total,
+            max_overdraw: self.max_overdraw,
+            mean_overdraw_milli,
+            buckets: self.buckets,
+        }
+    }
+}
 
 /// Summarized overdraw heatmap metrics for diagnostics and CI gating.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -522,17 +570,18 @@ pub fn compute_overdraw_hash(width: u32, height: u32, grid: &[u8]) -> u64 {
 }
 
 /// Allocates a disjoint WebGPU timestamp query slot pair `(2 * pass_index, 2 * pass_index + 1)`
-/// strictly below `2 * max_passes`.
+/// strictly below `2 * max_passes <= 4096` (WebGPU `QUERY_SET_MAX_QUERIES`).
 #[must_use]
 pub const fn try_allocate_timestamp_pair(pass_index: u32, max_passes: u32) -> Option<(u32, u32)> {
-    if pass_index >= max_passes || max_passes > PGFC_MAX_PASSES {
+    if pass_index >= max_passes || max_passes > PGFC_MAX_TIMESTAMPED_PASSES {
         return None;
     }
     let begin = pass_index * 2;
     Some((begin, begin + 1))
 }
 
-/// Converts a pair of WebGPU hardware timestamp ticks into nanoseconds using saturating arithmetic.
+/// Converts a pair of WebGPU hardware timestamp ticks into nanoseconds using monotone
+/// saturating floor arithmetic matching C#, C++, and the Lean 4 formal model.
 #[must_use]
 pub fn compute_timestamp_duration_ns(
     begin_ticks: u64,
@@ -543,14 +592,19 @@ pub fn compute_timestamp_duration_ns(
         return 0;
     }
     let delta = end_ticks - begin_ticks;
+    if timestamp_period_ns == 1.0 {
+        return delta;
+    }
     let scaled = (delta as f64) * f64::from(timestamp_period_ns);
     if !scaled.is_finite() || scaled <= 0.0 {
         return 0;
     }
-    if scaled >= u64::MAX as f64 {
+    // 2^64 is exact in IEEE-754 f64; clamp strictly below 2^64 before u64 cast.
+    const TWO_POW_64: f64 = 18_446_744_073_709_551_616.0;
+    if scaled >= TWO_POW_64 {
         u64::MAX
     } else {
-        scaled.round() as u64
+        scaled.floor() as u64
     }
 }
 
@@ -635,6 +689,11 @@ pub fn evaluate_memory_budget(
     } else {
         0
     };
+    let clean_period = if timestamp_period_ns.is_finite() && timestamp_period_ns > 0.0 {
+        timestamp_period_ns
+    } else {
+        1.0
+    };
     Ok(FrameMemoryBudgetRecord {
         max_gpu_bytes: policy.max_gpu_bytes,
         max_staging_bytes: policy.max_staging_bytes,
@@ -647,7 +706,7 @@ pub fn evaluate_memory_budget(
         owned_texture_count,
         budget_flags,
         utilization_bps,
-        timestamp_period_ns,
+        timestamp_period_ns: clean_period,
     })
 }
 
@@ -680,7 +739,11 @@ pub fn rasterize_overdraw_grid(
     }
     let mut grid = vec![0u8; pixel_count as usize];
     for item in boxes {
-        if item.weight == 0 || item.min_x >= item.max_x || item.min_y >= item.max_y {
+        if (item.flags & OVERDRAW_BOX_FLAG_DISABLED) != 0
+            || item.weight == 0
+            || item.min_x >= item.max_x
+            || item.min_y >= item.max_y
+        {
             continue;
         }
         let x0 = item.min_x.min(width);
@@ -719,17 +782,17 @@ pub fn summarize_overdraw_grid(width: u32, height: u32, grid: &[u8]) -> Overdraw
     let mut buckets = [0u32; 7];
     for &c in &grid[..expected] {
         let b = (c as usize).min(6);
-        buckets[b] += 1;
+        buckets[b] = buckets[b].saturating_add(1);
         if c > 0 {
-            covered += 1;
-            total += u64::from(c);
+            covered = covered.saturating_add(1);
+            total = total.saturating_add(u64::from(c));
             max_depth = max_depth.max(u32::from(c));
         }
     }
     let mean_overdraw_milli = if covered == 0 {
         0
     } else {
-        ((total * 1000) / u64::from(covered)).min(u64::from(u32::MAX)) as u32
+        (total.saturating_mul(1000) / u64::from(covered)).min(u64::from(u32::MAX)) as u32
     };
     OverdrawHeatmapStats {
         width,
@@ -742,7 +805,21 @@ pub fn summarize_overdraw_grid(width: u32, height: u32, grid: &[u8]) -> Overdraw
     }
 }
 
+fn sanitize_unit_channel(v: f32) -> f32 {
+    if v.is_finite() {
+        v.clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+fn quantize_unit_channel(v: f32) -> u8 {
+    (f64::from(sanitize_unit_channel(v)) * 255.0 + 0.5).floor() as u8
+}
+
 /// Colorizes an overdraw grid into premultiplied RGBA8 pixels matching `OverdrawColorFilter.wgsl`.
+/// Returns an empty `Vec` if `width == 0`, `height == 0`, or `width * height` exceeds
+/// `PGFC_MAX_OVERDRAW_PIXELS` / addressable byte capacity.
 #[must_use]
 pub fn colorize_overdraw_grid_rgba8(
     width: u32,
@@ -750,30 +827,70 @@ pub fn colorize_overdraw_grid_rgba8(
     grid: &[u8],
     palette: Option<&[[f32; 4]; 6]>,
 ) -> Vec<u8> {
+    if width == 0 || height == 0 {
+        return Vec::new();
+    }
+    let Some(total_pixels_u64) = u64::from(width).checked_mul(u64::from(height)) else {
+        return Vec::new();
+    };
+    if total_pixels_u64 > u64::from(PGFC_MAX_OVERDRAW_PIXELS) {
+        return Vec::new();
+    }
+    let Ok(total_pixels) = usize::try_from(total_pixels_u64) else {
+        return Vec::new();
+    };
+    let Some(byte_len) = total_pixels.checked_mul(4) else {
+        return Vec::new();
+    };
     let colors = palette.unwrap_or(&DEFAULT_OVERDRAW_PALETTE);
-    let total_pixels = (u64::from(width) * u64::from(height)) as usize;
-    let mut rgba = vec![0u8; total_pixels * 4];
+    let mut rgba = vec![0u8; byte_len];
     for (i, &count) in grid.iter().take(total_pixels).enumerate() {
         let Some(bucket) = classify_overdraw_bucket(count) else {
             continue;
         };
         let c = colors[bucket];
-        let a = c[3].clamp(0.0, 1.0);
-        rgba[i * 4] = ((c[0] * a).clamp(0.0, 1.0) * 255.0).round() as u8;
-        rgba[i * 4 + 1] = ((c[1] * a).clamp(0.0, 1.0) * 255.0).round() as u8;
-        rgba[i * 4 + 2] = ((c[2] * a).clamp(0.0, 1.0) * 255.0).round() as u8;
-        rgba[i * 4 + 3] = (a * 255.0).round() as u8;
+        let a = sanitize_unit_channel(c[3]);
+        let r = sanitize_unit_channel(c[0]);
+        let g = sanitize_unit_channel(c[1]);
+        let b = sanitize_unit_channel(c[2]);
+        rgba[i * 4] = quantize_unit_channel(r * a);
+        rgba[i * 4 + 1] = quantize_unit_channel(g * a);
+        rgba[i * 4 + 2] = quantize_unit_channel(b * a);
+        rgba[i * 4 + 3] = quantize_unit_channel(a);
     }
     rgba
+}
+
+/// Computes canonical section hashes directly on an in-memory [`FrameGraphCapture`]
+/// without encoding and decoding a full binary copy.
+pub fn finalize_capture_trailer(capture: &mut FrameGraphCapture) {
+    capture.trailer.command_stream_hash =
+        compute_fnv1a64(&capture.command_stream, FNV1A_OFFSET_BASIS);
+    capture.trailer.pass_graph_hash = compute_pass_graph_hash(&capture.passes);
+    capture.trailer.overdraw_hash = compute_overdraw_hash(
+        capture.overdraw_width,
+        capture.overdraw_height,
+        &capture.overdraw_grid,
+    );
 }
 
 /// Serializes a [`FrameGraphCapture`] into the canonical 8-byte aligned little-endian
 /// `PGFC` v1 binary archive (byte-for-byte identical to C# and C++).
 pub fn encode_pgfc(capture: &FrameGraphCapture) -> Result<Vec<u8>, FrameCaptureError> {
+    if !capture.dpi_scale.is_finite()
+        || capture.dpi_scale <= 0.0
+        || !capture.memory_budget.timestamp_period_ns.is_finite()
+        || capture.memory_budget.timestamp_period_ns <= 0.0
+    {
+        return Err(FrameCaptureError::InvalidMetadata);
+    }
     if capture.passes.len() > PGFC_MAX_PASSES as usize
         || capture.command_stream.len() > PGFC_MAX_COMMAND_STREAM_BYTES as usize
     {
         return Err(FrameCaptureError::CapacityExceeded);
+    }
+    if (capture.overdraw_width == 0) != (capture.overdraw_height == 0) {
+        return Err(FrameCaptureError::LengthMismatch);
     }
     let expected_od = u64::from(capture.overdraw_width)
         .checked_mul(u64::from(capture.overdraw_height))
@@ -785,7 +902,12 @@ pub fn encode_pgfc(capture: &FrameGraphCapture) -> Result<Vec<u8>, FrameCaptureE
     }
 
     let mut label_table = Vec::new();
-    for p in &capture.passes {
+    for (i, p) in capture.passes.iter().enumerate() {
+        if p.pass_index != i as u32
+            || (p.parent_pass_index != PGFC_NO_PARENT_PASS && p.parent_pass_index >= p.pass_index)
+        {
+            return Err(FrameCaptureError::InvalidPassTopology);
+        }
         let bytes = p.label.as_bytes();
         if bytes.len() > u16::MAX as usize {
             return Err(FrameCaptureError::InvalidLabelTable);
@@ -936,6 +1058,9 @@ pub fn decode_pgfc(data: &[u8]) -> Result<FrameGraphCapture, FrameCaptureError> 
     let viewport_width = r32(24);
     let viewport_height = r32(28);
     let dpi_scale = f32::from_bits(r32(32));
+    if !dpi_scale.is_finite() || dpi_scale <= 0.0 {
+        return Err(FrameCaptureError::InvalidMetadata);
+    }
     let target_format = r32(36);
     let pass_count = r32(40);
     let label_table_bytes = r32(44);
@@ -949,6 +1074,9 @@ pub fn decode_pgfc(data: &[u8]) -> Result<FrameGraphCapture, FrameCaptureError> 
         || command_stream_bytes > PGFC_MAX_COMMAND_STREAM_BYTES
     {
         return Err(FrameCaptureError::CapacityExceeded);
+    }
+    if (overdraw_width == 0) != (overdraw_height == 0) {
+        return Err(FrameCaptureError::LengthMismatch);
     }
     let overdraw_bytes = u64::from(overdraw_width)
         .checked_mul(u64::from(overdraw_height))
@@ -989,6 +1117,48 @@ pub fn decode_pgfc(data: &[u8]) -> Result<FrameGraphCapture, FrameCaptureError> 
     let overdraw_start = stream_start + stream_aligned as usize;
     let trailer_start = overdraw_start + overdraw_aligned as usize;
 
+    // Strictly verify zero alignment padding and zero reserved fields for canonical uniqueness.
+    if data[label_start + label_table_bytes as usize..stream_start]
+        .iter()
+        .any(|&b| b != 0)
+        || data[stream_start + command_stream_bytes as usize..overdraw_start]
+            .iter()
+            .any(|&b| b != 0)
+        || data[overdraw_start + overdraw_bytes as usize..trailer_start]
+            .iter()
+            .any(|&b| b != 0)
+        || r32(mem_start + 76) != 0
+        || r32(trailer_start + 52) != 0
+    {
+        return Err(FrameCaptureError::NonCanonicalPadding);
+    }
+
+    let timestamp_period_ns = f32::from_bits(r32(mem_start + 72));
+    if !timestamp_period_ns.is_finite() || timestamp_period_ns <= 0.0 {
+        return Err(FrameCaptureError::InvalidMetadata);
+    }
+
+    let trailer = FrameDeterminismTrailer {
+        command_stream_hash: r64(trailer_start),
+        pass_graph_hash: r64(trailer_start + 8),
+        overdraw_hash: r64(trailer_start + 16),
+        framebuffer_hash: r64(trailer_start + 24),
+        text_proof_digest: r64(trailer_start + 32),
+        geometry_proof_digest: r64(trailer_start + 40),
+        gate_flags: r32(trailer_start + 48),
+        archive_checksum: stored_checksum,
+    };
+
+    // Validate command stream and overdraw slice hashes BEFORE allocating payload copies.
+    let stream_slice = &data[stream_start..stream_start + command_stream_bytes as usize];
+    let overdraw_slice = &data[overdraw_start..overdraw_start + overdraw_bytes as usize];
+    if compute_fnv1a64(stream_slice, FNV1A_OFFSET_BASIS) != trailer.command_stream_hash
+        || compute_overdraw_hash(overdraw_width, overdraw_height, overdraw_slice)
+            != trailer.overdraw_hash
+    {
+        return Err(FrameCaptureError::HashMismatch);
+    }
+
     let label_slice = &data[label_start..label_start + label_table_bytes as usize];
     let mut labels = Vec::with_capacity(pass_count as usize);
     let mut cursor = 0usize;
@@ -1013,11 +1183,18 @@ pub fn decode_pgfc(data: &[u8]) -> Result<FrameGraphCapture, FrameCaptureError> 
     let mut passes = Vec::with_capacity(pass_count as usize);
     for (i, label) in labels.into_iter().enumerate() {
         let base = pass_start + i * PGFC_PASS_RECORD_SIZE;
+        let pass_index = r32(base);
         let kind = FramePassKind::try_from(r32(base + 4))?;
+        let parent_pass_index = r32(base + 8);
+        if pass_index != i as u32
+            || (parent_pass_index != PGFC_NO_PARENT_PASS && parent_pass_index >= pass_index)
+        {
+            return Err(FrameCaptureError::InvalidPassTopology);
+        }
         passes.push(FramePassRecord {
-            pass_index: r32(base),
+            pass_index,
             kind,
-            parent_pass_index: r32(base + 8),
+            parent_pass_index,
             draw_calls: r32(base + 12),
             dispatch_calls: r32(base + 16),
             primitive_count: r32(base + 20),
@@ -1029,6 +1206,10 @@ pub fn decode_pgfc(data: &[u8]) -> Result<FrameGraphCapture, FrameCaptureError> 
             cpu_encode_ns: r64(base + 56),
             label,
         });
+    }
+
+    if compute_pass_graph_hash(&passes) != trailer.pass_graph_hash {
+        return Err(FrameCaptureError::HashMismatch);
     }
 
     let memory_budget = FrameMemoryBudgetRecord {
@@ -1043,30 +1224,11 @@ pub fn decode_pgfc(data: &[u8]) -> Result<FrameGraphCapture, FrameCaptureError> 
         owned_texture_count: r32(mem_start + 60),
         budget_flags: r32(mem_start + 64),
         utilization_bps: r32(mem_start + 68),
-        timestamp_period_ns: f32::from_bits(r32(mem_start + 72)),
+        timestamp_period_ns,
     };
 
-    let command_stream = data[stream_start..stream_start + command_stream_bytes as usize].to_vec();
-    let overdraw_grid = data[overdraw_start..overdraw_start + overdraw_bytes as usize].to_vec();
-
-    let trailer = FrameDeterminismTrailer {
-        command_stream_hash: r64(trailer_start),
-        pass_graph_hash: r64(trailer_start + 8),
-        overdraw_hash: r64(trailer_start + 16),
-        framebuffer_hash: r64(trailer_start + 24),
-        text_proof_digest: r64(trailer_start + 32),
-        geometry_proof_digest: r64(trailer_start + 40),
-        gate_flags: r32(trailer_start + 48),
-        archive_checksum: stored_checksum,
-    };
-
-    if compute_fnv1a64(&command_stream, FNV1A_OFFSET_BASIS) != trailer.command_stream_hash
-        || compute_pass_graph_hash(&passes) != trailer.pass_graph_hash
-        || compute_overdraw_hash(overdraw_width, overdraw_height, &overdraw_grid)
-            != trailer.overdraw_hash
-    {
-        return Err(FrameCaptureError::HashMismatch);
-    }
+    let command_stream = stream_slice.to_vec();
+    let overdraw_grid = overdraw_slice.to_vec();
 
     Ok(FrameGraphCapture {
         frame_index,
@@ -1085,8 +1247,9 @@ pub fn decode_pgfc(data: &[u8]) -> Result<FrameGraphCapture, FrameCaptureError> 
     })
 }
 
-/// Compares a deterministic replay capture against a baseline capture and enforces
-/// topology, overdraw, memory/timing budgets, and Lean 4 text/geometry proof attestations.
+/// Compares a deterministic replay capture against a baseline capture, recomputing payload hashes
+/// directly from live stream/pass/overdraw payloads, checking viewport/DPI/format parity,
+/// enforcing fail-closed framebuffer attestation, memory/timing budgets, and Lean 4 proof digests.
 #[must_use]
 pub fn verify_deterministic_replay(
     baseline: &FrameGraphCapture,
@@ -1094,26 +1257,63 @@ pub fn verify_deterministic_replay(
     budget_policy: FrameMemoryBudgetPolicy,
     require_formal_attestation: bool,
 ) -> FrameReplayVerificationReport {
-    let stream_eq = baseline.trailer.command_stream_hash == replay.trailer.command_stream_hash;
-    let graph_eq = baseline.trailer.pass_graph_hash == replay.trailer.pass_graph_hash;
-    let overdraw_eq = baseline.trailer.overdraw_hash == replay.trailer.overdraw_hash;
+    let base_stream_hash = compute_fnv1a64(&baseline.command_stream, FNV1A_OFFSET_BASIS);
+    let rep_stream_hash = compute_fnv1a64(&replay.command_stream, FNV1A_OFFSET_BASIS);
+    let base_graph_hash = compute_pass_graph_hash(&baseline.passes);
+    let rep_graph_hash = compute_pass_graph_hash(&replay.passes);
+    let base_od_hash = compute_overdraw_hash(
+        baseline.overdraw_width,
+        baseline.overdraw_height,
+        &baseline.overdraw_grid,
+    );
+    let rep_od_hash = compute_overdraw_hash(
+        replay.overdraw_width,
+        replay.overdraw_height,
+        &replay.overdraw_grid,
+    );
+
+    let metadata_eq = baseline.viewport_width == replay.viewport_width
+        && baseline.viewport_height == replay.viewport_height
+        && baseline.target_format == replay.target_format
+        && baseline.dpi_scale.to_bits() == replay.dpi_scale.to_bits();
+
+    let stream_eq = base_stream_hash == rep_stream_hash
+        && (baseline.trailer.command_stream_hash == 0
+            || baseline.trailer.command_stream_hash == base_stream_hash)
+        && (replay.trailer.command_stream_hash == 0
+            || replay.trailer.command_stream_hash == rep_stream_hash);
+    let graph_eq = metadata_eq
+        && base_graph_hash == rep_graph_hash
+        && (baseline.trailer.pass_graph_hash == 0
+            || baseline.trailer.pass_graph_hash == base_graph_hash)
+        && (replay.trailer.pass_graph_hash == 0
+            || replay.trailer.pass_graph_hash == rep_graph_hash);
+    let overdraw_eq = base_od_hash == rep_od_hash
+        && (baseline.trailer.overdraw_hash == 0 || baseline.trailer.overdraw_hash == base_od_hash)
+        && (replay.trailer.overdraw_hash == 0 || replay.trailer.overdraw_hash == rep_od_hash);
+
+    // Fail-closed: if the golden baseline carries a non-zero framebuffer hash, replay MUST match it.
     let fb_eq = baseline.trailer.framebuffer_hash == 0
-        || replay.trailer.framebuffer_hash == 0
         || baseline.trailer.framebuffer_hash == replay.trailer.framebuffer_hash;
 
     let od_stats = replay.overdraw_stats();
-    let eval_mem = evaluate_memory_budget(
-        budget_policy,
-        replay.memory_budget.owned_buffer_bytes,
-        replay.memory_budget.owned_texture_bytes,
-        replay.memory_budget.staging_upload_bytes,
-        replay.memory_budget.peak_gpu_bytes,
-        replay.memory_budget.owned_buffer_count,
-        replay.memory_budget.owned_texture_count,
-        replay.total_gpu_duration_ns(),
-        od_stats,
-        replay.memory_budget.timestamp_period_ns,
-    );
+    let policy_valid = budget_policy.is_valid();
+    let eval_mem = if policy_valid {
+        evaluate_memory_budget(
+            budget_policy,
+            replay.memory_budget.owned_buffer_bytes,
+            replay.memory_budget.owned_texture_bytes,
+            replay.memory_budget.staging_upload_bytes,
+            replay.memory_budget.peak_gpu_bytes,
+            replay.memory_budget.owned_buffer_count,
+            replay.memory_budget.owned_texture_count,
+            replay.total_gpu_duration_ns(),
+            od_stats,
+            replay.memory_budget.timestamp_period_ns,
+        )
+    } else {
+        Err(FrameCaptureError::InvalidBudgetPolicy)
+    };
     let (budget_violations, replay_owned_gpu_bytes) = match eval_mem {
         Ok(m) => (m.budget_flags, m.total_owned_gpu_bytes()),
         Err(_) => (
@@ -1121,7 +1321,7 @@ pub fn verify_deterministic_replay(
             replay.memory_budget.total_owned_gpu_bytes(),
         ),
     };
-    let mem_ok = budget_violations == 0;
+    let mem_ok = policy_valid && budget_violations == 0;
     let text_ok = replay.trailer.text_proof_digest != 0
         && (baseline.trailer.text_proof_digest == 0
             || baseline.trailer.text_proof_digest == replay.trailer.text_proof_digest);
@@ -1153,6 +1353,9 @@ pub fn verify_deterministic_replay(
     }
 
     let mut failures = Vec::new();
+    if !metadata_eq {
+        failures.push("viewport_or_format_mismatch");
+    }
     if !stream_eq {
         failures.push("command_stream_hash_mismatch");
     }
@@ -1165,7 +1368,9 @@ pub fn verify_deterministic_replay(
     if !fb_eq {
         failures.push("framebuffer_hash_mismatch");
     }
-    if !mem_ok {
+    if !policy_valid {
+        failures.push("invalid_budget_policy");
+    } else if !mem_ok {
         failures.push("budget_violation");
     }
     if require_formal_attestation && !text_ok {
@@ -1195,9 +1400,67 @@ pub fn verify_deterministic_replay(
     }
 }
 
+/// Extracts physical-pixel [`FrameOverdrawBox`] records deterministically from a `PGS1` stream's
+/// draw commands and state clip bounds without requiring a GPU device.
+pub fn extract_pgs1_overdraw_boxes(
+    envelope: &NativeSceneEnvelope,
+    viewport_width: u32,
+    viewport_height: u32,
+    dpi_scale: f32,
+    pass_index: u32,
+) -> Vec<FrameOverdrawBox> {
+    if viewport_width == 0 || viewport_height == 0 {
+        return Vec::new();
+    }
+    let scale = if dpi_scale.is_finite() && dpi_scale > 0.0 {
+        dpi_scale
+    } else {
+        1.0
+    };
+    let vw = viewport_width as f32;
+    let vh = viewport_height as f32;
+    let mut boxes = Vec::new();
+    for cmd in envelope.commands() {
+        let Ok(kind) = NativeSceneCommandKind::try_from(cmd.record.kind) else {
+            continue;
+        };
+        if !kind.is_draw() {
+            continue;
+        }
+        let bx = cmd.record.bounds_x;
+        let by = cmd.record.bounds_y;
+        let bw = cmd.record.bounds_width;
+        let bh = cmd.record.bounds_height;
+        if !bx.is_finite() || !by.is_finite() || !bw.is_finite() || !bh.is_finite() {
+            continue;
+        }
+        if bw <= 0.0 || bh <= 0.0 {
+            continue;
+        }
+        let x0 = (bx * scale).floor().clamp(0.0, vw) as u32;
+        let y0 = (by * scale).floor().clamp(0.0, vh) as u32;
+        let x1 = ((bx + bw) * scale).ceil().clamp(0.0, vw) as u32;
+        let y1 = ((by + bh) * scale).ceil().clamp(0.0, vh) as u32;
+        if x1 > x0 && y1 > y0 {
+            boxes.push(FrameOverdrawBox {
+                min_x: x0,
+                min_y: y0,
+                max_x: x1,
+                max_y: y1,
+                weight: 1,
+                pass_index,
+                flags: 1,
+                reserved: 0,
+            });
+        }
+    }
+    boxes
+}
+
 /// Deterministically inspects a `PGS1` batched native scene stream without requiring a GPU,
 /// extracting its exact pass graph (glyph compute, path compute, layer masks, main render pass),
-/// overdraw heatmap from batched draw bounds, and memory budget record.
+/// overdraw heatmap from batched draw bounds (auto-extracted when `overdraw_boxes` is empty),
+/// and memory budget record.
 #[allow(clippy::too_many_arguments)]
 pub fn capture_pgs1_stream_deterministic(
     stream: &[u8],
@@ -1212,8 +1475,11 @@ pub fn capture_pgs1_stream_deterministic(
     text_proof_digest: u64,
     geometry_proof_digest: u64,
 ) -> Result<FrameGraphCapture, FrameCaptureError> {
+    if !dpi_scale.is_finite() || dpi_scale <= 0.0 {
+        return Err(FrameCaptureError::InvalidMetadata);
+    }
     let envelope = NativeSceneEnvelope::new(stream.to_vec())
-        .map_err(|_| FrameCaptureError::InvalidLabelTable)?;
+        .map_err(|_| FrameCaptureError::InvalidCommandStream)?;
 
     let mut glyph_runs = 0u32;
     let mut path_draws = 0u32;
@@ -1242,21 +1508,21 @@ pub fn capture_pgs1_stream_deterministic(
 
     for cmd in envelope.commands() {
         match NativeSceneCommandKind::try_from(cmd.record.kind) {
-            Ok(NativeSceneCommandKind::PushLayer) => layer_pushes += 1,
+            Ok(NativeSceneCommandKind::PushLayer) => layer_pushes = layer_pushes.saturating_add(1),
             Ok(NativeSceneCommandKind::DrawGlyphRun)
             | Ok(NativeSceneCommandKind::DrawPaintedGlyphRun)
             | Ok(NativeSceneCommandKind::DrawRgbGlyphRun) => {
-                glyph_runs += 1;
-                total_draws += 1;
+                glyph_runs = glyph_runs.saturating_add(1);
+                total_draws = total_draws.saturating_add(1);
                 total_primitives = total_primitives.saturating_add(1);
             }
             Ok(NativeSceneCommandKind::DrawPath) | Ok(NativeSceneCommandKind::DrawSourcePath) => {
-                path_draws += 1;
-                total_draws += 1;
+                path_draws = path_draws.saturating_add(1);
+                total_draws = total_draws.saturating_add(1);
                 total_primitives = total_primitives.saturating_add(1);
             }
             Ok(kind) if kind.is_draw() => {
-                total_draws += 1;
+                total_draws = total_draws.saturating_add(1);
                 total_primitives = total_primitives.saturating_add(1);
             }
             _ => {}
@@ -1319,8 +1585,9 @@ pub fn capture_pgs1_stream_deterministic(
         });
         next_idx += 1;
     }
+    let main_pass_index = next_idx;
     passes.push(FramePassRecord {
-        pass_index: next_idx,
+        pass_index: main_pass_index,
         kind: FramePassKind::Render,
         parent_pass_index: PGFC_NO_PARENT_PASS,
         draw_calls: total_draws,
@@ -1335,12 +1602,29 @@ pub fn capture_pgs1_stream_deterministic(
         label: "ProGPU::MainRenderPass".to_string(),
     });
 
+    let extracted_boxes = if overdraw_boxes.is_empty() {
+        extract_pgs1_overdraw_boxes(
+            &envelope,
+            viewport_width,
+            viewport_height,
+            dpi_scale,
+            main_pass_index,
+        )
+    } else {
+        Vec::new()
+    };
+    let effective_boxes = if overdraw_boxes.is_empty() {
+        extracted_boxes.as_slice()
+    } else {
+        overdraw_boxes
+    };
+
     let (od_w, od_h, od_grid) =
-        if !overdraw_boxes.is_empty() && viewport_width > 0 && viewport_height > 0 {
+        if !effective_boxes.is_empty() && viewport_width > 0 && viewport_height > 0 {
             (
                 viewport_width,
                 viewport_height,
-                rasterize_overdraw_grid(viewport_width, viewport_height, overdraw_boxes)?,
+                rasterize_overdraw_grid(viewport_width, viewport_height, effective_boxes)?,
             )
         } else {
             (0, 0, Vec::new())
@@ -1381,7 +1665,7 @@ pub fn capture_pgs1_stream_deterministic(
         gate_flags |= REPLAY_GATE_FLAG_GEOMETRY_PROOF_ATTESTED;
     }
 
-    let draft = FrameGraphCapture {
+    let mut capture = FrameGraphCapture {
         frame_index,
         viewport_width,
         viewport_height,
@@ -1405,27 +1689,64 @@ pub fn capture_pgs1_stream_deterministic(
             archive_checksum: 0,
         },
     };
-    let encoded = encode_pgfc(&draft)?;
-    decode_pgfc(&encoded)
+    finalize_capture_trailer(&mut capture);
+    Ok(capture)
 }
 
-/// Exports a Chrome Trace Event (`chrome://tracing` / Perfetto) JSON document for `capture`.
+fn ns_to_rounded_micros(ns: u64) -> u64 {
+    let q = ns / 1000;
+    let r = ns % 1000;
+    if r >= 500 { q.saturating_add(1) } else { q }
+}
+
+/// Exports a valid RFC 8259 Chrome Trace Event (`chrome://tracing` / Perfetto) JSON document
+/// visualizing GPU passes, parent hierarchy, memory counter tracks, and determinism hashes.
 #[must_use]
 pub fn export_chrome_trace_json(capture: &FrameGraphCapture) -> String {
     let stats = capture.overdraw_stats();
     let mut out = String::with_capacity(1024);
     out.push_str("{\"traceEvents\":[");
+
+    let mut use_hw_ticks = (capture.flags & FRAME_CAPTURE_FLAG_HAS_TIMESTAMPS) != 0
+        && capture.memory_budget.timestamp_period_ns.is_finite()
+        && capture.memory_budget.timestamp_period_ns > 0.0;
+    let mut min_begin_tick = u64::MAX;
+    if use_hw_ticks {
+        for p in &capture.passes {
+            if p.gpu_end_ticks > p.gpu_begin_ticks && p.gpu_begin_ticks < min_begin_tick {
+                min_begin_tick = p.gpu_begin_ticks;
+            }
+        }
+        if min_begin_tick == u64::MAX {
+            use_hw_ticks = false;
+        }
+    }
+
     let mut cursor_us = 0u64;
-    for (i, p) in capture.passes.iter().enumerate() {
-        if i > 0 {
+    let mut wrote_event = false;
+    for p in &capture.passes {
+        if wrote_event {
             out.push(',');
         }
-        let dur_us = if p.gpu_duration_ns > 0 {
-            p.gpu_duration_ns.saturating_add(500) / 1000
+        wrote_event = true;
+        let raw_ns = if p.gpu_duration_ns > 0 {
+            p.gpu_duration_ns
         } else {
-            p.cpu_encode_ns.saturating_add(500) / 1000
-        }
-        .max(1);
+            p.cpu_encode_ns
+        };
+        let dur_us = ns_to_rounded_micros(raw_ns).max(1);
+        let ts_us = if use_hw_ticks
+            && p.gpu_end_ticks > p.gpu_begin_ticks
+            && p.gpu_begin_ticks >= min_begin_tick
+        {
+            ns_to_rounded_micros(compute_timestamp_duration_ns(
+                min_begin_tick,
+                p.gpu_begin_ticks,
+                capture.memory_budget.timestamp_period_ns,
+            ))
+        } else {
+            cursor_us
+        };
         let tid = match p.kind {
             FramePassKind::Compute | FramePassKind::Overdraw => 2u32,
             _ => 1u32,
@@ -1434,12 +1755,13 @@ pub fn export_chrome_trace_json(capture: &FrameGraphCapture) -> String {
         push_json_escaped(&mut out, &p.label);
         let _ = write!(
             out,
-            "\",\"cat\":\"{}\",\"ph\":\"X\",\"pid\":1,\"tid\":{},\"ts\":{},\"dur\":{},\"args\":{{\"passIndex\":{},\"drawCalls\":{},\"dispatchCalls\":{},\"primitives\":{},\"gpuDurationNs\":{},\"cpuEncodeNs\":{}}}}}",
+            "\",\"cat\":\"{}\",\"ph\":\"X\",\"pid\":1,\"tid\":{},\"ts\":{},\"dur\":{},\"args\":{{\"passIndex\":{},\"parentPassIndex\":{},\"drawCalls\":{},\"dispatchCalls\":{},\"primitives\":{},\"gpuDurationNs\":{},\"cpuEncodeNs\":{}}}}}",
             p.kind.as_str(),
             tid,
-            cursor_us,
+            ts_us,
             dur_us,
             p.pass_index,
+            p.parent_pass_index,
             p.draw_calls,
             p.dispatch_calls,
             p.primitive_count,
@@ -1448,21 +1770,40 @@ pub fn export_chrome_trace_json(capture: &FrameGraphCapture) -> String {
         );
         cursor_us = cursor_us.saturating_add(dur_us);
     }
+
+    if wrote_event {
+        out.push(',');
+    }
     let _ = write!(
         out,
-        "],\"progpuFrameSummary\":{{\"frameIndex\":{},\"viewport\":[{},{}],\"totalGpuDurationNs\":{},\"ownedGpuBytes\":{},\"maxGpuBytes\":{},\"utilizationBps\":{},\"maxOverdraw\":{},\"meanOverdrawMilli\":{},\"commandStreamHash\":\"0x{:016x}\",\"passGraphHash\":\"0x{:016x}\",\"overdrawHash\":\"0x{:016x}\"}}}}",
+        "{{\"name\":\"ProGPU Memory\",\"cat\":\"Memory\",\"ph\":\"C\",\"pid\":1,\"tid\":3,\"ts\":0,\"args\":{{\"ownedGpuBytes\":{},\"stagingUploadBytes\":{},\"peakGpuBytes\":{},\"utilizationBps\":{}}}}}",
+        capture.memory_budget.total_owned_gpu_bytes(),
+        capture.memory_budget.staging_upload_bytes,
+        capture.memory_budget.peak_gpu_bytes,
+        capture.memory_budget.utilization_bps
+    );
+
+    let _ = write!(
+        out,
+        "],\"progpuFrameSummary\":{{\"frameIndex\":{},\"viewport\":[{},{}],\"totalGpuDurationNs\":{},\"ownedGpuBytes\":{},\"stagingUploadBytes\":{},\"peakGpuBytes\":{},\"maxGpuBytes\":{},\"utilizationBps\":{},\"budgetFlags\":{},\"maxOverdraw\":{},\"meanOverdrawMilli\":{},\"commandStreamHash\":\"0x{:016x}\",\"passGraphHash\":\"0x{:016x}\",\"overdrawHash\":\"0x{:016x}\",\"framebufferHash\":\"0x{:016x}\",\"textProofDigest\":\"0x{:016x}\",\"geometryProofDigest\":\"0x{:016x}\"}}}}",
         capture.frame_index,
         capture.viewport_width,
         capture.viewport_height,
         capture.total_gpu_duration_ns(),
         capture.memory_budget.total_owned_gpu_bytes(),
+        capture.memory_budget.staging_upload_bytes,
+        capture.memory_budget.peak_gpu_bytes,
         capture.memory_budget.max_gpu_bytes,
         capture.memory_budget.utilization_bps,
+        capture.memory_budget.budget_flags,
         stats.max_overdraw,
         stats.mean_overdraw_milli,
         capture.trailer.command_stream_hash,
         capture.trailer.pass_graph_hash,
-        capture.trailer.overdraw_hash
+        capture.trailer.overdraw_hash,
+        capture.trailer.framebuffer_hash,
+        capture.trailer.text_proof_digest,
+        capture.trailer.geometry_proof_digest
     );
     out
 }
@@ -1472,9 +1813,14 @@ fn push_json_escaped(out: &mut String, s: &str) {
         match ch {
             '\\' => out.push_str("\\\\"),
             '"' => out.push_str("\\\""),
+            '\u{0008}' => out.push_str("\\b"),
+            '\u{000C}' => out.push_str("\\f"),
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
             c => out.push(c),
         }
     }
@@ -1486,6 +1832,7 @@ pub struct GpuTimestampProfiler {
     query_set: Option<wgpu::QuerySet>,
     resolve_buffer: Option<wgpu::Buffer>,
     readback_buffer: Option<wgpu::Buffer>,
+    buffer_byte_size: u64,
     max_passes: u32,
     allocated_passes: u32,
 }
@@ -1493,15 +1840,17 @@ pub struct GpuTimestampProfiler {
 #[cfg(feature = "gpu")]
 impl GpuTimestampProfiler {
     /// Creates a hardware timestamp profiler when `device` supports `TIMESTAMP_QUERY`,
+    /// clamping `max_passes` to `1..=PGFC_MAX_TIMESTAMPED_PASSES` (`<= 4096` WebGPU queries),
     /// or a zero-allocation inert profiler when hardware timestamp queries are unavailable.
     #[must_use]
     pub fn new(device: &wgpu::Device, max_passes: u32) -> Self {
-        let clamped = max_passes.clamp(1, PGFC_MAX_PASSES);
+        let clamped = max_passes.clamp(1, PGFC_MAX_TIMESTAMPED_PASSES);
         if !device.features().contains(wgpu::Features::TIMESTAMP_QUERY) {
             return Self {
                 query_set: None,
                 resolve_buffer: None,
                 readback_buffer: None,
+                buffer_byte_size: 0,
                 max_passes: clamped,
                 allocated_passes: 0,
             };
@@ -1529,6 +1878,7 @@ impl GpuTimestampProfiler {
             query_set: Some(query_set),
             resolve_buffer: Some(resolve_buffer),
             readback_buffer: Some(readback_buffer),
+            buffer_byte_size: byte_size,
             max_passes: clamped,
             allocated_passes: 0,
         }
@@ -1538,6 +1888,22 @@ impl GpuTimestampProfiler {
     #[must_use]
     pub fn is_supported(&self) -> bool {
         self.query_set.is_some()
+    }
+
+    /// Total GPU buffer bytes owned by this timestamp profiler (resolve + readback buffers).
+    #[must_use]
+    pub const fn owned_buffer_bytes(&self) -> u64 {
+        self.buffer_byte_size.saturating_mul(2)
+    }
+
+    /// Number of GPU buffers owned by this timestamp profiler (`2` when active, `0` when inert).
+    #[must_use]
+    pub fn owned_buffer_count(&self) -> u32 {
+        if self.resolve_buffer.is_some() && self.readback_buffer.is_some() {
+            2
+        } else {
+            0
+        }
     }
 
     /// Resets the per-frame pass slot allocation cursor.
@@ -1604,6 +1970,9 @@ impl GpuTimestampProfiler {
     }
 
     /// Reads back resolved hardware timestamp ticks synchronously and applies durations in nanoseconds.
+    /// Returns `false` on `wasm32` (where synchronous `map_async` waits cannot block the JS event loop),
+    /// always unmapping the readback buffer on any post-map error path.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn readback_into_passes(
         &self,
         device: &wgpu::Device,
@@ -1623,15 +1992,28 @@ impl GpuTimestampProfiler {
         slice.map_async(wgpu::MapMode::Read, move |res| {
             let _ = tx.send(res);
         });
-        let _ = device.poll(wgpu::PollType::Wait {
-            submission_index: None,
-            timeout: None,
-        });
-        if !matches!(rx.recv(), Ok(Ok(()))) {
+        let poll_ok = device
+            .poll(wgpu::PollType::Wait {
+                submission_index: None,
+                timeout: Some(std::time::Duration::from_secs(5)),
+            })
+            .is_ok();
+        let map_ok = matches!(
+            rx.recv_timeout(std::time::Duration::from_secs(5)),
+            Ok(Ok(()))
+        );
+        if !poll_ok || !map_ok {
+            if map_ok {
+                readback.unmap();
+            }
             return false;
         }
-        let Ok(mapped) = slice.get_mapped_range() else {
-            return false;
+        let mapped = match slice.get_mapped_range() {
+            Ok(view) => view,
+            Err(_) => {
+                readback.unmap();
+                return false;
+            }
         };
         let ticks: &[u64] = bytemuck::cast_slice(&mapped);
         let period_ns = queue.get_timestamp_period();
@@ -1654,18 +2036,33 @@ impl GpuTimestampProfiler {
         readback.unmap();
         true
     }
+
+    /// On `wasm32`, synchronous `map_async` readback is unsupported on the browser main thread;
+    /// returns `false` without blocking or panicking.
+    #[cfg(target_arch = "wasm32")]
+    pub fn readback_into_passes(
+        &self,
+        _device: &wgpu::Device,
+        _queue: &wgpu::Queue,
+        _passes: &mut [FramePassRecord],
+    ) -> bool {
+        false
+    }
 }
 
-/// GPU compute executor for the canonical `FrameOverdrawAccumulate.wgsl` shader.
+/// GPU compute executor for the canonical `FrameOverdrawAccumulate.wgsl` and
+/// `OverdrawColorFilter.wgsl` shaders.
 #[cfg(feature = "gpu")]
 pub struct GpuOverdrawHeatmapPipeline {
     pipeline: wgpu::ComputePipeline,
     bind_group_layout: wgpu::BindGroupLayout,
+    color_filter_pipeline: wgpu::ComputePipeline,
+    color_filter_bind_group_layout: wgpu::BindGroupLayout,
 }
 
 #[cfg(feature = "gpu")]
 impl GpuOverdrawHeatmapPipeline {
-    /// Compiles the canonical `FrameOverdrawAccumulate.wgsl` compute pipeline on `device`.
+    /// Compiles both `FrameOverdrawAccumulate.wgsl` and `OverdrawColorFilter.wgsl` on `device`.
     #[must_use]
     pub fn new(device: &wgpu::Device) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -1681,13 +2078,34 @@ impl GpuOverdrawHeatmapPipeline {
             cache: None,
         });
         let bind_group_layout = pipeline.get_bind_group_layout(0);
+
+        let filter_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("ProGPU OverdrawColorFilter"),
+            source: wgpu::ShaderSource::Wgsl(crate::shaders::OVERDRAW_COLOR_FILTER.into()),
+        });
+        let color_filter_pipeline =
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("ProGPU OverdrawColorFilter Pipeline"),
+                layout: None,
+                module: &filter_shader,
+                entry_point: Some("main"),
+                compilation_options: Default::default(),
+                cache: None,
+            });
+        let color_filter_bind_group_layout = color_filter_pipeline.get_bind_group_layout(0);
+
         Self {
             pipeline,
             bind_group_layout,
+            color_filter_pipeline,
+            color_filter_bind_group_layout,
         }
     }
 
-    /// Encodes the canonical overdraw heatmap compute pass into `encoder`.
+    /// Encodes `FrameOverdrawAccumulate.wgsl` into `encoder`, clearing `summary_buffer` first
+    /// so reused buffers never accumulate stale atomic totals across frames.
+    ///
+    /// `target_view` MUST be an `Rgba8Unorm` texture view with `STORAGE_BINDING` usage.
     #[allow(clippy::too_many_arguments)]
     pub fn encode(
         &self,
@@ -1705,10 +2123,22 @@ impl GpuOverdrawHeatmapPipeline {
         if width == 0 || height == 0 {
             return;
         }
+        // Clear the 48-byte atomic summary buffer before accumulation.
+        encoder.clear_buffer(
+            summary_buffer,
+            0,
+            Some(size_of::<FrameOverdrawSummaryRaw>() as u64),
+        );
+
+        // Clamp box count to device storage-buffer binding limit.
+        let max_storage_bytes = device.limits().max_storage_buffer_binding_size as usize;
+        let max_boxes = (max_storage_bytes / size_of::<FrameOverdrawBox>()).max(1);
+        let admitted_boxes = &boxes[..boxes.len().min(max_boxes)];
+
         let params = FrameOverdrawParams {
             target_width: width,
             target_height: height,
-            box_count: boxes.len() as u32,
+            box_count: admitted_boxes.len() as u32,
             colorize_mode: u32::from(colorize),
             colors: *palette.unwrap_or(&DEFAULT_OVERDRAW_PALETTE),
         };
@@ -1723,10 +2153,10 @@ impl GpuOverdrawHeatmapPipeline {
         }
         params_buf.unmap();
 
-        let box_slice: &[FrameOverdrawBox] = if boxes.is_empty() {
+        let box_slice: &[FrameOverdrawBox] = if admitted_boxes.is_empty() {
             &[FrameOverdrawBox::default()]
         } else {
-            boxes
+            admitted_boxes
         };
         let boxes_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("ProGPU FrameOverdraw Boxes"),
@@ -1767,6 +2197,64 @@ impl GpuOverdrawHeatmapPipeline {
             timestamp_writes,
         });
         pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &bg, &[]);
+        pass.dispatch_workgroups(width.div_ceil(16), height.div_ceil(16), 1);
+    }
+
+    /// Encodes the canonical `OverdrawColorFilter.wgsl` compute pass to colorize a Mode-0
+    /// raw overdraw count texture (`input_view`: `Rgba8Unorm` with `TEXTURE_BINDING`) into
+    /// `output_view` (`Rgba8Unorm` with `STORAGE_BINDING`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn encode_colorize_from_raw(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        input_view: &wgpu::TextureView,
+        output_view: &wgpu::TextureView,
+        width: u32,
+        height: u32,
+        palette: Option<&[[f32; 4]; 6]>,
+        timestamp_writes: Option<wgpu::ComputePassTimestampWrites<'_>>,
+    ) {
+        if width == 0 || height == 0 {
+            return;
+        }
+        let colors = *palette.unwrap_or(&DEFAULT_OVERDRAW_PALETTE);
+        let params_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ProGPU OverdrawColorFilter Params"),
+            size: size_of::<[[f32; 4]; 6]>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: true,
+        });
+        if let Ok(mut mapped) = params_buf.slice(..).get_mapped_range_mut() {
+            mapped.copy_from_slice(bytemuck::bytes_of(&colors));
+        }
+        params_buf.unmap();
+
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("ProGPU OverdrawColorFilter BG"),
+            layout: &self.color_filter_bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(input_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(output_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: params_buf.as_entire_binding(),
+                },
+            ],
+        });
+
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("ProGPU::OverdrawColorFilter"),
+            timestamp_writes,
+        });
+        pass.set_pipeline(&self.color_filter_pipeline);
         pass.set_bind_group(0, &bg, &[]);
         pass.dispatch_workgroups(width.div_ceil(16), height.div_ceil(16), 1);
     }
