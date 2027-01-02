@@ -599,9 +599,19 @@ public class TextLayout
 
     private bool TryGenerateSingleLineAsciiLayout()
     {
-        if (Alignment != TextAlignment.Left ||
-            (!FormattingOptions.MeasureTrailingWhitespace && char.IsWhiteSpace(Text[^1])) ||
-            ShapingOptions.Direction is not (ShapingDirection.Unspecified or ShapingDirection.LeftToRight))
+        if (ShapingOptions.Direction is not (ShapingDirection.Unspecified or ShapingDirection.LeftToRight) ||
+            FormattingOptions.TabStops is { Count: > 0 } ||
+            FormattingOptions.FirstTabOffset != 0f)
+        {
+            return false;
+        }
+
+        if (float.IsInfinity(MaxWidth) && Alignment != TextAlignment.Left)
+        {
+            return false;
+        }
+
+        if (!FormattingOptions.MeasureTrailingWhitespace && float.IsInfinity(MaxWidth) && char.IsWhiteSpace(Text[^1]))
         {
             return false;
         }
@@ -618,56 +628,196 @@ public class TextLayout
         ShapingBuffer shaping = t_shapingBuffer ??= new ShapingBuffer(64);
         OpenTypeTextShaper.ShapeDesignUnits(Text, Font, ShapingOptions, shaping);
         ReadOnlySpan<ShapingGlyph> shaped = shaping.Glyphs;
-        float scale = FontSize / Font.UnitsPerEm;
-        float width = 0f;
-        for (var index = 0; index < shaped.Length; index++)
-        {
-            width += shaped[index].AdvanceX * scale;
-        }
-        if (!float.IsInfinity(MaxWidth) && width > MaxWidth)
+        if (shaped.Length == 0)
         {
             return false;
         }
 
-        (float lineSpacing, float fontAscent) = GetHorizontalLineMetrics(scale);
-        float cursorX = 0f;
-        Glyphs.EnsureCapacity(shaped.Length);
+        float scale = FontSize / Font.UnitsPerEm;
+        float width = 0f;
         for (var index = 0; index < shaped.Length; index++)
         {
-            ShapingGlyph candidate = shaped[index];
-            if (candidate.GlyphId == 0)
+            if (shaped[index].GlyphId == 0)
             {
-                Glyphs.Clear();
                 return false;
             }
-            float advance = candidate.AdvanceX * scale;
-            int cluster = Math.Clamp(candidate.Cluster, 0, Text.Length - 1);
-            Glyphs.Add(new TextRunGlyph
-            {
-                Character = Text[cluster],
-                CodePoint = candidate.CodePoint,
-                GlyphIndex = checked((ushort)candidate.GlyphId),
-                Cluster = candidate.Cluster,
-                ShapingFlags = candidate.Flags,
-                Position = new Vector2(
-                    cursorX + candidate.OffsetX * scale,
-                    fontAscent + candidate.OffsetY * scale),
-                Glyph = new GlyphInfo
-                {
-                    Width = (uint)Math.Max(0f, MathF.Ceiling(advance)),
-                    Height = (uint)Math.Max(0f, MathF.Ceiling(lineSpacing)),
-                    Advance = advance,
-                    TexCoordMin = Vector2.Zero,
-                    TexCoordMax = Vector2.Zero
-                },
-                Font = Font
-            });
-            cursorX += advance;
+            width += shaped[index].AdvanceX * scale;
         }
 
-        _horizontalLines.Add(new LineRange(0, Glyphs.Count, 0, 0, lineSpacing, 0, Text.Length));
-        ContentSize = new Vector2(width, lineSpacing);
-        MeasuredSize = new Vector2(float.IsInfinity(MaxWidth) ? width : MaxWidth, lineSpacing);
+        (float lineSpacing, float fontAscent) = GetHorizontalLineMetrics(scale);
+
+        // Fast single-line path (fits without wrapping).
+        if (float.IsInfinity(MaxWidth) || width <= MaxWidth)
+        {
+            float measuredWidth = width;
+            if (!FormattingOptions.MeasureTrailingWhitespace)
+            {
+                int trimEnd = shaped.Length;
+                while (trimEnd > 0 && Text[Math.Clamp(shaped[trimEnd - 1].Cluster, 0, Text.Length - 1)] == ' ')
+                {
+                    measuredWidth -= shaped[trimEnd - 1].AdvanceX * scale;
+                    trimEnd--;
+                }
+                if (measuredWidth < 0f) measuredWidth = 0f;
+            }
+
+            float shiftX = Alignment switch
+            {
+                TextAlignment.Center => (MaxWidth - measuredWidth) * 0.5f,
+                TextAlignment.Right => MaxWidth - measuredWidth,
+                _ => 0f
+            };
+            if (shiftX < 0f || float.IsInfinity(shiftX)) shiftX = 0f;
+
+            float cursorX = shiftX;
+            Glyphs.EnsureCapacity(shaped.Length);
+            for (var index = 0; index < shaped.Length; index++)
+            {
+                ShapingGlyph candidate = shaped[index];
+                float advance = candidate.AdvanceX * scale;
+                int cluster = Math.Clamp(candidate.Cluster, 0, Text.Length - 1);
+                Glyphs.Add(new TextRunGlyph
+                {
+                    Character = Text[cluster],
+                    CodePoint = candidate.CodePoint,
+                    GlyphIndex = checked((ushort)candidate.GlyphId),
+                    Cluster = candidate.Cluster,
+                    ShapingFlags = candidate.Flags,
+                    Position = new Vector2(
+                        cursorX + candidate.OffsetX * scale,
+                        fontAscent + candidate.OffsetY * scale),
+                    Glyph = new GlyphInfo
+                    {
+                        Width = (uint)Math.Max(0f, MathF.Ceiling(advance)),
+                        Height = (uint)Math.Max(0f, MathF.Ceiling(lineSpacing)),
+                        Advance = advance,
+                        TexCoordMin = Vector2.Zero,
+                        TexCoordMax = Vector2.Zero
+                    },
+                    Font = Font
+                });
+                cursorX += advance;
+            }
+
+            _horizontalLines.Add(new LineRange(0, Glyphs.Count, shiftX, 0, lineSpacing, 0, Text.Length));
+            ContentSize = new Vector2(measuredWidth, lineSpacing);
+            MeasuredSize = new Vector2(float.IsInfinity(MaxWidth) ? measuredWidth : MaxWidth, lineSpacing);
+            return true;
+        }
+
+        // Single-pass multi-line word-wrap for pure ASCII LTR text directly from shaped glyphs
+        // (eliminates BidiParagraph.Resolve, 2nd ShapeDesignUnits, ShapedCandidate double copy,
+        // and per-line GetVisualLineCandidates allocations on large paragraphs like 46K-char text!).
+        Glyphs.EnsureCapacity(shaped.Length);
+        float cursorY = 0f;
+        float maxLineWidth = 0f;
+        int start = 0;
+        while (start < shaped.Length)
+        {
+            float lineW = 0f;
+            int lastBreak = -1;
+            int end = start;
+            for (; end < shaped.Length; end++)
+            {
+                ShapingGlyph g = shaped[end];
+                int cIdx = Math.Clamp(g.Cluster, 0, Text.Length - 1);
+                bool isWs = Text[cIdx] == ' ';
+                if (isWs)
+                {
+                    lastBreak = end + 1;
+                }
+
+                float adv = g.AdvanceX * scale;
+                if (lineW + adv > MaxWidth && end > start)
+                {
+                    if (lastBreak > start)
+                    {
+                        end = lastBreak;
+                    }
+                    break;
+                }
+
+                lineW += adv;
+            }
+
+            if (end == start)
+            {
+                end = start + 1;
+            }
+
+            // Compute measured line width (excluding trailing whitespace when MeasureTrailingWhitespace is false).
+            int measureEnd = end;
+            if (!FormattingOptions.MeasureTrailingWhitespace)
+            {
+                while (measureEnd > start && Text[Math.Clamp(shaped[measureEnd - 1].Cluster, 0, Text.Length - 1)] == ' ')
+                {
+                    measureEnd--;
+                }
+            }
+
+            float measuredLineW = 0f;
+            for (int i = start; i < measureEnd; i++)
+            {
+                measuredLineW += shaped[i].AdvanceX * scale;
+            }
+
+            if (measuredLineW > maxLineWidth)
+            {
+                maxLineWidth = measuredLineW;
+            }
+
+            float shiftX = Alignment switch
+            {
+                TextAlignment.Center => (MaxWidth - measuredLineW) * 0.5f,
+                TextAlignment.Right => MaxWidth - measuredLineW,
+                _ => 0f
+            };
+            if (shiftX < 0f || float.IsInfinity(shiftX)) shiftX = 0f;
+
+            int glyphStart = Glyphs.Count;
+            float cursorX = shiftX;
+            for (int i = start; i < end; i++)
+            {
+                ShapingGlyph g = shaped[i];
+                float adv = g.AdvanceX * scale;
+                int cluster = Math.Clamp(g.Cluster, 0, Text.Length - 1);
+                Glyphs.Add(new TextRunGlyph
+                {
+                    Character = Text[cluster],
+                    CodePoint = g.CodePoint,
+                    GlyphIndex = checked((ushort)g.GlyphId),
+                    Cluster = g.Cluster,
+                    ShapingFlags = g.Flags,
+                    Position = new Vector2(
+                        cursorX + g.OffsetX * scale,
+                        cursorY + fontAscent + g.OffsetY * scale),
+                    Glyph = new GlyphInfo
+                    {
+                        Width = (uint)Math.Max(0f, MathF.Ceiling(adv)),
+                        Height = (uint)Math.Max(0f, MathF.Ceiling(lineSpacing)),
+                        Advance = adv,
+                        TexCoordMin = Vector2.Zero,
+                        TexCoordMax = Vector2.Zero
+                    },
+                    Font = Font
+                });
+                cursorX += adv;
+            }
+
+            _horizontalLines.Add(new LineRange(
+                glyphStart,
+                Glyphs.Count - glyphStart,
+                shiftX,
+                cursorY,
+                lineSpacing,
+                start == 0 ? 0 : shaped[start].Cluster,
+                Text.Length));
+            cursorY += lineSpacing;
+            start = end;
+        }
+
+        ContentSize = new Vector2(maxLineWidth, cursorY);
+        MeasuredSize = new Vector2(MaxWidth, cursorY);
         return true;
     }
 

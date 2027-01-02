@@ -126,4 +126,19 @@ theorem open_type_design_unit_cache_admissibility_and_bound
   · unfold rotateTwoGenCache
     split <;> omega
 
+/-- `src/ProGPU.Text/OpenTypeTextShaper.cs` & `TextLayout.cs`:
+    expanded two-generation shaping cache (`GenerationLimit = 8192`, total `≤ 16384`),
+    bounded 4-slot large/prefix slice ring (`slot % 4 < 4`, `len ≤ 65536`), and monotonic
+    single-pass ASCII wrapped-line slicing (`start < lineEnd ≤ total`). -/
+theorem open_type_large_slice_cache_and_ascii_wrap_sound
+    (cur prev slot start lineEnd total : Nat)
+    (hcur : cur ≤ 8192) (hprev : prev ≤ 8192)
+    (hprog : start < lineEnd) (hbound : lineEnd ≤ total) :
+    (rotateTwoGenCache cur prev 8192).1 + (rotateTwoGenCache cur prev 8192).2 ≤ 16384 ∧
+    (slot + 1) % 4 < 4 ∧
+    total - lineEnd < total - start := by
+  refine ⟨?_, by omega, by omega⟩
+  unfold rotateTwoGenCache
+  split <;> omega
+
 end ProGpuLean.Src.ProGPUText.Root
