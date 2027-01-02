@@ -1685,9 +1685,12 @@ impl SpatialIndex {
         // Exclusive prefix sum -> CSR offsets.
         self.grid_cell_offsets.resize(bucket_count + 1, 0);
         let mut total = 0u32;
-        for i in 0..bucket_count {
-            self.grid_cell_offsets[i] = total;
-            total += counts[i];
+        for (offset, &count) in self.grid_cell_offsets[..bucket_count]
+            .iter_mut()
+            .zip(counts.iter())
+        {
+            *offset = total;
+            total += count;
         }
         self.grid_cell_offsets[bucket_count] = total;
         self.grid_overflow_count = counts[overflow_bucket];
