@@ -8,6 +8,7 @@ import ProGpuLean.Src.ProGPURust.Vector.PathEffect
 import ProGpuLean.Src.ProGPURust.Vector.Region
 import ProGpuLean.Src.ProGPURust.Vector.Root
 import ProGpuLean.Src.ProGPURust.Vector.RootFiles
+import ProGpuLean.Src.ProGPURust.Vector.SparseStrip
 import ProGpuLean.Src.ProGPURust.Vector.StrokePaint
 import ProGpuLean.Src.ProGPURust.Vector.StrokePaintFiles
 import ProGpuLean.Src.ProGPURust.Vector.VertexMesh

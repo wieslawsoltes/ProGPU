@@ -378,12 +378,99 @@ fn cpu_simd_matches_scalar_oracle_for_sparse_strips_and_slug() {
     assert_images_close(&slug_scalar, &slug_simd, width, height, 1, 0.001);
 }
 
+#[test]
+fn slug_real_opentype_cff_cubic_font_extraction_and_render() {
+    let font_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src/ProGPU.Fonts.Noto/Fonts/NotoSansCJKjp-Regular.otf");
+    let font_bytes = std::fs::read(&font_path).expect("NotoSansCJKjp-Regular.otf must exist");
+    let font = ManagedFont::new(font_bytes.as_slice(), 0).expect("valid OpenType CFF font");
+
+    let mut cache = SlugGlyphCache::new();
+    let chars = ['の', 'あ', '描'];
+    let mut glyph_entries = Vec::new();
+    for ch in chars {
+        let gid = font.glyph_index(ch as u32).expect("CJK glyph id");
+        assert_ne!(gid, 0, "expected non-zero glyph id for {ch}");
+        let entry = cache
+            .get_or_add_managed_font_glyph(42, &font, gid)
+            .expect("CFF glyph extraction succeeded")
+            .expect("CFF glyph must produce Slug curves");
+        glyph_entries.push(entry);
+    }
+
+    let cubic_count = cache
+        .curves()
+        .iter()
+        .filter(|c| c.curve_kind == progpu::text::slug::SLUG_CURVE_CUBIC)
+        .count();
+    assert!(
+        cubic_count > 10,
+        "expected genuine OpenType CFF cubic curves in Slug cache, found {cubic_count}"
+    );
+
+    let width = 160u32;
+    let height = 80u32;
+    let proj = ortho_projection(width, height);
+    let em_scale = 44.0 / f32::from(font.metadata().units_per_em.max(1));
+    let mut instances = Vec::new();
+    for (i, &(hdr, bmin, bmax)) in glyph_entries.iter().enumerate() {
+        let tx = 8.0 + i as f32 * 50.0;
+        let ty = 62.0;
+        instances.push(progpu::text::slug::SlugGlyphInstance {
+            transform: [
+                [em_scale, 0.0, 0.0, 0.0],
+                [0.0, -em_scale, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [tx, ty, 0.0, 1.0],
+            ],
+            color: [0.96, 0.94, 0.90, 1.0],
+            bounds_min: bmin,
+            bounds_max: bmax,
+            glyph_index: hdr,
+            sample_mode: SlugGlyphSampleMode::Supersampled2x2 as u32,
+            flags: 1,
+            extra: [0.0, 1.0, 0.35, 0.0],
+            ..Default::default()
+        });
+    }
+
+    let clear = 0xFF10_1418u32;
+    let mut scalar_px = vec![clear; (width * height) as usize];
+    let mut simd_px = vec![clear; (width * height) as usize];
+    progpu::text::slug::render_slug_glyphs_scalar(
+        &cache,
+        &instances,
+        &proj.0,
+        width,
+        height,
+        clear,
+        &mut scalar_px,
+    );
+    progpu::text::slug::render_slug_glyphs_simd(
+        &cache,
+        &instances,
+        &proj.0,
+        width,
+        height,
+        clear,
+        &mut simd_px,
+    );
+
+    let ink = scalar_px.iter().filter(|&&p| p != clear).count();
+    assert!(
+        ink > 500,
+        "expected visible OpenType CFF cubic Slug glyphs, got {ink} ink pixels"
+    );
+    assert_images_close(&scalar_px, &simd_px, width, height, 1, 0.001);
+}
+
 #[cfg(feature = "gpu")]
 #[test]
+#[ignore = "requires an actual GPU device"]
 fn gpu_sparse_strip_and_slug_differential_and_pinch_zoom_zero_reupload() {
     use progpu::{
         renderer::{AdapterSelectionPolicy, select_adapter},
-        text::slug::SlugGlyphGpuEngine,
+        text::slug::{SlugGlyphGpuEngine, SlugGlyphInstance},
         vector::sparse_strip::SparseStripGpuEngine,
     };
 
@@ -406,10 +493,10 @@ fn gpu_sparse_strip_and_slug_differential_and_pinch_zoom_zero_reupload() {
             .await
             .expect("device creation");
 
-        // 1. SparseStrip 5-path differential verification on real GPU
+        // 1. SparseStrip 5-path differential verification on real GPU (including semi-transparent clear!)
         let width = 128u32;
         let height = 96u32;
-        let clear = [0.05f32, 0.08, 0.12, 1.0];
+        let clear = [0.20f32, 0.35, 0.55, 0.50];
         let scene = build_complex_vector_scene();
 
         let gpu_engine =
@@ -447,6 +534,48 @@ fn gpu_sparse_strip_and_slug_differential_and_pinch_zoom_zero_reupload() {
         assert_images_close(&gpu_compute, &gpu_indirect, width, height, 2, 0.002);
         assert_images_close(&scalar_px, &gpu_indirect, width, height, 8, 0.015);
         assert_images_close(&scalar_px, &hybrid_px, width, height, 4, 0.005);
+
+        // 1b. Transformed linear & radial gradients under pinch-zoom camera matrix
+        let mut zoom_scene = SparseStripScene::new();
+        let zoom_xform = Matrix4([
+            [2.2, 0.0, 0.0, 0.0],
+            [0.0, 2.2, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [-24.0, -16.0, 0.0, 1.0],
+        ]);
+        zoom_scene.add_curves(
+            &rect_curves(14.0, 12.0, 62.0, 50.0),
+            zoom_xform,
+            FillRule::NonZero,
+            &SparsePaint::LinearGradient {
+                start: [14.0, 12.0],
+                end: [62.0, 50.0],
+                spread: 0,
+                stops: vec![
+                    SparseGradientStop {
+                        color: [0.95, 0.25, 0.15, 1.0],
+                        offset: 0.0,
+                        ..Default::default()
+                    },
+                    SparseGradientStop {
+                        color: [0.15, 0.45, 0.95, 1.0],
+                        offset: 1.0,
+                        ..Default::default()
+                    },
+                ],
+                opacity: 1.0,
+            },
+            1.0,
+            None,
+        );
+        let (zoom_gpu, zoom_cnt) = gpu_engine
+            .render_to_rgba(&zoom_scene, width, height, 1.0, [0.0, 0.0, 0.0, 1.0], false)
+            .unwrap();
+        let (zoom_cpu, _) = scalar_engine
+            .render_to_rgba(&zoom_scene, width, height, 1.0, [0.0, 0.0, 0.0, 1.0], false)
+            .unwrap();
+        assert_eq!(zoom_cnt.overflow_flags, 0);
+        assert_images_close(&zoom_cpu, &zoom_gpu, width, height, 4, 0.005);
 
         // 2. Slug GPU Fragment vs GPU Compute vs SIMD vs Scalar + 20-frame pinch-zoom zero-upload test
         let font_bytes = include_bytes!("../../../tests/Shared/ProGPU-Authored-Curve-Scan-1.ttf");
@@ -524,19 +653,22 @@ fn gpu_sparse_strip_and_slug_differential_and_pinch_zoom_zero_reupload() {
                 .add_curves(&quad_o_curves, FillRule::NonZero)
                 .unwrap();
             let q_scale = 0.048f32;
-            engine.add_cached_instance(
-                q_hdr,
-                qmin,
-                qmax,
-                Matrix4([
+            engine.add_instance(SlugGlyphInstance {
+                transform: [
                     [q_scale, 0.0, 0.0, 0.0],
                     [0.0, -q_scale, 0.0, 0.0],
                     [0.0, 0.0, 1.0, 0.0],
                     [34.0, 72.0, 0.0, 1.0],
-                ]),
-                [0.95, 0.92, 0.85, 1.0],
-                SlugGlyphSampleMode::Analytic,
-            );
+                ],
+                color: [0.95, 0.92, 0.85, 1.0],
+                bounds_min: qmin,
+                bounds_max: qmax,
+                glyph_index: q_hdr,
+                sample_mode: SlugGlyphSampleMode::Supersampled2x2 as u32,
+                flags: 1,
+                extra: [0.0, 1.0, 0.35, 0.0],
+                ..Default::default()
+            });
 
             let (c_hdr, cmin, cmax) = engine
                 .cache_mut()
@@ -581,8 +713,8 @@ fn gpu_sparse_strip_and_slug_differential_and_pinch_zoom_zero_reupload() {
         assert!(ink > 400, "expected > 400 GPU Slug ink pixels, got {ink}");
 
         assert_images_close(&scalar_px, &simd_px, width, height, 1, 0.001);
-        assert_images_close(&scalar_px, &comp_px, width, height, 6, 0.015);
-        assert_images_close(&comp_px, &frag_px, width, height, 12, 0.03);
+        assert_images_close(&scalar_px, &comp_px, width, height, 3, 0.005);
+        assert_images_close(&comp_px, &frag_px, width, height, 8, 0.02);
 
         // 20-frame continuous pinch-zoom sweep: ZERO curve/band cache bytes re-uploaded!
         let hdr = frag_slug.cache().headers()[q_hdr as usize];

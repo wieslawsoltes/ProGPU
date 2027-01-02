@@ -737,12 +737,15 @@ fn cs_scan_block_totals(@builtin(local_invocation_id) local_id: vec3<u32>) {
     let lid = local_id.x;
     let n = counters.active_tile_seg_count;
     let num_blocks = (n + 255u) / 256u;
+    let max_blocks = (uniforms.max_tile_segments + 255u) / 256u;
     var carry = vec2<u32>(0u);
 
-    var chunk_start = 0u;
-    while (chunk_start < num_blocks) {
+    for (var chunk_start = 0u; chunk_start < max_blocks; chunk_start = chunk_start + 256u) {
         let idx = chunk_start + lid;
-        let val = select(vec2<u32>(0u), block_totals[idx], idx < num_blocks);
+        var val = vec2<u32>(0u);
+        if (idx < num_blocks) {
+            val = block_totals[idx];
+        }
         sh_scan[lid] = val;
         workgroupBarrier();
 
@@ -762,7 +765,6 @@ fn cs_scan_block_totals(@builtin(local_invocation_id) local_id: vec3<u32>) {
         }
         carry = carry + sh_scan[255];
         workgroupBarrier();
-        chunk_start = chunk_start + 256u;
     }
 
     if (lid == 0u) {
@@ -991,10 +993,10 @@ fn cs_scan_row_counts_local(
     let gid = wg_id.x * 256u + lid;
     let n = counters.active_row_count;
 
-    let val = select(
-        vec2<u32>(0u),
-        vec2<u32>(active_rows[gid].strip_count, active_rows[gid].alpha_count),
-        gid < n);
+    var val = vec2<u32>(0u);
+    if (gid < n) {
+        val = vec2<u32>(active_rows[gid].strip_count, active_rows[gid].alpha_count);
+    }
     sh_scan[lid] = val;
     workgroupBarrier();
 
@@ -1023,12 +1025,15 @@ fn cs_scan_row_blocks(@builtin(local_invocation_id) local_id: vec3<u32>) {
     let lid = local_id.x;
     let n = counters.active_row_count;
     let num_blocks = (n + 255u) / 256u;
+    let max_blocks = (uniforms.max_active_rows + 255u) / 256u;
     var carry = vec2<u32>(0u);
 
-    var chunk_start = 0u;
-    while (chunk_start < num_blocks) {
+    for (var chunk_start = 0u; chunk_start < max_blocks; chunk_start = chunk_start + 256u) {
         let idx = chunk_start + lid;
-        let val = select(vec2<u32>(0u), block_totals[idx], idx < num_blocks);
+        var val = vec2<u32>(0u);
+        if (idx < num_blocks) {
+            val = block_totals[idx];
+        }
         sh_scan[lid] = val;
         workgroupBarrier();
 
@@ -1047,7 +1052,6 @@ fn cs_scan_row_blocks(@builtin(local_invocation_id) local_id: vec3<u32>) {
         }
         carry = carry + sh_scan[255];
         workgroupBarrier();
-        chunk_start = chunk_start + 256u;
     }
 
     if (lid == 0u) {

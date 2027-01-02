@@ -1560,7 +1560,7 @@ pub struct SparseStripGpuEngine {
     scan_row_blocks_pipeline: wgpu::ComputePipeline,
     emit_strips_pipeline: wgpu::ComputePipeline,
     fine_composite_pipeline: wgpu::ComputePipeline,
-    composite_module: wgpu::ShaderModule,
+    composite_pipeline: wgpu::RenderPipeline,
     max_flat_lines: u32,
     max_tile_segments: u32,
     max_active_tiles: u32,
@@ -1590,6 +1590,31 @@ impl SparseStripGpuEngine {
         let composite_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("ProGPU SparseStripComposite"),
             source: wgpu::ShaderSource::Wgsl(crate::shaders::SPARSE_STRIP_COMPOSITE.into()),
+        });
+        let composite_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("ProGPU SparseStripComposite"),
+            layout: None,
+            vertex: wgpu::VertexState {
+                module: &composite_module,
+                entry_point: Some("vs_sparse_strip"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &composite_module,
+                entry_point: Some("fs_sparse_strip"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
         });
 
         let make_auto_compute = |entry: &str| {
@@ -1716,7 +1741,7 @@ impl SparseStripGpuEngine {
             scan_row_blocks_pipeline: make_auto_compute("cs_scan_row_blocks"),
             emit_strips_pipeline: make_auto_compute("cs_emit_sparse_strips"),
             fine_composite_pipeline: make_auto_compute("cs_fine_composite_strips"),
-            composite_module,
+            composite_pipeline,
             max_flat_lines: 65_536,
             max_tile_segments: 65_536,
             max_active_tiles: 65_536,
@@ -1906,9 +1931,9 @@ impl SparseStripGpuEngine {
             max_strips: self.max_strips,
             max_alpha_cols: self.max_alpha_cols,
             dpi_scale,
-            clear_r: clear_color[0] * clear_color[3],
-            clear_g: clear_color[1] * clear_color[3],
-            clear_b: clear_color[2] * clear_color[3],
+            clear_r: clear_color[0],
+            clear_g: clear_color[1],
+            clear_b: clear_color[2],
             clear_a: clear_color[3],
             sort_step_count: sort_specs.len() as u32,
             pad0: 0,
@@ -1987,7 +2012,7 @@ impl SparseStripGpuEngine {
         );
         let block_totals_buf = alloc_storage(
             "SS BlockTotals",
-            ((self.max_tile_segments as usize).div_ceil(256).max(1)) * 8,
+            ((self.max_tile_segments as usize).div_ceil(256).max(256)) * 8,
             wgpu::BufferUsages::empty(),
         );
         let active_tiles_buf = alloc_storage(
@@ -2344,33 +2369,7 @@ impl SparseStripGpuEngine {
         direct_instance_count: u32,
     ) -> wgpu::Texture {
         let format = wgpu::TextureFormat::Rgba8Unorm;
-        let pipeline = self
-            .device
-            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("ProGPU SparseStripComposite"),
-                layout: None,
-                vertex: wgpu::VertexState {
-                    module: &self.composite_module,
-                    entry_point: Some("vs_sparse_strip"),
-                    compilation_options: Default::default(),
-                    buffers: &[],
-                },
-                primitive: wgpu::PrimitiveState::default(),
-                depth_stencil: None,
-                multisample: wgpu::MultisampleState::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module: &self.composite_module,
-                    entry_point: Some("fs_sparse_strip"),
-                    compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format,
-                        blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                }),
-                multiview_mask: None,
-                cache: None,
-            });
+        let pipeline = &self.composite_pipeline;
 
         let bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("SS Composite BG"),
@@ -2437,7 +2436,7 @@ impl SparseStripGpuEngine {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            rpass.set_pipeline(&pipeline);
+            rpass.set_pipeline(pipeline);
             rpass.set_bind_group(0, &bg, &[]);
             if let Some(ind) = draw_indirect_buf {
                 rpass.draw_indirect(ind, 0);

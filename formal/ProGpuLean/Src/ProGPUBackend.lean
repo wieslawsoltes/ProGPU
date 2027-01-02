@@ -11,3 +11,4 @@ import ProGpuLean.Src.ProGPUBackend.ShadersPart02
 import ProGpuLean.Src.ProGPUBackend.ShadersPart03
 import ProGpuLean.Src.ProGPUBackend.ShadersPart04
 import ProGpuLean.Src.ProGPUBackend.ShadersPart05
+import ProGpuLean.Src.ProGPUBackend.SparseStripAndSlugShaders

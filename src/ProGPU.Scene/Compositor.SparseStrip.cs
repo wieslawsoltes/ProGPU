@@ -137,7 +137,29 @@ public unsafe partial class Compositor
         };
     }
 
-    private bool CanCompileSparseStripBrush(Brush brush)
+    private static bool IsUniformSimilarity2D(in Matrix4x4 m)
+    {
+        if (MathF.Abs(m.M14) > 1e-6f || MathF.Abs(m.M24) > 1e-6f ||
+            MathF.Abs(m.M34) > 1e-6f || MathF.Abs(m.M44 - 1f) > 1e-5f)
+        {
+            return false;
+        }
+
+        float len0Sq = m.M11 * m.M11 + m.M12 * m.M12;
+        float len1Sq = m.M21 * m.M21 + m.M22 * m.M22;
+        float dot01 = m.M11 * m.M21 + m.M12 * m.M22;
+        float maxLenSq = MathF.Max(len0Sq, MathF.Max(len1Sq, 1e-6f));
+        return MathF.Abs(len0Sq - len1Sq) <= maxLenSq * 1e-3f &&
+               MathF.Abs(dot01) <= maxLenSq * 1e-3f;
+    }
+
+    private static bool HasProjectivePerspective(in Matrix4x4 m) =>
+        MathF.Abs(m.M14) > 1e-6f ||
+        MathF.Abs(m.M24) > 1e-6f ||
+        MathF.Abs(m.M34) > 1e-6f ||
+        MathF.Abs(m.M44 - 1f) > 1e-5f;
+
+    private bool CanCompileSparseStripBrush(Brush brush, in Matrix4x4 effectiveTransform)
     {
         if (brush is SolidColorBrush solid)
         {
@@ -150,7 +172,8 @@ public unsafe partial class Compositor
                    linear.CoordinateTransform == Matrix4x4.Identity &&
                    linear.SpreadMethod != GradientSpreadMethod.Decal &&
                    linear.ColorInterpolationMode == GradientColorInterpolationMode.SRgbLinearInterpolation &&
-                   linear.Stops is { Length: > 0 };
+                   linear.Stops is { Length: > 0 } &&
+                   IsUniformSimilarity2D(in effectiveTransform);
         }
 
         if (brush is RadialGradientBrush radial)
@@ -161,7 +184,8 @@ public unsafe partial class Compositor
                    radial.ColorInterpolationMode == GradientColorInterpolationMode.SRgbLinearInterpolation &&
                    radial.Stops is { Length: > 0 } &&
                    MathF.Abs(radial.RadiusX - radial.RadiusY) <= 1e-4f &&
-                   Vector2.DistanceSquared(radial.Center, radial.GradientOrigin) <= 1e-6f;
+                   Vector2.DistanceSquared(radial.Center, radial.GradientOrigin) <= 1e-6f &&
+                   IsUniformSimilarity2D(in effectiveTransform);
         }
 
         return false;
@@ -179,8 +203,7 @@ public unsafe partial class Compositor
             cmd.IsEdgeAliased ||
             glyphCoverageTransfer != default ||
             _maskStack.Count != 0 ||
-            cmd.RasterOperation.IsEnabled ||
-            !CanCompileSparseStripBrush(cmd.Brush))
+            cmd.RasterOperation.IsEnabled)
         {
             return false;
         }
@@ -188,6 +211,11 @@ public unsafe partial class Compositor
         Matrix4x4 effectiveTransform = _useGpuTransformsActive
             ? activeTransform * _cameraViewMatrix
             : activeTransform;
+
+        if (!CanCompileSparseStripBrush(cmd.Brush, in effectiveTransform))
+        {
+            return false;
+        }
 
         Vector4? physicalClip = null;
         if (_activeClipRect.HasValue)
@@ -295,9 +323,14 @@ public unsafe partial class Compositor
         Matrix4x4 baseTransform = _useGpuTransformsActive
             ? activeTransform * _cameraViewMatrix
             : activeTransform;
+        float physicalFontPx = cmd.FontSize * TransformMetrics.GetStrokeScale(baseTransform) * _currentDpiScale;
         SlugGlyphSampleMode sampleMode = cmd.TextRenderingMode == TextRenderingMode.Aliased
             ? SlugGlyphSampleMode.Aliased
-            : SlugGlyphSampleMode.Analytic;
+            : (HasProjectivePerspective(in baseTransform) || physicalFontPx < 12f)
+                ? SlugGlyphSampleMode.Supersampled2x2
+                : SlugGlyphSampleMode.Analytic;
+        float stemBoost = Options.SlugOpticalStemBoost;
+        bool useStemBoost = stemBoost > 0f && sampleMode != SlugGlyphSampleMode.Aliased;
 
         Vector4? physicalClip = null;
         if (_activeClipRect.HasValue)
@@ -330,6 +363,8 @@ public unsafe partial class Compositor
                 scaleX: scaleX,
                 coverageGamma: pathCoverageGamma,
                 sampleMode: sampleMode,
+                opticalStemBoost: useStemBoost,
+                stemBoost: stemBoost,
                 clipRect: physicalClip);
             if (addedIndex >= 0)
             {

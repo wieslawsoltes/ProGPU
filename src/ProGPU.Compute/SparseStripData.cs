@@ -1038,10 +1038,10 @@ public static class SparseStripCpuRasterizer
         ReadOnlySpan<SparseStripRecord> strips = CollectionsMarshal.AsSpan(built.Strips);
         ReadOnlySpan<uint> alphas = CollectionsMarshal.AsSpan(built.AlphaColumns);
 
-        Vector128<float> v255 = Vector128.Create(255f);
-        Vector128<float> vInv255 = Vector128.Create(1f / 255f);
+        Vector128<uint> vMaskFF = Vector128.Create(255u);
         Vector128<float> vZero = Vector128<float>.Zero;
-        Vector128<float> vOne = Vector128.Create(1f);
+        Vector128<float> v255 = Vector128.Create(255f);
+        Vector128<float> vHalf = Vector128.Create(0.5f);
 
         for (int i = 0; i < strips.Length; i++)
         {
@@ -1058,7 +1058,7 @@ public static class SparseStripCpuRasterizer
             uint y1 = Math.Min(viewportHeight, y0 + 4u);
 
             bool fastSolidUnclipped = path.PaintType == SparseStripConstants.PaintSolid &&
-                x0 >= path.ClipRect.X && x1 <= path.ClipRect.Z;
+                (x0 + 0.5f) >= path.ClipRect.X && (x1 - 0.5f) <= path.ClipRect.Z;
 
             for (uint py = y0; py < y1; py++)
             {
@@ -1071,25 +1071,54 @@ public static class SparseStripCpuRasterizer
                 {
                     uint covByte = (strip.AlphaOrOffset >> shift) & 255u;
                     if (covByte == 0u) continue;
-                    float srcA = path.Color.W * (covByte / 255f);
-                    float invA = 1f - srcA;
-                    Vector128<float> srcVec = Vector128.Create(path.Color.X * srcA, path.Color.Y * srcA, path.Color.Z * srcA, srcA);
-                    Vector128<float> invAVec = Vector128.Create(invA);
+                    float srcA = path.Color.W * (covByte * (1f / 255f));
+                    if (srcA >= 1f - 1e-6f)
+                    {
+                        uint opaqueWord = PackRgba8(new Vector4(path.Color.X, path.Color.Y, path.Color.Z, 1f));
+                        rgbaPixels.Slice(rowBase + (int)x0, (int)(x1 - x0)).Fill(opaqueWord);
+                        continue;
+                    }
 
-                    for (uint px = x0; px < x1; px++)
+                    float sr255 = path.Color.X * srcA * 255f;
+                    float sg255 = path.Color.Y * srcA * 255f;
+                    float sb255 = path.Color.Z * srcA * 255f;
+                    float sa255 = srcA * 255f;
+                    float invA = 1f - srcA;
+
+                    Vector128<float> vSr = Vector128.Create(sr255);
+                    Vector128<float> vSg = Vector128.Create(sg255);
+                    Vector128<float> vSb = Vector128.Create(sb255);
+                    Vector128<float> vSa = Vector128.Create(sa255);
+                    Vector128<float> vInvA = Vector128.Create(invA);
+
+                    ref uint rowPtr = ref MemoryMarshal.GetReference(rgbaPixels);
+                    uint px = x0;
+                    uint vecEnd = x1 >= 4u ? x1 - 3u : 0u;
+                    for (; px < vecEnd; px += 4u)
+                    {
+                        ref uint dstRef = ref Unsafe.Add(ref rowPtr, rowBase + (int)px);
+                        Vector128<uint> dw = Vector128.LoadUnsafe(ref dstRef);
+                        Vector128<float> dr = Vector128.ConvertToSingle(dw & vMaskFF);
+                        Vector128<float> dg = Vector128.ConvertToSingle((dw >>> 8) & vMaskFF);
+                        Vector128<float> db = Vector128.ConvertToSingle((dw >>> 16) & vMaskFF);
+                        Vector128<float> da = Vector128.ConvertToSingle(dw >>> 24);
+
+                        Vector128<uint> rr = Vector128.ConvertToUInt32(Vector128.Min(v255, Vector128.Max(vZero, vSr + dr * vInvA)) + vHalf);
+                        Vector128<uint> rg = Vector128.ConvertToUInt32(Vector128.Min(v255, Vector128.Max(vZero, vSg + dg * vInvA)) + vHalf);
+                        Vector128<uint> rb = Vector128.ConvertToUInt32(Vector128.Min(v255, Vector128.Max(vZero, vSb + db * vInvA)) + vHalf);
+                        Vector128<uint> ra = Vector128.ConvertToUInt32(Vector128.Min(v255, Vector128.Max(vZero, vSa + da * vInvA)) + vHalf);
+
+                        Vector128<uint> packed = rr | (rg << 8) | (rb << 16) | (ra << 24);
+                        packed.StoreUnsafe(ref dstRef);
+                    }
+                    for (; px < x1; px++)
                     {
                         int pixelIdx = rowBase + (int)px;
                         uint dw = rgbaPixels[pixelIdx];
-                        Vector128<float> dstVec = Vector128.Create(
-                            (float)(dw & 255u),
-                            (float)((dw >> 8) & 255u),
-                            (float)((dw >> 16) & 255u),
-                            (float)((dw >> 24) & 255u)) * vInv255;
-                        Vector128<float> res = Vector128.Min(vOne, Vector128.Max(vZero, srcVec + dstVec * invAVec)) * v255;
-                        uint r = (uint)MathF.Round(res.GetElement(0));
-                        uint g = (uint)MathF.Round(res.GetElement(1));
-                        uint b = (uint)MathF.Round(res.GetElement(2));
-                        uint a = (uint)MathF.Round(res.GetElement(3));
+                        uint r = (uint)(Math.Clamp(sr255 + (dw & 255u) * invA, 0f, 255f) + 0.5f);
+                        uint g = (uint)(Math.Clamp(sg255 + ((dw >> 8) & 255u) * invA, 0f, 255f) + 0.5f);
+                        uint b = (uint)(Math.Clamp(sb255 + ((dw >> 16) & 255u) * invA, 0f, 255f) + 0.5f);
+                        uint a = (uint)(Math.Clamp(sa255 + ((dw >> 24) & 255u) * invA, 0f, 255f) + 0.5f);
                         rgbaPixels[pixelIdx] = r | (g << 8) | (b << 16) | (a << 24);
                     }
                     continue;
@@ -1104,21 +1133,14 @@ public static class SparseStripCpuRasterizer
                     if (covByte == 0u) continue;
 
                     Vector4 paint = EvalPaint(in path, stops, new Vector2(cx, cy), dpiScale);
-                    float srcA = paint.W * (covByte / 255f);
+                    float srcA = paint.W * (covByte * (1f / 255f));
                     float invA = 1f - srcA;
                     int pixelIdx = rowBase + (int)px;
                     uint dw = rgbaPixels[pixelIdx];
-                    Vector128<float> dstVec = Vector128.Create(
-                        (float)(dw & 255u),
-                        (float)((dw >> 8) & 255u),
-                        (float)((dw >> 16) & 255u),
-                        (float)((dw >> 24) & 255u)) * vInv255;
-                    Vector128<float> srcVec = Vector128.Create(paint.X * srcA, paint.Y * srcA, paint.Z * srcA, srcA);
-                    Vector128<float> res = Vector128.Min(vOne, Vector128.Max(vZero, srcVec + dstVec * Vector128.Create(invA))) * v255;
-                    uint r = (uint)MathF.Round(res.GetElement(0));
-                    uint g = (uint)MathF.Round(res.GetElement(1));
-                    uint b = (uint)MathF.Round(res.GetElement(2));
-                    uint a = (uint)MathF.Round(res.GetElement(3));
+                    uint r = (uint)(Math.Clamp(paint.X * srcA * 255f + (dw & 255u) * invA, 0f, 255f) + 0.5f);
+                    uint g = (uint)(Math.Clamp(paint.Y * srcA * 255f + ((dw >> 8) & 255u) * invA, 0f, 255f) + 0.5f);
+                    uint b = (uint)(Math.Clamp(paint.Z * srcA * 255f + ((dw >> 16) & 255u) * invA, 0f, 255f) + 0.5f);
+                    uint a = (uint)(Math.Clamp(srcA * 255f + ((dw >> 24) & 255u) * invA, 0f, 255f) + 0.5f);
                     rgbaPixels[pixelIdx] = r | (g << 8) | (b << 16) | (a << 24);
                 }
             }

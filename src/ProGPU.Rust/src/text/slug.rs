@@ -584,193 +584,356 @@ impl SlugGlyphCache {
     }
 }
 
-fn slug_root_code(y0: f32, y1: f32, y2: f32) -> u32 {
-    let shift = ((if y0 > 0.0 { 1u32 } else { 0u32 })
-        | (if y1 > 0.0 { 2u32 } else { 0u32 })
-        | (if y2 > 0.0 { 4u32 } else { 0u32 }))
-        * 2;
-    (0x2E74u32 >> shift) & 3
+fn slug_cubic_value(k: [f32; 4], t: f32) -> f32 {
+    let s = 1.0 - t;
+    ((k[0] * s + 3.0 * k[1] * t) * s + 3.0 * k[2] * t * t) * s + k[3] * t * t * t
 }
 
-fn slug_eval_axis_line(p0: [f32; 2], p1: [f32; 2], inv_px: f32) -> f32 {
-    let y0 = p0[1];
-    let y1 = p1[1];
-    if (y0 <= 0.0 && y1 <= 0.0) || (y0 > 0.0 && y1 > 0.0) {
-        return 0.0;
+fn slug_cubic_turns(k: [f32; 4]) -> [f32; 2] {
+    let d0 = k[1] - k[0];
+    let d1 = k[2] - k[1];
+    let d2 = k[3] - k[2];
+    let disc = d1 * d1 - d0 * d2;
+    if disc <= 0.0 {
+        return [0.0, 0.0];
     }
-    let dy = y1 - y0;
-    if dy.abs() < 1.0e-7 {
-        return 0.0;
-    }
-    let t = -y0 / dy;
-    let x = p0[0] + (p1[0] - p0[0]) * t;
-    let cov = (x * inv_px + 0.5).clamp(0.0, 1.0);
-    if y0 <= 0.0 && y1 > 0.0 { cov } else { -cov }
+    let q = -(d1 + if d1 >= 0.0 { 1.0 } else { -1.0 } * disc.sqrt());
+    let t0 = if q * d2 > 0.0 { q / (q + d2) } else { 0.0 };
+    let t1 = if q * d0 > 0.0 { d0 / (d0 + q) } else { 0.0 };
+    [t0.min(t1), t0.max(t1)]
 }
 
-fn slug_eval_axis_quad(p0: [f32; 2], p1: [f32; 2], p2: [f32; 2], inv_px: f32) -> f32 {
-    let code = slug_root_code(p0[1], p1[1], p2[1]);
-    if code == 0 {
-        return 0.0;
-    }
-    let a = p0[1] - 2.0 * p1[1] + p2[1];
-    let b = p0[1] - p1[1];
-    let c = p0[1];
-    let (t1, t2) = if a.abs() < 1.0e-6 {
-        let t = if b.abs() < 1.0e-7 { 0.0 } else { 0.5 * c / b };
-        (t, t)
-    } else {
-        let d = (b * b - a * c).max(0.0).sqrt();
-        ((b - d) / a, (b + d) / a)
-    };
-
-    let mut contrib = 0.0f32;
-    if (code & 1) != 0 {
-        let omt = 1.0 - t1;
-        let x = omt * omt * p0[0] + 2.0 * omt * t1 * p1[0] + t1 * t1 * p2[0];
-        contrib += (x * inv_px + 0.5).clamp(0.0, 1.0);
-    }
-    if (code & 2) != 0 {
-        let omt = 1.0 - t2;
-        let x = omt * omt * p0[0] + 2.0 * omt * t2 * p1[0] + t2 * t2 * p2[0];
-        contrib -= (x * inv_px + 0.5).clamp(0.0, 1.0);
-    }
-    contrib
-}
-
-fn slug_eval_axis_cubic(
-    p0: [f32; 2],
-    p1: [f32; 2],
-    p2: [f32; 2],
-    p3: [f32; 2],
-    inv_px: f32,
-) -> f32 {
-    let y0 = p0[1];
-    let y3 = p3[1];
-    if (y0 <= 0.0 && y3 <= 0.0) || (y0 > 0.0 && y3 > 0.0) {
-        return 0.0;
-    }
-    let up = y0 <= 0.0 && y3 > 0.0;
-    let mut lo = 0.0f32;
-    let mut hi = 1.0f32;
-    for _ in 0..14 {
-        let mid = 0.5 * (lo + hi);
-        let omt = 1.0 - mid;
-        let ym = omt * omt * omt * y0
-            + 3.0 * omt * omt * mid * p1[1]
-            + 3.0 * omt * mid * mid * p2[1]
-            + mid * mid * mid * y3;
-        if (up && ym <= 0.0) || (!up && ym > 0.0) {
-            lo = mid;
+fn slug_cubic_root_between(k: [f32; 4], start: f32, end: f32, rising: bool) -> f32 {
+    let mut low = start;
+    let mut high = end;
+    let mut t = 0.5 * (start + end);
+    for _ in 0..8 {
+        let val = slug_cubic_value(k, t);
+        let before = (val <= 0.0) == rising;
+        if before {
+            low = t;
         } else {
-            hi = mid;
+            high = t;
+        }
+        let s = 1.0 - t;
+        let slope =
+            3.0 * ((k[1] - k[0]) * s * s + 2.0 * (k[2] - k[1]) * s * t + (k[3] - k[2]) * t * t);
+        let next = if slope != 0.0 { t - val / slope } else { -1.0 };
+        t = if slope != 0.0 && next >= low && next <= high {
+            next
+        } else {
+            0.5 * (low + high)
+        };
+    }
+    t
+}
+
+fn slug_eval_curve_ray_x(
+    pts: [[f32; 2]; 4],
+    kind: u32,
+    inv_pixel_x: f32,
+    dir_sign: f32,
+    aliased: bool,
+) -> [f32; 2] {
+    let [q0, q1, q2, q3] = pts;
+    let mut cov = 0.0f32;
+    let mut wgt = 0.0f32;
+
+    if kind == SLUG_CURVE_LINE {
+        let s0 = q0[1] > 0.0;
+        let s1 = q1[1] > 0.0;
+        if s0 != s1 {
+            let denom = q1[1] - q0[1];
+            if denom != 0.0 {
+                let t = (-q0[1] / denom).clamp(0.0, 1.0);
+                let x_cross = q0[0] + (q1[0] - q0[0]) * t;
+                let dir = if s1 { dir_sign } else { -dir_sign };
+                if aliased {
+                    if x_cross > 0.0 {
+                        cov += dir;
+                    }
+                } else {
+                    cov += dir * (x_cross * inv_pixel_x + 0.5).clamp(0.0, 1.0);
+                    wgt = wgt.max((1.0 - (x_cross * inv_pixel_x).abs() * 2.0).max(0.0));
+                }
+            }
+        }
+        return [cov, wgt];
+    }
+
+    if kind == SLUG_CURVE_QUAD {
+        let code = (if q0[1] > 0.0 { 1u32 } else { 0u32 })
+            | (if q1[1] > 0.0 { 2u32 } else { 0u32 })
+            | (if q2[1] > 0.0 { 4u32 } else { 0u32 });
+        if code == 0 || code == 7 {
+            return [0.0, 0.0];
+        }
+        let a = q0[1] - 2.0 * q1[1] + q2[1];
+        let b = q0[1] - q1[1];
+        let c = q0[1];
+        let disc = b * b - a * c;
+        if (code == 2 || code == 5) && disc < 0.0 {
+            return [0.0, 0.0];
+        }
+
+        let sqrt_d = disc.max(0.0).sqrt();
+        let (t_down, t_up) = if a.abs() < 1.0e-6 {
+            let lt = if b.abs() > 1.0e-7 {
+                (c / (2.0 * b)).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            (lt, lt)
+        } else {
+            (
+                ((b - sqrt_d) / a).clamp(0.0, 1.0),
+                ((b + sqrt_d) / a).clamp(0.0, 1.0),
+            )
+        };
+
+        let ax = q0[0] - 2.0 * q1[0] + q2[0];
+        let bx = q0[0] - q1[0];
+        let cx = q0[0];
+
+        if matches!(code, 1 | 2 | 3 | 5) {
+            let xd = (ax * t_down - 2.0 * bx) * t_down + cx;
+            if aliased {
+                if xd > 0.0 {
+                    cov -= dir_sign;
+                }
+            } else {
+                cov -= dir_sign * (xd * inv_pixel_x + 0.5).clamp(0.0, 1.0);
+                wgt = wgt.max((1.0 - (xd * inv_pixel_x).abs() * 2.0).max(0.0));
+            }
+        }
+        if matches!(code, 2 | 4 | 5 | 6) {
+            let xu = (ax * t_up - 2.0 * bx) * t_up + cx;
+            if aliased {
+                if xu > 0.0 {
+                    cov += dir_sign;
+                }
+            } else {
+                cov += dir_sign * (xu * inv_pixel_x + 0.5).clamp(0.0, 1.0);
+                wgt = wgt.max((1.0 - (xu * inv_pixel_x).abs() * 2.0).max(0.0));
+            }
+        }
+        return [cov, wgt];
+    }
+
+    if kind == SLUG_CURVE_CUBIC {
+        if (q0[1] <= 0.0 && q1[1] <= 0.0 && q2[1] <= 0.0 && q3[1] <= 0.0)
+            || (q0[1] > 0.0 && q1[1] > 0.0 && q2[1] > 0.0 && q3[1] > 0.0)
+        {
+            return [0.0, 0.0];
+        }
+        let ky = [q0[1], q1[1], q2[1], q3[1]];
+        let kx = [q0[0], q1[0], q2[0], q3[0]];
+        let turns = slug_cubic_turns(ky);
+        let mut start_t = 0.0f32;
+        let mut start_below = q0[1] <= 0.0;
+        for part in 0..3u32 {
+            let is_last = part == 2;
+            let end_t = if is_last {
+                1.0
+            } else if part == 1 {
+                turns[1]
+            } else {
+                turns[0]
+            };
+            if end_t <= start_t {
+                continue;
+            }
+            let end_below = if is_last {
+                q3[1] <= 0.0
+            } else {
+                slug_cubic_value(ky, end_t) <= 0.0
+            };
+            if start_below != end_below {
+                let mut t = slug_cubic_root_between(ky, start_t, end_t, start_below);
+                if start_t == 0.0 && q0[1] == 0.0 {
+                    t = 0.0;
+                } else if is_last && q3[1] == 0.0 {
+                    t = 1.0;
+                }
+                let xc = slug_cubic_value(kx, t);
+                let dir = if start_below { dir_sign } else { -dir_sign };
+                if aliased {
+                    if xc > 0.0 {
+                        cov += dir;
+                    }
+                } else {
+                    cov += dir * (xc * inv_pixel_x + 0.5).clamp(0.0, 1.0);
+                    wgt = wgt.max((1.0 - (xc * inv_pixel_x).abs() * 2.0).max(0.0));
+                }
+            }
+            start_t = end_t;
+            start_below = end_below;
         }
     }
-    let t = 0.5 * (lo + hi);
-    let omt = 1.0 - t;
-    let x = omt * omt * omt * p0[0]
-        + 3.0 * omt * omt * t * p1[0]
-        + 3.0 * omt * t * t * p2[0]
-        + t * t * t * p3[0];
-    let cov = (x * inv_px + 0.5).clamp(0.0, 1.0);
-    if up { cov } else { -cov }
+
+    [cov, wgt]
+}
+
+fn slug_apply_fill_rule(raw_cov: f32, fill_rule: u32) -> f32 {
+    if fill_rule == 1 {
+        let a = raw_cov.abs();
+        let m = a - 2.0 * (a * 0.5).floor();
+        (1.0 - (1.0 - m).abs()).clamp(0.0, 1.0)
+    } else {
+        raw_cov.abs().clamp(0.0, 1.0)
+    }
+}
+
+fn slug_finalize_coverage(raw_cov: f32, coverage_gamma: f32, flags: u32, stem_boost: f32) -> f32 {
+    let mut cov = raw_cov.clamp(0.0, 1.0);
+    if (flags & 1) != 0 && stem_boost > 0.0 {
+        let boosted = cov.sqrt();
+        cov += (boosted - cov) * stem_boost.clamp(0.0, 1.0);
+    }
+    if coverage_gamma < 0.0 {
+        let encoding = -coverage_gamma;
+        let exponent = if encoding > 13.5 {
+            0.5 + (encoding - 14.0) / 32.0
+        } else {
+            1.0 / (1.0 + (encoding - 1.0) / 10.0)
+        };
+        let bg = (1.0 - cov).clamp(0.0, 1.0).powf(exponent);
+        cov = (255.0 - (bg * 255.0 + 0.5).floor()) / 255.0;
+    } else if coverage_gamma > 0.0 && coverage_gamma != 1.0 {
+        cov = cov.powf(coverage_gamma);
+    }
+    cov.clamp(0.0, 1.0)
+}
+
+fn slug_eval_single_point(
+    cache: &SlugGlyphCache,
+    hdr: &SlugGlyphHeader,
+    em: [f32; 2],
+    inv_footprint: [f32; 2],
+    aliased: bool,
+) -> f32 {
+    let ext_x = (hdr.bounds_max[0] - hdr.bounds_min[0]).max(1.0e-5);
+    let ext_y = (hdr.bounds_max[1] - hdr.bounds_min[1]).max(1.0e-5);
+    let foot_x = 1.0 / inv_footprint[0].max(1.0e-6);
+    let foot_y = 1.0 / inv_footprint[1].max(1.0e-6);
+
+    let mut x_cov = 0.0f32;
+    let mut x_wgt = 0.0f32;
+    if hdr.h_band_count > 0 {
+        let norm_y = ((em[1] - hdr.bounds_min[1]) / ext_y).clamp(0.0, 0.999_999);
+        let h_idx = ((norm_y * hdr.h_band_count as f32) as u32).min(hdr.h_band_count - 1);
+        let h_band = cache.bands[(hdr.h_band_offset + h_idx) as usize];
+        let x_cutoff = em[0] - if aliased { 0.0 } else { 0.5 * foot_x };
+        for i in 0..h_band.count {
+            let c = &cache.curves[cache.band_indices[(h_band.offset + i) as usize] as usize];
+            if c.max_bounds[0] < x_cutoff {
+                break;
+            }
+            let res = slug_eval_curve_ray_x(
+                [
+                    [c.p0[0] - em[0], c.p0[1] - em[1]],
+                    [c.p1[0] - em[0], c.p1[1] - em[1]],
+                    [c.p2[0] - em[0], c.p2[1] - em[1]],
+                    [c.p3[0] - em[0], c.p3[1] - em[1]],
+                ],
+                c.curve_kind,
+                inv_footprint[0],
+                1.0,
+                aliased,
+            );
+            x_cov += res[0];
+            x_wgt = x_wgt.max(res[1]);
+        }
+    }
+
+    if aliased {
+        return if slug_apply_fill_rule(x_cov, hdr.fill_rule) >= 0.5 {
+            1.0
+        } else {
+            0.0
+        };
+    }
+
+    let mut y_cov = 0.0f32;
+    let mut y_wgt = 0.0f32;
+    if hdr.v_band_count > 0 {
+        let norm_x = ((em[0] - hdr.bounds_min[0]) / ext_x).clamp(0.0, 0.999_999);
+        let v_idx = ((norm_x * hdr.v_band_count as f32) as u32).min(hdr.v_band_count - 1);
+        let v_band = cache.bands[(hdr.v_band_offset + v_idx) as usize];
+        let y_cutoff = em[1] - 0.5 * foot_y;
+        for i in 0..v_band.count {
+            let c = &cache.curves[cache.band_indices[(v_band.offset + i) as usize] as usize];
+            if c.max_bounds[1] < y_cutoff {
+                break;
+            }
+            let res = slug_eval_curve_ray_x(
+                [
+                    [c.p0[1] - em[1], c.p0[0] - em[0]],
+                    [c.p1[1] - em[1], c.p1[0] - em[0]],
+                    [c.p2[1] - em[1], c.p2[0] - em[0]],
+                    [c.p3[1] - em[1], c.p3[0] - em[0]],
+                ],
+                c.curve_kind,
+                inv_footprint[1],
+                -1.0,
+                false,
+            );
+            y_cov += res[0];
+            y_wgt = y_wgt.max(res[1]);
+        }
+    }
+
+    let cx = slug_apply_fill_rule(x_cov, hdr.fill_rule);
+    let cy = slug_apply_fill_rule(y_cov, hdr.fill_rule);
+    let denom = (x_wgt + y_wgt).max(1.0 / 65_536.0);
+    let weighted = (cx * x_wgt + cy * y_wgt) / denom;
+    weighted.max(cx.min(cy)).clamp(0.0, 1.0)
 }
 
 fn slug_eval_coverage(
     cache: &SlugGlyphCache,
     hdr: &SlugGlyphHeader,
     em: [f32; 2],
+    local_dx: [f32; 2],
+    local_dy: [f32; 2],
     em_per_px: [f32; 2],
     sample_mode: u32,
 ) -> f32 {
-    let inv_px_x = if sample_mode == SlugGlyphSampleMode::Aliased as u32 {
-        1.0e6
-    } else {
-        1.0 / em_per_px[0].max(1.0e-5)
-    };
-    let inv_px_y = if sample_mode == SlugGlyphSampleMode::Aliased as u32 {
-        1.0e6
-    } else {
-        1.0 / em_per_px[1].max(1.0e-5)
-    };
-
-    let ext_x = (hdr.bounds_max[0] - hdr.bounds_min[0]).max(1.0e-5);
-    let ext_y = (hdr.bounds_max[1] - hdr.bounds_min[1]).max(1.0e-5);
-    let hb_idx = (((em[1] - hdr.bounds_min[1]) / ext_y) * hdr.h_band_count as f32)
-        .floor()
-        .clamp(0.0, (hdr.h_band_count - 1) as f32) as u32;
-    let vb_idx = (((em[0] - hdr.bounds_min[0]) / ext_x) * hdr.v_band_count as f32)
-        .floor()
-        .clamp(0.0, (hdr.v_band_count - 1) as f32) as u32;
-
-    let hband = cache.bands[(hdr.h_band_offset + hb_idx) as usize];
-    let vband = cache.bands[(hdr.v_band_offset + vb_idx) as usize];
-
-    let mut xcov = 0.0f32;
-    let mut xwgt = 0.0f32;
-    let half_px_x = 0.5 * em_per_px[0];
-    for i in 0..hband.count {
-        let c = &cache.curves[cache.band_indices[(hband.offset + i) as usize] as usize];
-        if c.max_bounds[0] < em[0] - half_px_x {
-            break;
-        }
-        let s0 = [c.p0[0] - em[0], c.p0[1] - em[1]];
-        let s1 = [c.p1[0] - em[0], c.p1[1] - em[1]];
-        let s2 = [c.p2[0] - em[0], c.p2[1] - em[1]];
-        let s3 = [c.p3[0] - em[0], c.p3[1] - em[1]];
-        let contrib = match c.curve_kind {
-            SLUG_CURVE_LINE => slug_eval_axis_line(s0, s1, inv_px_x),
-            SLUG_CURVE_QUAD => slug_eval_axis_quad(s0, s1, s2, inv_px_x),
-            _ => slug_eval_axis_cubic(s0, s1, s2, s3, inv_px_x),
-        };
-        xcov += contrib;
-        xwgt = xwgt.max(contrib.abs());
-    }
-
-    let mut ycov = 0.0f32;
-    let mut ywgt = 0.0f32;
-    let half_px_y = 0.5 * em_per_px[1];
-    for i in 0..vband.count {
-        let c = &cache.curves[cache.band_indices[(vband.offset + i) as usize] as usize];
-        if c.max_bounds[1] < em[1] - half_px_y {
-            break;
-        }
-        // Swap (x, y) to evaluate vertical ray along +Y
-        let s0 = [c.p0[1] - em[1], c.p0[0] - em[0]];
-        let s1 = [c.p1[1] - em[1], c.p1[0] - em[0]];
-        let s2 = [c.p2[1] - em[1], c.p2[0] - em[0]];
-        let s3 = [c.p3[1] - em[1], c.p3[0] - em[0]];
-        let contrib = match c.curve_kind {
-            SLUG_CURVE_LINE => -slug_eval_axis_line(s0, s1, inv_px_y),
-            SLUG_CURVE_QUAD => -slug_eval_axis_quad(s0, s1, s2, inv_px_y),
-            _ => -slug_eval_axis_cubic(s0, s1, s2, s3, inv_px_y),
-        };
-        ycov += contrib;
-        ywgt = ywgt.max(contrib.abs());
-    }
-
-    let apply_rule = |w: f32| {
-        if hdr.fill_rule == 1 {
-            let a = w.abs();
-            let m = a - 2.0 * (a * 0.5).floor();
-            (1.0 - (1.0 - m).abs()).clamp(0.0, 1.0)
-        } else {
-            w.abs().clamp(0.0, 1.0)
-        }
-    };
-    let cx = apply_rule(xcov);
-    let cy = apply_rule(ycov);
-    let w_sum = xwgt + ywgt;
-    let cov = if w_sum > 1.0e-5 {
-        (cx * xwgt + cy * ywgt) / w_sum
-    } else {
-        0.5 * (cx + cy)
-    };
+    let inv_fp = [
+        1.0 / em_per_px[0].max(1.0e-6),
+        1.0 / em_per_px[1].max(1.0e-6),
+    ];
     if sample_mode == SlugGlyphSampleMode::Aliased as u32 {
-        if cov >= 0.5 { 1.0 } else { 0.0 }
-    } else {
-        cov.clamp(0.0, 1.0)
+        return slug_eval_single_point(cache, hdr, em, inv_fp, true);
     }
+    if sample_mode == SlugGlyphSampleMode::Supersampled2x2 as u32 {
+        let half_inv = [inv_fp[0] * 2.0, inv_fp[1] * 2.0];
+        let offs = [
+            [
+                local_dx[0] * -0.375 + local_dy[0] * -0.125,
+                local_dx[1] * -0.375 + local_dy[1] * -0.125,
+            ],
+            [
+                local_dx[0] * 0.125 + local_dy[0] * -0.375,
+                local_dx[1] * 0.125 + local_dy[1] * -0.375,
+            ],
+            [
+                local_dx[0] * 0.375 + local_dy[0] * 0.125,
+                local_dx[1] * 0.375 + local_dy[1] * 0.125,
+            ],
+            [
+                local_dx[0] * -0.125 + local_dy[0] * 0.375,
+                local_dx[1] * -0.125 + local_dy[1] * 0.375,
+            ],
+        ];
+        let mut sum = 0.0f32;
+        for o in offs {
+            sum +=
+                slug_eval_single_point(cache, hdr, [em[0] + o[0], em[1] + o[1]], half_inv, false);
+        }
+        return 0.25 * sum;
+    }
+    slug_eval_single_point(cache, hdr, em, inv_fp, false)
 }
 
 fn unproject_em(inv_h: &[[f32; 4]; 4], nx: f32, ny: f32) -> Option<[f32; 2]> {
@@ -831,13 +994,15 @@ pub fn render_slug_glyphs_scalar(
                 let Some(em_dy) = unproject_em(&inv_hom, nx, ny_dy) else {
                     continue;
                 };
-                let dx_x = (em_dx[0] - em[0]).abs();
-                let dy_x = (em_dy[0] - em[0]).abs();
-                let dx_y = (em_dx[1] - em[1]).abs();
-                let dy_y = (em_dy[1] - em[1]).abs();
+                let local_dx = [em_dx[0] - em[0], em_dx[1] - em[1]];
+                let local_dy = [em_dy[0] - em[0], em_dy[1] - em[1]];
                 let em_per_px = [
-                    (dx_x * dx_x + dy_x * dy_x).sqrt().max(1.0e-5),
-                    (dx_y * dx_y + dy_y * dy_y).sqrt().max(1.0e-5),
+                    (local_dx[0] * local_dx[0] + local_dy[0] * local_dy[0])
+                        .sqrt()
+                        .max(1.0e-6),
+                    (local_dx[1] * local_dx[1] + local_dy[1] * local_dy[1])
+                        .sqrt()
+                        .max(1.0e-6),
                 ];
 
                 if em[0] < hdr.bounds_min[0] - em_per_px[0]
@@ -848,7 +1013,16 @@ pub fn render_slug_glyphs_scalar(
                     continue;
                 }
 
-                let cov = slug_eval_coverage(cache, hdr, em, em_per_px, inst.sample_mode);
+                let raw_cov = slug_eval_coverage(
+                    cache,
+                    hdr,
+                    em,
+                    local_dx,
+                    local_dy,
+                    em_per_px,
+                    inst.sample_mode,
+                );
+                let cov = slug_finalize_coverage(raw_cov, inst.extra[0], inst.flags, inst.extra[2]);
                 if cov <= 1.0e-4 {
                     continue;
                 }
@@ -945,14 +1119,18 @@ pub fn render_slug_glyphs_simd(
                 let dyy = ey_dy - ey;
                 let em_px_x = (dxx * dxx + dyx * dyx)
                     .sqrt()
-                    .max(f32x4::splat(1.0e-5))
+                    .max(f32x4::splat(1.0e-6))
                     .to_array();
                 let em_px_y = (dxy * dxy + dyy * dyy)
                     .sqrt()
-                    .max(f32x4::splat(1.0e-5))
+                    .max(f32x4::splat(1.0e-6))
                     .to_array();
                 let ex_a = ex.to_array();
                 let ey_a = ey.to_array();
+                let dxx_a = dxx.to_array();
+                let dxy_a = dxy.to_array();
+                let dyx_a = dyx.to_array();
+                let dyy_a = dyy.to_array();
                 let w_a = w.to_array();
 
                 for l in 0..lanes as usize {
@@ -974,7 +1152,17 @@ pub fn render_slug_glyphs_simd(
                     {
                         continue;
                     }
-                    let cov = slug_eval_coverage(cache, hdr, em, em_per_px, inst.sample_mode);
+                    let raw_cov = slug_eval_coverage(
+                        cache,
+                        hdr,
+                        em,
+                        [dxx_a[l], dxy_a[l]],
+                        [dyx_a[l], dyy_a[l]],
+                        em_per_px,
+                        inst.sample_mode,
+                    );
+                    let cov =
+                        slug_finalize_coverage(raw_cov, inst.extra[0], inst.flags, inst.extra[2]);
                     if cov <= 1.0e-4 {
                         continue;
                     }
@@ -1014,8 +1202,8 @@ pub struct SlugGlyphGpuEngine {
     device: wgpu::Device,
     queue: wgpu::Queue,
     execution_path: SlugExecutionPath,
-    shader_module: wgpu::ShaderModule,
     compute_pipeline: wgpu::ComputePipeline,
+    render_pipeline: wgpu::RenderPipeline,
     cache: SlugGlyphCache,
     instances: Vec<SlugGlyphInstance>,
     headers_buf: Option<wgpu::Buffer>,
@@ -1052,13 +1240,38 @@ impl SlugGlyphGpuEngine {
             compilation_options: Default::default(),
             cache: None,
         });
+        let render_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("ProGPU SlugGlyph Render"),
+            layout: None,
+            vertex: wgpu::VertexState {
+                module: &shader_module,
+                entry_point: Some("vs_slug_glyph"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &shader_module,
+                entry_point: Some("fs_slug_glyph"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
 
         Ok(Self {
             device: device.clone(),
             queue: queue.clone(),
             execution_path,
-            shader_module,
             compute_pipeline,
+            render_pipeline,
             cache: SlugGlyphCache::new(),
             instances: Vec::new(),
             headers_buf: None,
@@ -1149,8 +1362,7 @@ impl SlugGlyphGpuEngine {
         color: [f32; 4],
         sample_mode: SlugGlyphSampleMode,
     ) -> usize {
-        let idx = self.instances.len();
-        self.instances.push(SlugGlyphInstance {
+        self.add_instance(SlugGlyphInstance {
             transform: transform.0,
             inv_transform: Matrix4::IDENTITY.0,
             color,
@@ -1162,7 +1374,14 @@ impl SlugGlyphGpuEngine {
             clip_enabled: 0,
             clip_rect: [0.0; 4],
             extra: [0.0, 1.0, 0.0, 0.0],
-        });
+        })
+    }
+
+    /// Queue a fully customized [`SlugGlyphInstance`] (including optical stem boost,
+    /// coverage gamma, custom dilation, and physical clip rectangle).
+    pub fn add_instance(&mut self, instance: SlugGlyphInstance) -> usize {
+        let idx = self.instances.len();
+        self.instances.push(instance);
         idx
     }
 
@@ -1366,33 +1585,7 @@ impl SlugGlyphGpuEngine {
 
         // RasterShader hardware fragment pass (direct 3D perspective + dpdx/dpdy Jacobian AA)
         let format = wgpu::TextureFormat::Rgba8Unorm;
-        let pipeline = self
-            .device
-            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("ProGPU SlugGlyph Render"),
-                layout: None,
-                vertex: wgpu::VertexState {
-                    module: &self.shader_module,
-                    entry_point: Some("vs_slug_glyph"),
-                    compilation_options: Default::default(),
-                    buffers: &[],
-                },
-                primitive: wgpu::PrimitiveState::default(),
-                depth_stencil: None,
-                multisample: wgpu::MultisampleState::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module: &self.shader_module,
-                    entry_point: Some("fs_slug_glyph"),
-                    compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format,
-                        blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                }),
-                multiview_mask: None,
-                cache: None,
-            });
+        let pipeline = &self.render_pipeline;
         let bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Slug Render BG"),
             layout: &pipeline.get_bind_group_layout(0),
@@ -1477,7 +1670,7 @@ impl SlugGlyphGpuEngine {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            rpass.set_pipeline(&pipeline);
+            rpass.set_pipeline(pipeline);
             rpass.set_bind_group(0, &bg, &[]);
             rpass.draw(0..6, 0..self.instances.len() as u32);
         }

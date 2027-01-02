@@ -592,6 +592,172 @@ void test_slug_all_4_paths_and_pinch_zoom(WGPUDevice device, WGPUQueue queue) {
     progpu_native_slug_context_destroy(zoom_ctx);
 }
 
+void test_sparse_strip_semitransparent_clear_zoomed_gradients_and_buffer_reuse(
+    WGPUDevice device, WGPUQueue queue) {
+    constexpr std::uint32_t W = 128U;
+    constexpr std::uint32_t H = 96U;
+    constexpr float clear[4] = {0.18F, 0.32F, 0.55F, 0.50F};
+
+    // Build a zoomed linear + radial gradient scene with a non-identity similarity transform.
+    SparseTestScene sc;
+    sc.stops.push_back(progpu_native_sparse_strip_gradient_stop{{0.95F, 0.25F, 0.15F, 1.0F}, 0.0F, 0.0F, 0.0F, 0.0F});
+    sc.stops.push_back(progpu_native_sparse_strip_gradient_stop{{0.15F, 0.45F, 0.95F, 1.0F}, 1.0F, 0.0F, 0.0F, 0.0F});
+
+    progpu_native_sparse_strip_path_desc p0{};
+    make_translate_scale(-20.0F, -14.0F, 2.2F, 2.2F, p0.transform);
+    p0.color[0] = 1.0F; p0.color[1] = 1.0F; p0.color[2] = 1.0F; p0.color[3] = 1.0F;
+    p0.clip_rect[0] = 0.0F; p0.clip_rect[1] = 0.0F;
+    p0.clip_rect[2] = static_cast<float>(W); p0.clip_rect[3] = static_cast<float>(H);
+    p0.paint_params0[0] = 12.0F; p0.paint_params0[1] = 10.0F;
+    p0.paint_params0[2] = 58.0F; p0.paint_params0[3] = 44.0F;
+    p0.paint_params1[0] = 0.0F; p0.paint_params1[3] = 0.90F;
+    p0.fill_rule = PROGPU_NATIVE_SPARSE_FILL_NONZERO;
+    p0.paint_type = PROGPU_NATIVE_SPARSE_PAINT_LINEAR_GRADIENT;
+    p0.stop_offset = 0U;
+    p0.stop_count = 2U;
+    sc.paths.push_back(p0);
+    auto add_line = [&](std::uint32_t pi, float x0, float y0, float x1, float y1) {
+        progpu_native_sparse_strip_segment s{};
+        s.p0[0] = x0; s.p0[1] = y0;
+        s.p1[0] = x1; s.p1[1] = y1;
+        s.segment_type = PROGPU_NATIVE_SPARSE_SEG_LINE;
+        s.path_index = pi;
+        sc.segments.push_back(s);
+    };
+    add_line(0U, 12.0F, 10.0F, 58.0F, 10.0F);
+    add_line(0U, 58.0F, 10.0F, 58.0F, 44.0F);
+    add_line(0U, 58.0F, 44.0F, 12.0F, 44.0F);
+    add_line(0U, 12.0F, 44.0F, 12.0F, 10.0F);
+
+    progpu_native_sparse_strip_context* gpu_ctx = nullptr;
+    progpu_native_sparse_strip_context* simd_ctx = nullptr;
+    progpu_native_sparse_strip_context* scalar_ctx = nullptr;
+    check(progpu_native_sparse_strip_context_create(
+        device, queue, PROGPU_NATIVE_COMPUTE_EXECUTION_FORCE_NATIVE_COMPUTE, &gpu_ctx) ==
+        PROGPU_NATIVE_STATUS_SUCCESS, "create reusable gpu sparse ctx");
+    check(progpu_native_sparse_strip_context_create(
+        device, queue, PROGPU_NATIVE_COMPUTE_EXECUTION_FORCE_INTRINSIC_SIMD_CPU, &simd_ctx) ==
+        PROGPU_NATIVE_STATUS_SUCCESS, "create simd sparse ctx");
+    check(progpu_native_sparse_strip_context_create(
+        device, queue, PROGPU_NATIVE_COMPUTE_EXECUTION_FORCE_SCALAR_CPU, &scalar_ctx) ==
+        PROGPU_NATIVE_STATUS_SUCCESS, "create scalar sparse ctx");
+
+    // Multi-frame render on the SAME GPU context to exercise retained scratch buffer reuse
+    // across varying scene sizes and both indirect & pure-compute composite paths.
+    std::vector<std::uint32_t> px_scalar(static_cast<std::size_t>(W) * H, 0U);
+    std::vector<std::uint32_t> px_simd(static_cast<std::size_t>(W) * H, 0U);
+    std::vector<std::uint32_t> px_gpu_ind(static_cast<std::size_t>(W) * H, 0U);
+    std::vector<std::uint32_t> px_gpu_comp(static_cast<std::size_t>(W) * H, 0U);
+
+    progpu_native_sparse_strip_counters cnt{};
+    cnt.struct_size = static_cast<std::uint32_t>(sizeof(cnt));
+
+    check(progpu_native_sparse_strip_context_render_rgba(
+        scalar_ctx, sc.paths.data(), static_cast<std::uint32_t>(sc.paths.size()),
+        sc.segments.data(), static_cast<std::uint32_t>(sc.segments.size()),
+        sc.stops.data(), static_cast<std::uint32_t>(sc.stops.size()),
+        W, H, 1.0F, clear, 0U, px_scalar.data(), px_scalar.size(), &cnt) == PROGPU_NATIVE_STATUS_SUCCESS,
+        "scalar semi-transparent clear + zoomed gradient");
+    check(progpu_native_sparse_strip_context_render_rgba(
+        simd_ctx, sc.paths.data(), static_cast<std::uint32_t>(sc.paths.size()),
+        sc.segments.data(), static_cast<std::uint32_t>(sc.segments.size()),
+        sc.stops.data(), static_cast<std::uint32_t>(sc.stops.size()),
+        W, H, 1.0F, clear, 0U, px_simd.data(), px_simd.size(), &cnt) == PROGPU_NATIVE_STATUS_SUCCESS,
+        "simd semi-transparent clear + zoomed gradient");
+
+    for (int frame = 0; frame < 3; ++frame) {
+        check(progpu_native_sparse_strip_context_render_rgba(
+            gpu_ctx, sc.paths.data(), static_cast<std::uint32_t>(sc.paths.size()),
+            sc.segments.data(), static_cast<std::uint32_t>(sc.segments.size()),
+            sc.stops.data(), static_cast<std::uint32_t>(sc.stops.size()),
+            W, H, 1.0F, clear, 0U, px_gpu_ind.data(), px_gpu_ind.size(), &cnt) == PROGPU_NATIVE_STATUS_SUCCESS,
+            "gpu reused indirect frame");
+        check(cnt.overflow_flags == 0U, "zero overflow on reused gpu indirect frame");
+        check(progpu_native_sparse_strip_context_render_rgba(
+            gpu_ctx, sc.paths.data(), static_cast<std::uint32_t>(sc.paths.size()),
+            sc.segments.data(), static_cast<std::uint32_t>(sc.segments.size()),
+            sc.stops.data(), static_cast<std::uint32_t>(sc.stops.size()),
+            W, H, 1.0F, clear, 1U, px_gpu_comp.data(), px_gpu_comp.size(), &cnt) == PROGPU_NATIVE_STATUS_SUCCESS,
+            "gpu reused pure-compute frame");
+        check(cnt.overflow_flags == 0U, "zero overflow on reused gpu pure-compute frame");
+    }
+
+    const auto d_simd = compare_rgba(px_scalar, px_simd, 0U);
+    const auto d_ind = compare_rgba(px_scalar, px_gpu_ind, 0U);
+    const auto d_comp = compare_rgba(px_scalar, px_gpu_comp, 0U);
+    const auto d_pair = compare_rgba(px_gpu_ind, px_gpu_comp, 0U);
+    std::cout << "[SparseStrip SemiClear+ZoomGrad+Reuse] MAE(simd=" << d_simd.mae
+              << ", ind=" << d_ind.mae << ", comp=" << d_comp.mae << ", pair=" << d_pair.mae << ")\n";
+    check(d_simd.mae <= 1.0, "SemiClear+ZoomGrad SIMD vs Scalar MAE <= 1.0");
+    check(d_ind.mae <= 2.5, "SemiClear+ZoomGrad GPU Indirect vs Scalar MAE <= 2.5");
+    check(d_comp.mae <= 2.5, "SemiClear+ZoomGrad GPU PureCompute vs Scalar MAE <= 2.5");
+    check(d_pair.mae <= 1.5, "SemiClear+ZoomGrad GPU Indirect vs PureCompute MAE <= 1.5");
+
+    progpu_native_sparse_strip_context_destroy(gpu_ctx);
+    progpu_native_sparse_strip_context_destroy(simd_ctx);
+    progpu_native_sparse_strip_context_destroy(scalar_ctx);
+}
+
+void test_slug_stem_boost_and_2x2_rgss_differential(WGPUDevice device, WGPUQueue queue) {
+    constexpr std::uint32_t W = 96U;
+    constexpr std::uint32_t H = 96U;
+    constexpr float clear[4] = {0.06F, 0.08F, 0.12F, 1.0F};
+    float vp[16];
+    make_ortho_vp(static_cast<float>(W), static_cast<float>(H), vp);
+    const auto glyph_o = build_quadratic_o_glyph();
+
+    auto render_mode = [&](std::uint32_t pref, std::uint32_t flags, float stem_boost,
+                           std::vector<std::uint32_t>& out_px) {
+        progpu_native_slug_context* ctx = nullptr;
+        check(progpu_native_slug_context_create(device, queue, pref, &ctx) == PROGPU_NATIVE_STATUS_SUCCESS,
+            "create stem-boost slug ctx");
+        std::uint32_t id_o = 0U;
+        check(progpu_native_slug_context_add_glyph(ctx, glyph_o.data(), static_cast<std::uint32_t>(glyph_o.size()),
+            PROGPU_NATIVE_SPARSE_FILL_NONZERO, &id_o) == PROGPU_NATIVE_STATUS_SUCCESS, "add O for stem boost");
+        progpu_native_slug_instance_desc inst{};
+        make_translate_scale(22.0F, 22.0F, 48.0F, 48.0F, inst.transform);
+        inst.color[0] = 0.96F; inst.color[1] = 0.94F; inst.color[2] = 0.88F; inst.color[3] = 1.0F;
+        inst.glyph_index = id_o;
+        inst.sample_mode = PROGPU_NATIVE_SLUG_SAMPLE_SUPERSAMPLED_2X2;
+        inst.flags = flags;
+        inst.extra[1] = 1.0F;
+        inst.extra[2] = stem_boost;
+        out_px.assign(static_cast<std::size_t>(W) * H, 0U);
+        progpu_native_slug_glyph_counters cnt{};
+        cnt.struct_size = static_cast<std::uint32_t>(sizeof(cnt));
+        check(progpu_native_slug_context_render_rgba(
+            ctx, &inst, 1U, vp, W, H, 1.0F, clear, out_px.data(), out_px.size(), &cnt) ==
+            PROGPU_NATIVE_STATUS_SUCCESS, "render stem-boost slug");
+        progpu_native_slug_context_destroy(ctx);
+    };
+
+    std::vector<std::uint32_t> px_scalar, px_simd, px_comp, px_frag, px_unboosted;
+    render_mode(PROGPU_NATIVE_COMPUTE_EXECUTION_FORCE_SCALAR_CPU, 0U, 0.0F, px_unboosted);
+    render_mode(PROGPU_NATIVE_COMPUTE_EXECUTION_FORCE_SCALAR_CPU, 1U, 0.35F, px_scalar);
+    render_mode(PROGPU_NATIVE_COMPUTE_EXECUTION_FORCE_INTRINSIC_SIMD_CPU, 1U, 0.35F, px_simd);
+    render_mode(PROGPU_NATIVE_COMPUTE_EXECUTION_FORCE_NATIVE_COMPUTE, 1U, 0.35F, px_comp);
+    render_mode(PROGPU_NATIVE_COMPUTE_EXECUTION_AUTO, 1U, 0.35F, px_frag);
+
+    auto sum_luma = [](const std::vector<std::uint32_t>& px) {
+        std::uint64_t total = 0U;
+        for (std::uint32_t v : px) {
+            total += (v & 0xFFU) + ((v >> 8U) & 0xFFU) + ((v >> 16U) & 0xFFU);
+        }
+        return total;
+    };
+    check(sum_luma(px_scalar) > sum_luma(px_unboosted),
+        "Optical stem boost must increase edge luminance over unboosted rendering");
+
+    const auto d_simd = compare_rgba(px_scalar, px_simd, 0U);
+    const auto d_comp = compare_rgba(px_scalar, px_comp, 0U);
+    const auto d_frag = compare_rgba(px_scalar, px_frag, 0U);
+    std::cout << "[Slug 2x2 RGSS + StemBoost] MAE(simd=" << d_simd.mae
+              << ", comp=" << d_comp.mae << ", frag=" << d_frag.mae << ")\n";
+    check(d_simd.mae <= 1.0, "StemBoost SIMD vs Scalar MAE <= 1.0");
+    check(d_comp.mae <= 2.5, "StemBoost Compute vs Scalar MAE <= 2.5");
+    check(d_frag.mae <= 3.0, "StemBoost Fragment vs Scalar MAE <= 3.0");
+}
+
 }  // namespace
 
 int main() {
@@ -605,7 +771,9 @@ int main() {
         "WebGPU adapter/device acquisition succeeded on Vulkan/Lavapipe");
 
     test_sparse_strip_all_5_paths(device, queue);
+    test_sparse_strip_semitransparent_clear_zoomed_gradients_and_buffer_reuse(device, queue);
     test_slug_all_4_paths_and_pinch_zoom(device, queue);
+    test_slug_stem_boost_and_2x2_rgss_differential(device, queue);
 
     wgpuQueueRelease(queue);
     wgpuDeviceRelease(device);

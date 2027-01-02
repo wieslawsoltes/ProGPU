@@ -29,7 +29,7 @@
 #if defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
 #define PROGPU_SLUG_SIMD_SSE2 1
 #include <emmintrin.h>
-#elif defined(__ARM_NEON) || defined(__aarch64__)
+#elif defined(__aarch64__) || defined(_M_ARM64)
 #define PROGPU_SLUG_SIMD_NEON 1
 #include <arm_neon.h>
 #endif
@@ -644,7 +644,9 @@ WGPUBuffer create_buf(
     WGPUBufferDescriptor desc{};
     desc.label = webgpu::string_view(label);
     desc.size = std::max<std::uint64_t>(size, 16U);
-    desc.usage = usage | (initial_bytes != 0U ? WGPUBufferUsage_CopyDst : 0U);
+    desc.usage = usage | (initial_bytes != 0U
+        ? static_cast<webgpu::buffer_usage_flags>(WGPUBufferUsage_CopyDst)
+        : static_cast<webgpu::buffer_usage_flags>(0U));
     WGPUBuffer buf = wgpuDeviceCreateBuffer(device, &desc);
     if (buf != nullptr && initial_data != nullptr && initial_bytes != 0U) {
         wgpuQueueWriteBuffer(queue, buf, 0U, initial_data, initial_bytes);
@@ -658,6 +660,29 @@ void release_buf(WGPUBuffer& buf) noexcept {
         wgpuBufferRelease(buf);
         buf = nullptr;
     }
+}
+
+inline float slug_finalize_coverage(
+    float raw_cov,
+    float coverage_gamma,
+    std::uint32_t flags,
+    float stem_boost) noexcept {
+    float cov = clampf(raw_cov, 0.0F, 1.0F);
+    if ((flags & 1U) != 0U && stem_boost > 0.0F) {
+        const float boosted = std::sqrt(cov);
+        cov = cov + (boosted - cov) * clampf(stem_boost, 0.0F, 1.0F);
+    }
+    if (coverage_gamma < 0.0F) {
+        const float encoding = -coverage_gamma;
+        const float exponent = encoding > 13.5F
+            ? 0.5F + (encoding - 14.0F) / 32.0F
+            : 1.0F / (1.0F + (encoding - 1.0F) / 10.0F);
+        const float bg = std::pow(clampf(1.0F - cov, 0.0F, 1.0F), exponent);
+        cov = (255.0F - std::floor(bg * 255.0F + 0.5F)) / 255.0F;
+    } else if (coverage_gamma > 0.0F && coverage_gamma != 1.0F) {
+        cov = std::pow(cov, coverage_gamma);
+    }
+    return clampf(cov, 0.0F, 1.0F);
 }
 
 }  // namespace
@@ -897,7 +922,8 @@ void render_scalar(
                     pos[1] < inst.bounds_min[1] - pad_y || pos[1] > inst.bounds_max[1] + pad_y) {
                     continue;
                 }
-                const float cov = slug_eval_coverage(cache, hdr, pos, dx, dy, inst.sample_mode);
+                const float raw_cov = slug_eval_coverage(cache, hdr, pos, dx, dy, inst.sample_mode);
+                const float cov = slug_finalize_coverage(raw_cov, inst.extra[0], inst.flags, inst.extra[2]);
                 if (cov <= 1.0e-4F) {
                     continue;
                 }
@@ -1005,12 +1031,13 @@ void render_simd(
                         a_ey[l] < inst.bounds_min[1] - a_fpy[l] || a_ey[l] > inst.bounds_max[1] + a_fpy[l]) {
                         continue;
                     }
-                    const float cov = slug_eval_coverage(
+                    const float raw_cov = slug_eval_coverage(
                         cache, hdr,
                         {a_ex[l], a_ey[l]},
                         {a_dxx[l], a_dxy[l]},
                         {a_dyx[l], a_dyy[l]},
                         inst.sample_mode);
+                    const float cov = slug_finalize_coverage(raw_cov, inst.extra[0], inst.flags, inst.extra[2]);
                     if (cov <= 1.0e-4F) {
                         continue;
                     }
@@ -1107,12 +1134,13 @@ void render_simd(
                         a_ey[l] < inst.bounds_min[1] - a_fpy[l] || a_ey[l] > inst.bounds_max[1] + a_fpy[l]) {
                         continue;
                     }
-                    const float cov = slug_eval_coverage(
+                    const float raw_cov = slug_eval_coverage(
                         cache, hdr,
                         {a_ex[l], a_ey[l]},
                         {a_dxx[l], a_dxy[l]},
                         {a_dyx[l], a_dyy[l]},
                         inst.sample_mode);
+                    const float cov = slug_finalize_coverage(raw_cov, inst.extra[0], inst.flags, inst.extra[2]);
                     if (cov <= 1.0e-4F) {
                         continue;
                     }

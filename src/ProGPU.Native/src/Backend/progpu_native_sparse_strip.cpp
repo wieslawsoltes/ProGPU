@@ -30,7 +30,7 @@
 #if defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
 #define PROGPU_SPARSE_SIMD_SSE2 1
 #include <emmintrin.h>
-#elif defined(__ARM_NEON) || defined(__aarch64__)
+#elif defined(__aarch64__) || defined(_M_ARM64)
 #define PROGPU_SPARSE_SIMD_NEON 1
 #include <arm_neon.h>
 #endif
@@ -1188,7 +1188,9 @@ WGPUBuffer create_buf(
     WGPUBufferDescriptor desc{};
     desc.label = webgpu::string_view(label);
     desc.size = std::max<std::uint64_t>(size, 16U);
-    desc.usage = usage | (initial_bytes != 0U ? WGPUBufferUsage_CopyDst : 0U);
+    desc.usage = usage | (initial_bytes != 0U
+        ? static_cast<webgpu::buffer_usage_flags>(WGPUBufferUsage_CopyDst)
+        : static_cast<webgpu::buffer_usage_flags>(0U));
     WGPUBuffer buf = wgpuDeviceCreateBuffer(device, &desc);
     if (buf != nullptr && initial_data != nullptr && initial_bytes != 0U) {
         wgpuQueueWriteBuffer(queue, buf, 0U, initial_data, initial_bytes);
@@ -1202,6 +1204,65 @@ void release_buf(WGPUBuffer& buf) noexcept {
         wgpuBufferRelease(buf);
         buf = nullptr;
     }
+}
+
+struct CachedBuffer {
+    WGPUBuffer buf = nullptr;
+    std::uint64_t capacity = 0U;
+
+    void release() noexcept {
+        release_buf(buf);
+        capacity = 0U;
+    }
+
+    bool ensure(
+        WGPUDevice device,
+        const char* label,
+        std::uint64_t min_bytes,
+        webgpu::buffer_usage_flags usage) noexcept {
+        const std::uint64_t needed = std::max<std::uint64_t>(min_bytes, 16U);
+        if (buf != nullptr && capacity >= needed) {
+            return true;
+        }
+        release();
+        WGPUBufferDescriptor desc{};
+        desc.label = webgpu::string_view(label);
+        desc.size = needed;
+        desc.usage = usage;
+        buf = wgpuDeviceCreateBuffer(device, &desc);
+        if (buf == nullptr) {
+            return false;
+        }
+        capacity = needed;
+        return true;
+    }
+
+    bool ensure_and_write(
+        WGPUDevice device,
+        WGPUQueue queue,
+        const char* label,
+        std::uint64_t min_bytes,
+        webgpu::buffer_usage_flags usage,
+        const void* data,
+        std::size_t write_bytes) noexcept {
+        const webgpu::buffer_usage_flags full_usage =
+            usage | static_cast<webgpu::buffer_usage_flags>(WGPUBufferUsage_CopyDst);
+        if (!ensure(device, label, min_bytes, full_usage)) {
+            return false;
+        }
+        if (data != nullptr && write_bytes != 0U) {
+            wgpuQueueWriteBuffer(queue, buf, 0U, data, write_bytes);
+        }
+        return true;
+    }
+};
+
+std::uint32_t next_power_of_two_min_512(std::uint32_t value) noexcept {
+    std::uint32_t p = 512U;
+    while (p < value && p < (1U << 21U)) {
+        p <<= 1U;
+    }
+    return p;
 }
 
 }  // namespace
@@ -1337,11 +1398,74 @@ struct progpu_native_sparse_strip_context final {
     progpu::native::sparse_strip::ComputeStage emit_strips;
     progpu::native::sparse_strip::ComputeStage fine_composite;
 
+    // Retained growing GPU buffers across frames (zero steady-state device buffer allocations).
+    std::uint32_t max_flat_lines = progpu::native::sparse_strip::kDefaultMaxFlatLines;
+    std::uint32_t max_tile_segments = progpu::native::sparse_strip::kDefaultMaxTileSegments;
+    std::uint32_t max_active_tiles = progpu::native::sparse_strip::kDefaultMaxActiveTiles;
+    std::uint32_t max_active_rows = progpu::native::sparse_strip::kDefaultMaxActiveRows;
+    std::uint32_t max_strips = progpu::native::sparse_strip::kDefaultMaxStrips;
+    std::uint32_t max_alpha_cols = progpu::native::sparse_strip::kDefaultMaxAlphaCols;
+    std::uint32_t cached_sort_capacity = 0U;
+    std::vector<progpu::native::sparse_strip::SortStepSpec> cached_sort_specs;
+
+    progpu::native::sparse_strip::CachedBuffer uniforms_buf;
+    progpu::native::sparse_strip::CachedBuffer comp_uniforms_buf;
+    progpu::native::sparse_strip::CachedBuffer paths_buf;
+    progpu::native::sparse_strip::CachedBuffer stops_buf;
+    progpu::native::sparse_strip::CachedBuffer segs_buf;
+    progpu::native::sparse_strip::CachedBuffer flat_lines_buf;
+    progpu::native::sparse_strip::CachedBuffer counters_buf;
+    progpu::native::sparse_strip::CachedBuffer indirect_slots_buf;
+    progpu::native::sparse_strip::CachedBuffer tile_segs_buf;
+    progpu::native::sparse_strip::CachedBuffer sort_entries_buf;
+    progpu::native::sparse_strip::CachedBuffer sort_uniforms_buf;
+    progpu::native::sparse_strip::CachedBuffer sort_specs_buf;
+    progpu::native::sparse_strip::CachedBuffer tile_scan_meta_buf;
+    progpu::native::sparse_strip::CachedBuffer block_totals_buf;
+    progpu::native::sparse_strip::CachedBuffer active_tiles_buf;
+    progpu::native::sparse_strip::CachedBuffer active_rows_buf;
+    progpu::native::sparse_strip::CachedBuffer tile_local_areas_buf;
+    progpu::native::sparse_strip::CachedBuffer strips_buf;
+    progpu::native::sparse_strip::CachedBuffer alphas_buf;
+    progpu::native::sparse_strip::CachedBuffer draw_indirect_buf;
+    progpu::native::sparse_strip::CachedBuffer compute_pixels_buf;
+    progpu::native::sparse_strip::CachedBuffer counters_read_buf;
+    progpu::native::sparse_strip::CachedBuffer pixels_read_buf;
+
     ~progpu_native_sparse_strip_context() {
         release_gpu();
     }
 
+    void release_scratch_buffers() noexcept {
+        pixels_read_buf.release();
+        counters_read_buf.release();
+        compute_pixels_buf.release();
+        draw_indirect_buf.release();
+        alphas_buf.release();
+        strips_buf.release();
+        tile_local_areas_buf.release();
+        active_rows_buf.release();
+        active_tiles_buf.release();
+        block_totals_buf.release();
+        tile_scan_meta_buf.release();
+        sort_specs_buf.release();
+        sort_uniforms_buf.release();
+        sort_entries_buf.release();
+        tile_segs_buf.release();
+        indirect_slots_buf.release();
+        counters_buf.release();
+        flat_lines_buf.release();
+        segs_buf.release();
+        stops_buf.release();
+        paths_buf.release();
+        comp_uniforms_buf.release();
+        uniforms_buf.release();
+        cached_sort_capacity = 0U;
+        cached_sort_specs.clear();
+    }
+
     void release_gpu() noexcept {
+        release_scratch_buffers();
         flatten.release();
         prepare_bin.release();
         bin_tiles.release();
@@ -1659,32 +1783,12 @@ struct progpu_native_sparse_strip_context final {
             (stops != nullptr && stop_count > 0U) ? stops : &dummy_stop;
         const std::uint32_t stops_cnt = (stops != nullptr && stop_count > 0U) ? stop_count : 1U;
 
-        WGPUBuffer paths_buf = create_buf(
-            device, queue, "SS Paths",
-            static_cast<std::uint64_t>(path_count) * sizeof(progpu_native_sparse_strip_path_desc),
-            WGPUBufferUsage_Storage,
-            paths,
-            static_cast<std::size_t>(path_count) * sizeof(progpu_native_sparse_strip_path_desc));
-        WGPUBuffer stops_buf = create_buf(
-            device, queue, "SS Stops",
-            static_cast<std::uint64_t>(stops_cnt) * sizeof(progpu_native_sparse_strip_gradient_stop),
-            WGPUBufferUsage_Storage,
-            stops_ptr,
-            static_cast<std::size_t>(stops_cnt) * sizeof(progpu_native_sparse_strip_gradient_stop));
-
-        SparseCompositeUniforms comp_u{};
-        comp_u.viewport_width = width;
-        comp_u.viewport_height = height;
-        comp_u.max_alpha_cols = kDefaultMaxAlphaCols;
-        comp_u.dpi_scale = dpi_scale;
-        WGPUBuffer comp_uniforms_buf = create_buf(
-            device, queue, "SS Composite Uniforms", sizeof(comp_u),
-            WGPUBufferUsage_Uniform, &comp_u, sizeof(comp_u));
-
-        if (paths_buf == nullptr || stops_buf == nullptr || comp_uniforms_buf == nullptr) {
-            release_buf(comp_uniforms_buf);
-            release_buf(stops_buf);
-            release_buf(paths_buf);
+        const std::size_t path_bytes =
+            static_cast<std::size_t>(path_count) * sizeof(progpu_native_sparse_strip_path_desc);
+        const std::size_t stop_bytes =
+            static_cast<std::size_t>(stops_cnt) * sizeof(progpu_native_sparse_strip_gradient_stop);
+        if (!paths_buf.ensure_and_write(device, queue, "SS Paths", path_bytes, WGPUBufferUsage_Storage, paths, path_bytes) ||
+            !stops_buf.ensure_and_write(device, queue, "SS Stops", stop_bytes, WGPUBufferUsage_Storage, stops_ptr, stop_bytes)) {
             return PROGPU_NATIVE_STATUS_OUT_OF_MEMORY;
         }
 
@@ -1699,314 +1803,316 @@ struct progpu_native_sparse_strip_context final {
                     out_rgba,
                     static_cast<std::size_t>(width) * static_cast<std::size_t>(height),
                     clear_w);
-                release_buf(comp_uniforms_buf);
-                release_buf(stops_buf);
-                release_buf(paths_buf);
                 return PROGPU_NATIVE_STATUS_SUCCESS;
             }
+            SparseCompositeUniforms comp_u{};
+            comp_u.viewport_width = width;
+            comp_u.viewport_height = height;
+            comp_u.max_alpha_cols = std::max<std::uint32_t>(
+                static_cast<std::uint32_t>(built.alphas.size()), 1U);
+            comp_u.dpi_scale = dpi_scale;
             const std::uint32_t dummy_alpha = 0U;
-            WGPUBuffer strips_buf = create_buf(
-                device, queue, "SS Hybrid Strips",
-                static_cast<std::uint64_t>(built.strips.size()) * sizeof(SparseStrip),
-                WGPUBufferUsage_Storage,
-                built.strips.data(),
-                built.strips.size() * sizeof(SparseStrip));
-            WGPUBuffer alphas_buf = create_buf(
-                device, queue, "SS Hybrid Alphas",
-                std::max<std::uint64_t>(built.alphas.size() * sizeof(std::uint32_t), 16U),
-                WGPUBufferUsage_Storage,
-                built.alphas.empty() ? &dummy_alpha : built.alphas.data(),
-                built.alphas.empty() ? sizeof(std::uint32_t) : built.alphas.size() * sizeof(std::uint32_t));
-            bool ok = false;
-            if (strips_buf != nullptr && alphas_buf != nullptr) {
-                ok = render_graphics_composite_readback(
-                    width, height, clear_color, comp_uniforms_buf, paths_buf,
-                    strips_buf, alphas_buf, stops_buf, nullptr,
-                    static_cast<std::uint32_t>(built.strips.size()), out_rgba);
+            const std::size_t strip_bytes = built.strips.size() * sizeof(SparseStrip);
+            const std::size_t alpha_bytes = built.alphas.empty()
+                ? sizeof(std::uint32_t)
+                : built.alphas.size() * sizeof(std::uint32_t);
+            if (!comp_uniforms_buf.ensure_and_write(device, queue, "SS Composite Uniforms", sizeof(comp_u), WGPUBufferUsage_Uniform, &comp_u, sizeof(comp_u)) ||
+                !strips_buf.ensure_and_write(device, queue, "SS Strips", strip_bytes, WGPUBufferUsage_Storage, built.strips.data(), strip_bytes) ||
+                !alphas_buf.ensure_and_write(device, queue, "SS Alphas", alpha_bytes, WGPUBufferUsage_Storage,
+                    built.alphas.empty() ? &dummy_alpha : built.alphas.data(), alpha_bytes)) {
+                return PROGPU_NATIVE_STATUS_OUT_OF_MEMORY;
             }
-            release_buf(alphas_buf);
-            release_buf(strips_buf);
-            release_buf(comp_uniforms_buf);
-            release_buf(stops_buf);
-            release_buf(paths_buf);
+            const bool ok = render_graphics_composite_readback(
+                width, height, clear_color, comp_uniforms_buf.buf, paths_buf.buf,
+                strips_buf.buf, alphas_buf.buf, stops_buf.buf, nullptr,
+                static_cast<std::uint32_t>(built.strips.size()), out_rgba);
             return ok ? PROGPU_NATIVE_STATUS_SUCCESS : PROGPU_NATIVE_STATUS_INTERNAL_ERROR;
         }
 
-        // Full 5-stage GPU-driven NativeCompute path.
-        std::vector<SortStepSpec> sort_specs;
-        std::vector<SortStepUniformAligned> sort_uniforms;
-        build_sort_schedule(kDefaultMaxTileSegments, sort_specs, sort_uniforms);
+        // Full 5-stage GPU-driven NativeCompute path with dynamic retained scratch buffers
+        // and automatic single-retry growth on overflow.
+        const std::uint32_t needed_flat = std::max(
+            kDefaultMaxFlatLines,
+            next_power_of_two_min_512(segment_count * 8U));
+        const std::uint32_t needed_tile_segs = std::max(
+            kDefaultMaxTileSegments,
+            next_power_of_two_min_512(needed_flat * 2U));
+        max_flat_lines = std::max(max_flat_lines, needed_flat);
+        max_tile_segments = std::max(max_tile_segments, needed_tile_segs);
+        max_active_tiles = std::max(max_active_tiles, max_tile_segments);
+        max_active_rows = std::max(max_active_rows, max_active_tiles / 2U);
+        max_strips = std::max(max_strips, max_active_tiles);
+        max_alpha_cols = std::max(max_alpha_cols, max_active_tiles * 4U);
 
-        const std::uint32_t tile_cols = (width + 3U) / 4U;
-        const std::uint32_t tile_rows = (height + 3U) / 4U;
-
-        SparseStripUniforms u{};
-        u.viewport_width = width;
-        u.viewport_height = height;
-        u.tile_cols = tile_cols;
-        u.tile_rows = tile_rows;
-        u.path_count = path_count;
-        u.raw_segment_count = segment_count;
-        u.max_flat_lines = kDefaultMaxFlatLines;
-        u.max_tile_segments = kDefaultMaxTileSegments;
-        u.max_active_tiles = kDefaultMaxActiveTiles;
-        u.max_active_rows = kDefaultMaxActiveRows;
-        u.max_strips = kDefaultMaxStrips;
-        u.max_alpha_cols = kDefaultMaxAlphaCols;
-        u.dpi_scale = dpi_scale;
-        u.clear_r = clear_color[0];
-        u.clear_g = clear_color[1];
-        u.clear_b = clear_color[2];
-        u.clear_a = clear_color[3];
-        u.sort_step_count = static_cast<std::uint32_t>(sort_specs.size());
-
-        const SparseCountersGpu zero_counters{};
-        const DrawIndirectArgs zero_draw{6U, 0U, 0U, 0U};
-
-        WGPUBuffer uniforms_buf = create_buf(device, queue, "SS Uniforms", sizeof(u), WGPUBufferUsage_Uniform, &u, sizeof(u));
-        WGPUBuffer segs_buf = create_buf(device, queue, "SS RawSegs", static_cast<std::uint64_t>(segment_count) * sizeof(progpu_native_sparse_strip_segment), WGPUBufferUsage_Storage, segments, static_cast<std::size_t>(segment_count) * sizeof(progpu_native_sparse_strip_segment));
-        WGPUBuffer flat_lines_buf = create_buf(device, queue, "SS FlatLines", static_cast<std::uint64_t>(kDefaultMaxFlatLines) * sizeof(FlatLine), WGPUBufferUsage_Storage);
-        WGPUBuffer counters_buf = create_buf(device, queue, "SS Counters", sizeof(SparseCountersGpu), WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc, &zero_counters, sizeof(zero_counters));
-        WGPUBuffer indirect_slots_buf = create_buf(device, queue, "SS IndirectSlots", static_cast<std::uint64_t>(kIndirectSortStepsBase + sort_specs.size() + 4U) * sizeof(DispatchIndirectSlot), WGPUBufferUsage_Storage | WGPUBufferUsage_Indirect);
-        WGPUBuffer tile_segs_buf = create_buf(device, queue, "SS TileSegs", static_cast<std::uint64_t>(kDefaultMaxTileSegments) * sizeof(TileSegment), WGPUBufferUsage_Storage);
-        WGPUBuffer sort_entries_buf = create_buf(device, queue, "SS SortEntries", static_cast<std::uint64_t>(kDefaultMaxTileSegments) * sizeof(TileSortEntry), WGPUBufferUsage_Storage);
-        WGPUBuffer sort_uniforms_buf = create_buf(device, queue, "SS SortUniforms", static_cast<std::uint64_t>(sort_uniforms.size()) * sizeof(SortStepUniformAligned), WGPUBufferUsage_Uniform, sort_uniforms.data(), sort_uniforms.size() * sizeof(SortStepUniformAligned));
-        WGPUBuffer sort_specs_buf = create_buf(device, queue, "SS SortSpecs", static_cast<std::uint64_t>(sort_specs.size()) * sizeof(SortStepSpec), WGPUBufferUsage_Storage, sort_specs.data(), sort_specs.size() * sizeof(SortStepSpec));
-
-        WGPUBuffer tile_scan_meta_buf = create_buf(device, queue, "SS TileScanMeta", static_cast<std::uint64_t>(kDefaultMaxTileSegments) * 8U, WGPUBufferUsage_Storage);
-        WGPUBuffer block_totals_buf = create_buf(device, queue, "SS BlockTotals", 256U * 8U, WGPUBufferUsage_Storage);
-        WGPUBuffer active_tiles_buf = create_buf(device, queue, "SS ActiveTiles", static_cast<std::uint64_t>(kDefaultMaxActiveTiles) * sizeof(ActiveTile), WGPUBufferUsage_Storage);
-        WGPUBuffer active_rows_buf = create_buf(device, queue, "SS ActiveRows", static_cast<std::uint64_t>(kDefaultMaxActiveRows) * sizeof(ActiveRow), WGPUBufferUsage_Storage);
-        WGPUBuffer tile_local_areas_buf = create_buf(device, queue, "SS TileLocalAreas", static_cast<std::uint64_t>(kDefaultMaxActiveTiles) * 4U * 16U, WGPUBufferUsage_Storage);
-        WGPUBuffer strips_buf = create_buf(device, queue, "SS Strips", static_cast<std::uint64_t>(kDefaultMaxStrips) * sizeof(SparseStrip), WGPUBufferUsage_Storage);
-        WGPUBuffer alphas_buf = create_buf(device, queue, "SS Alphas", static_cast<std::uint64_t>(kDefaultMaxAlphaCols) * sizeof(std::uint32_t), WGPUBufferUsage_Storage);
-        WGPUBuffer draw_indirect_buf = create_buf(device, queue, "SS DrawIndirect", sizeof(DrawIndirectArgs), WGPUBufferUsage_Storage | WGPUBufferUsage_Indirect | WGPUBufferUsage_CopySrc, &zero_draw, sizeof(zero_draw));
-        const std::uint64_t pixel_bytes = static_cast<std::uint64_t>(width) * static_cast<std::uint64_t>(height) * 4U;
-        WGPUBuffer compute_pixels_buf = create_buf(
-            device, queue, "SS ComputePixels",
-            use_pure_compute_composite ? pixel_bytes : 16U,
-            WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc);
-
-        auto release_all_scratch = [&]() noexcept {
-            release_buf(compute_pixels_buf);
-            release_buf(draw_indirect_buf);
-            release_buf(alphas_buf);
-            release_buf(strips_buf);
-            release_buf(tile_local_areas_buf);
-            release_buf(active_rows_buf);
-            release_buf(active_tiles_buf);
-            release_buf(block_totals_buf);
-            release_buf(tile_scan_meta_buf);
-            release_buf(sort_specs_buf);
-            release_buf(sort_uniforms_buf);
-            release_buf(sort_entries_buf);
-            release_buf(tile_segs_buf);
-            release_buf(indirect_slots_buf);
-            release_buf(counters_buf);
-            release_buf(flat_lines_buf);
-            release_buf(segs_buf);
-            release_buf(uniforms_buf);
-            release_buf(comp_uniforms_buf);
-            release_buf(stops_buf);
-            release_buf(paths_buf);
-        };
-
-        if (uniforms_buf == nullptr || segs_buf == nullptr || flat_lines_buf == nullptr ||
-            counters_buf == nullptr || indirect_slots_buf == nullptr || tile_segs_buf == nullptr ||
-            sort_entries_buf == nullptr || sort_uniforms_buf == nullptr || sort_specs_buf == nullptr ||
-            tile_scan_meta_buf == nullptr || block_totals_buf == nullptr || active_tiles_buf == nullptr ||
-            active_rows_buf == nullptr || tile_local_areas_buf == nullptr || strips_buf == nullptr ||
-            alphas_buf == nullptr || draw_indirect_buf == nullptr || compute_pixels_buf == nullptr) {
-            release_all_scratch();
+        const std::size_t seg_bytes =
+            static_cast<std::size_t>(segment_count) * sizeof(progpu_native_sparse_strip_segment);
+        if (!segs_buf.ensure_and_write(device, queue, "SS RawSegs", seg_bytes, WGPUBufferUsage_Storage, segments, seg_bytes)) {
             return PROGPU_NATIVE_STATUS_OUT_OF_MEMORY;
         }
 
-        WGPUBuffer g0_bufs[10] = {
-            uniforms_buf, paths_buf, segs_buf, flat_lines_buf, counters_buf,
-            indirect_slots_buf, tile_segs_buf, sort_entries_buf, sort_uniforms_buf, sort_specs_buf};
-        WGPUBuffer g1_bufs[10] = {
-            tile_scan_meta_buf, block_totals_buf, active_tiles_buf, active_rows_buf, tile_local_areas_buf,
-            strips_buf, alphas_buf, draw_indirect_buf, stops_buf, compute_pixels_buf};
-
-        std::vector<WGPUBindGroup> retained_bgs;
-        retained_bgs.reserve(32U);
-        auto make_bg = [&](WGPUBindGroupLayout layout, WGPUBuffer const* table, const std::vector<std::uint32_t>& bindings, bool g0) -> WGPUBindGroup {
-            std::vector<WGPUBindGroupEntry> entries;
-            entries.reserve(bindings.size());
-            for (std::uint32_t b : bindings) {
-                WGPUBindGroupEntry ent{};
-                ent.binding = b;
-                ent.buffer = table[b];
-                ent.offset = 0U;
-                ent.size = (g0 && b == 8U) ? 16U : WGPU_WHOLE_SIZE;
-                entries.push_back(ent);
-            }
-            WGPUBindGroupDescriptor desc{};
-            desc.layout = layout;
-            desc.entryCount = entries.size();
-            desc.entries = entries.data();
-            WGPUBindGroup bg = wgpuDeviceCreateBindGroup(device, &desc);
-            if (bg != nullptr) {
-                retained_bgs.push_back(bg);
-            }
-            return bg;
-        };
-
-        auto release_bgs = [&]() noexcept {
-            for (WGPUBindGroup bg : retained_bgs) {
-                wgpuBindGroupRelease(bg);
-            }
-            retained_bgs.clear();
-        };
-
-        WGPUBindGroup step_bg0 = make_bg(bitonic_step.bgl0, g0_bufs, {4U, 7U, 8U}, true);
-        WGPUBindGroup merge_bg0 = make_bg(bitonic_merge_local.bgl0, g0_bufs, {7U, 8U}, true);
-
-        WGPUCommandEncoderDescriptor enc_desc{};
-        WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(device, &enc_desc);
-        if (encoder == nullptr || step_bg0 == nullptr || merge_bg0 == nullptr) {
-            if (encoder != nullptr) { wgpuCommandEncoderRelease(encoder); }
-            release_bgs();
-            release_all_scratch();
-            return PROGPU_NATIVE_STATUS_INTERNAL_ERROR;
-        }
-
-        WGPUComputePassDescriptor cp_desc{};
-        WGPUComputePassEncoder pass = wgpuCommandEncoderBeginComputePass(encoder, &cp_desc);
-        if (pass == nullptr) {
-            wgpuCommandEncoderRelease(encoder);
-            release_bgs();
-            release_all_scratch();
-            return PROGPU_NATIVE_STATUS_INTERNAL_ERROR;
-        }
-
-        auto dispatch_direct = [&](const ComputeStage& st, const std::vector<std::uint32_t>& b0, const std::vector<std::uint32_t>& b1, std::uint32_t x, std::uint32_t y) {
-            WGPUBindGroup bg0 = make_bg(st.bgl0, g0_bufs, b0, true);
-            wgpuComputePassEncoderSetPipeline(pass, st.pipeline);
-            wgpuComputePassEncoderSetBindGroup(pass, 0U, bg0, 0U, nullptr);
-            if (!b1.empty()) {
-                WGPUBindGroup bg1 = make_bg(st.bgl1, g1_bufs, b1, false);
-                wgpuComputePassEncoderSetBindGroup(pass, 1U, bg1, 0U, nullptr);
-            }
-            wgpuComputePassEncoderDispatchWorkgroups(pass, x, y, 1U);
-        };
-        auto dispatch_indirect = [&](const ComputeStage& st, const std::vector<std::uint32_t>& b0, const std::vector<std::uint32_t>& b1, std::uint32_t slot) {
-            WGPUBindGroup bg0 = make_bg(st.bgl0, g0_bufs, b0, true);
-            wgpuComputePassEncoderSetPipeline(pass, st.pipeline);
-            wgpuComputePassEncoderSetBindGroup(pass, 0U, bg0, 0U, nullptr);
-            if (!b1.empty()) {
-                WGPUBindGroup bg1 = make_bg(st.bgl1, g1_bufs, b1, false);
-                wgpuComputePassEncoderSetBindGroup(pass, 1U, bg1, 0U, nullptr);
-            }
-            wgpuComputePassEncoderDispatchWorkgroupsIndirect(pass, indirect_slots_buf, static_cast<std::uint64_t>(slot) * 16U);
-        };
-
-        // Stage 1: Adaptive curve flattening
-        dispatch_direct(flatten, {0U, 1U, 2U, 3U, 4U}, {}, (segment_count + 63U) / 64U, 1U);
-        dispatch_direct(prepare_bin, {0U, 4U, 5U}, {}, 1U, 1U);
-
-        // Stage 2: 4x4 tile clipping & binning
-        dispatch_indirect(bin_tiles, {0U, 3U, 4U, 6U, 7U}, {}, kIndirectBin);
-        dispatch_direct(prepare_sort, {0U, 4U, 5U, 9U}, {7U}, 1U, 1U);
-
-        // Stage 3: Pad & GPU bitonic sort
-        dispatch_indirect(pad_sort, {4U, 7U}, {}, kIndirectPad);
-        dispatch_indirect(bitonic_local, {7U}, {}, kIndirectSortLocal);
-        for (std::size_t s = 0U; s < sort_specs.size(); ++s) {
-            const std::uint32_t dyn_off = static_cast<std::uint32_t>(s) * 256U;
-            const std::uint64_t ind_off = (static_cast<std::uint64_t>(kIndirectSortStepsBase) + s) * 16U;
-            if (sort_specs[s].is_local_merge != 0U) {
-                wgpuComputePassEncoderSetPipeline(pass, bitonic_merge_local.pipeline);
-                wgpuComputePassEncoderSetBindGroup(pass, 0U, merge_bg0, 1U, &dyn_off);
-            } else {
-                wgpuComputePassEncoderSetPipeline(pass, bitonic_step.pipeline);
-                wgpuComputePassEncoderSetBindGroup(pass, 0U, step_bg0, 1U, &dyn_off);
-            }
-            wgpuComputePassEncoderDispatchWorkgroupsIndirect(pass, indirect_slots_buf, ind_off);
-        }
-
-        // Stage 4: Prefix-scan tile/row compaction, Green's Theorem 4x4 integration & strip emission
-        dispatch_indirect(scan_tiles_local, {4U, 7U}, {0U, 1U}, kIndirectScanTilesLocal);
-        // Single-workgroup direct dispatch avoids WebGPU INDIRECT + STORAGE_READ_WRITE conflict.
-        dispatch_direct(scan_blocks, {0U, 4U, 5U}, {1U}, 1U, 1U);
-        dispatch_indirect(scatter_tiles, {0U, 4U, 7U}, {0U, 1U, 2U, 3U}, kIndirectScatterTiles);
-        dispatch_indirect(rasterize_tiles, {4U, 6U, 7U}, {2U, 4U}, kIndirectRasterizeTiles);
-        dispatch_indirect(count_rows, {0U, 1U, 4U}, {2U, 3U}, kIndirectCountRows);
-        dispatch_indirect(scan_rows_local, {4U}, {1U, 3U}, kIndirectScanRowsLocal);
-        dispatch_direct(scan_row_blocks, {0U, 4U}, {1U, 7U}, 1U, 1U);
-        dispatch_indirect(emit_strips, {0U, 4U}, {1U, 2U, 3U, 4U, 5U, 6U}, kIndirectEmitStrips);
-
-        if (use_pure_compute_composite) {
-            dispatch_direct(
-                fine_composite, {0U, 1U, 4U}, {5U, 6U, 8U, 9U},
-                (width + 7U) / 8U, (height + 7U) / 8U);
-        }
-
-        wgpuComputePassEncoderEnd(pass);
-        wgpuComputePassEncoderRelease(pass);
-
-        WGPUCommandBufferDescriptor cb_desc{};
-        WGPUCommandBuffer compute_cmd = wgpuCommandEncoderFinish(encoder, &cb_desc);
-        wgpuCommandEncoderRelease(encoder);
-        if (compute_cmd == nullptr) {
-            release_bgs();
-            release_all_scratch();
-            return PROGPU_NATIVE_STATUS_INTERNAL_ERROR;
-        }
-        (void)webgpu::submit(queue, 1U, &compute_cmd);
-        wgpuCommandBufferRelease(compute_cmd);
-
-        // Separate readback submission avoids wgpu-native Vulkan storage-write->copy hazard.
-        WGPUBuffer counters_read = create_buf(
-            device, queue, "SS Counters Readback", sizeof(SparseCountersGpu),
-            WGPUBufferUsage_CopyDst | WGPUBufferUsage_MapRead);
-        WGPUBuffer pixels_read = use_pure_compute_composite
-            ? create_buf(device, queue, "SS ComputePixels Readback", pixel_bytes,
-                         WGPUBufferUsage_CopyDst | WGPUBufferUsage_MapRead)
-            : nullptr;
-
-        bool ok = (counters_read != nullptr) && (!use_pure_compute_composite || pixels_read != nullptr);
-        if (ok) {
-            WGPUCommandEncoder copy_enc = wgpuDeviceCreateCommandEncoder(device, &enc_desc);
-            if (copy_enc == nullptr) {
-                ok = false;
-            } else {
-                wgpuCommandEncoderCopyBufferToBuffer(
-                    copy_enc, counters_buf, 0U, counters_read, 0U, sizeof(SparseCountersGpu));
-                if (use_pure_compute_composite) {
-                    wgpuCommandEncoderCopyBufferToBuffer(
-                        copy_enc, compute_pixels_buf, 0U, pixels_read, 0U, pixel_bytes);
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            if (cached_sort_capacity != max_tile_segments || cached_sort_specs.empty()) {
+                std::vector<SortStepUniformAligned> sort_uniforms;
+                build_sort_schedule(max_tile_segments, cached_sort_specs, sort_uniforms);
+                const std::size_t spec_bytes =
+                    std::max<std::size_t>(sizeof(SortStepSpec), cached_sort_specs.size() * sizeof(SortStepSpec));
+                const std::size_t su_bytes =
+                    std::max<std::size_t>(sizeof(SortStepUniformAligned), sort_uniforms.size() * sizeof(SortStepUniformAligned));
+                if (!sort_specs_buf.ensure_and_write(device, queue, "SS SortSpecs", spec_bytes, WGPUBufferUsage_Storage,
+                        cached_sort_specs.data(), cached_sort_specs.size() * sizeof(SortStepSpec)) ||
+                    !sort_uniforms_buf.ensure_and_write(device, queue, "SS SortUniforms", su_bytes, WGPUBufferUsage_Uniform,
+                        sort_uniforms.data(), sort_uniforms.size() * sizeof(SortStepUniformAligned))) {
+                    return PROGPU_NATIVE_STATUS_OUT_OF_MEMORY;
                 }
-                WGPUCommandBuffer copy_cmd = wgpuCommandEncoderFinish(copy_enc, &cb_desc);
-                wgpuCommandEncoderRelease(copy_enc);
-                if (copy_cmd == nullptr) {
+                cached_sort_capacity = max_tile_segments;
+            }
+
+            const std::uint32_t tile_cols = (width + 3U) / 4U;
+            const std::uint32_t tile_rows = (height + 3U) / 4U;
+
+            SparseStripUniforms u{};
+            u.viewport_width = width;
+            u.viewport_height = height;
+            u.tile_cols = tile_cols;
+            u.tile_rows = tile_rows;
+            u.path_count = path_count;
+            u.raw_segment_count = segment_count;
+            u.max_flat_lines = max_flat_lines;
+            u.max_tile_segments = max_tile_segments;
+            u.max_active_tiles = max_active_tiles;
+            u.max_active_rows = max_active_rows;
+            u.max_strips = max_strips;
+            u.max_alpha_cols = max_alpha_cols;
+            u.dpi_scale = dpi_scale;
+            u.clear_r = clear_color[0];
+            u.clear_g = clear_color[1];
+            u.clear_b = clear_color[2];
+            u.clear_a = clear_color[3];
+            u.sort_step_count = static_cast<std::uint32_t>(cached_sort_specs.size());
+
+            SparseCompositeUniforms comp_u{};
+            comp_u.viewport_width = width;
+            comp_u.viewport_height = height;
+            comp_u.max_alpha_cols = max_alpha_cols;
+            comp_u.dpi_scale = dpi_scale;
+
+            const SparseCountersGpu zero_counters{};
+            const DrawIndirectArgs zero_draw{6U, 0U, 0U, 0U};
+            const std::uint32_t max_scan_blocks =
+                std::max<std::uint32_t>(256U, (max_tile_segments + 255U) / 256U);
+            const std::uint64_t pixel_bytes =
+                static_cast<std::uint64_t>(width) * static_cast<std::uint64_t>(height) * 4U;
+
+            const bool alloc_ok =
+                uniforms_buf.ensure_and_write(device, queue, "SS Uniforms", sizeof(u), WGPUBufferUsage_Uniform, &u, sizeof(u)) &&
+                comp_uniforms_buf.ensure_and_write(device, queue, "SS Composite Uniforms", sizeof(comp_u), WGPUBufferUsage_Uniform, &comp_u, sizeof(comp_u)) &&
+                flat_lines_buf.ensure(device, "SS FlatLines", static_cast<std::uint64_t>(max_flat_lines) * sizeof(FlatLine), WGPUBufferUsage_Storage) &&
+                counters_buf.ensure_and_write(device, queue, "SS Counters", sizeof(SparseCountersGpu), WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc, &zero_counters, sizeof(zero_counters)) &&
+                indirect_slots_buf.ensure(device, "SS IndirectSlots", static_cast<std::uint64_t>(kIndirectSortStepsBase + cached_sort_specs.size() + 4U) * sizeof(DispatchIndirectSlot), WGPUBufferUsage_Storage | WGPUBufferUsage_Indirect) &&
+                tile_segs_buf.ensure(device, "SS TileSegs", static_cast<std::uint64_t>(max_tile_segments) * sizeof(TileSegment), WGPUBufferUsage_Storage) &&
+                sort_entries_buf.ensure(device, "SS SortEntries", static_cast<std::uint64_t>(max_tile_segments) * sizeof(TileSortEntry), WGPUBufferUsage_Storage) &&
+                tile_scan_meta_buf.ensure(device, "SS TileScanMeta", static_cast<std::uint64_t>(max_tile_segments) * 8U, WGPUBufferUsage_Storage) &&
+                block_totals_buf.ensure(device, "SS BlockTotals", static_cast<std::uint64_t>(max_scan_blocks) * 8U, WGPUBufferUsage_Storage) &&
+                active_tiles_buf.ensure(device, "SS ActiveTiles", static_cast<std::uint64_t>(max_active_tiles) * sizeof(ActiveTile), WGPUBufferUsage_Storage) &&
+                active_rows_buf.ensure(device, "SS ActiveRows", static_cast<std::uint64_t>(max_active_rows) * sizeof(ActiveRow), WGPUBufferUsage_Storage) &&
+                tile_local_areas_buf.ensure(device, "SS TileLocalAreas", static_cast<std::uint64_t>(max_active_tiles) * 4U * 16U, WGPUBufferUsage_Storage) &&
+                strips_buf.ensure(device, "SS Strips", static_cast<std::uint64_t>(max_strips) * sizeof(SparseStrip), WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst) &&
+                alphas_buf.ensure(device, "SS Alphas", static_cast<std::uint64_t>(max_alpha_cols) * sizeof(std::uint32_t), WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst) &&
+                draw_indirect_buf.ensure_and_write(device, queue, "SS DrawIndirect", sizeof(DrawIndirectArgs), WGPUBufferUsage_Storage | WGPUBufferUsage_Indirect | WGPUBufferUsage_CopySrc, &zero_draw, sizeof(zero_draw)) &&
+                compute_pixels_buf.ensure(device, "SS ComputePixels", use_pure_compute_composite ? pixel_bytes : 16U, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc) &&
+                counters_read_buf.ensure(device, "SS Counters Readback", sizeof(SparseCountersGpu), WGPUBufferUsage_CopyDst | WGPUBufferUsage_MapRead) &&
+                (!use_pure_compute_composite || pixels_read_buf.ensure(device, "SS ComputePixels Readback", pixel_bytes, WGPUBufferUsage_CopyDst | WGPUBufferUsage_MapRead));
+
+            if (!alloc_ok) {
+                return PROGPU_NATIVE_STATUS_OUT_OF_MEMORY;
+            }
+
+            WGPUBuffer g0_bufs[10] = {
+                uniforms_buf.buf, paths_buf.buf, segs_buf.buf, flat_lines_buf.buf, counters_buf.buf,
+                indirect_slots_buf.buf, tile_segs_buf.buf, sort_entries_buf.buf, sort_uniforms_buf.buf, sort_specs_buf.buf};
+            WGPUBuffer g1_bufs[10] = {
+                tile_scan_meta_buf.buf, block_totals_buf.buf, active_tiles_buf.buf, active_rows_buf.buf, tile_local_areas_buf.buf,
+                strips_buf.buf, alphas_buf.buf, draw_indirect_buf.buf, stops_buf.buf, compute_pixels_buf.buf};
+
+            std::vector<WGPUBindGroup> retained_bgs;
+            retained_bgs.reserve(32U);
+            auto make_bg = [&](WGPUBindGroupLayout layout, WGPUBuffer const* table, const std::vector<std::uint32_t>& bindings, bool g0) -> WGPUBindGroup {
+                std::vector<WGPUBindGroupEntry> entries;
+                entries.reserve(bindings.size());
+                for (std::uint32_t b : bindings) {
+                    WGPUBindGroupEntry ent{};
+                    ent.binding = b;
+                    ent.buffer = table[b];
+                    ent.offset = 0U;
+                    ent.size = (g0 && b == 8U) ? 16U : WGPU_WHOLE_SIZE;
+                    entries.push_back(ent);
+                }
+                WGPUBindGroupDescriptor desc{};
+                desc.layout = layout;
+                desc.entryCount = entries.size();
+                desc.entries = entries.data();
+                WGPUBindGroup bg = wgpuDeviceCreateBindGroup(device, &desc);
+                if (bg != nullptr) {
+                    retained_bgs.push_back(bg);
+                }
+                return bg;
+            };
+
+            auto release_bgs = [&]() noexcept {
+                for (WGPUBindGroup bg : retained_bgs) {
+                    wgpuBindGroupRelease(bg);
+                }
+                retained_bgs.clear();
+            };
+
+            WGPUBindGroup step_bg0 = make_bg(bitonic_step.bgl0, g0_bufs, {4U, 7U, 8U}, true);
+            WGPUBindGroup merge_bg0 = make_bg(bitonic_merge_local.bgl0, g0_bufs, {7U, 8U}, true);
+
+            WGPUCommandEncoderDescriptor enc_desc{};
+            WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(device, &enc_desc);
+            if (encoder == nullptr || step_bg0 == nullptr || merge_bg0 == nullptr) {
+                if (encoder != nullptr) { wgpuCommandEncoderRelease(encoder); }
+                release_bgs();
+                return PROGPU_NATIVE_STATUS_INTERNAL_ERROR;
+            }
+
+            WGPUComputePassDescriptor cp_desc{};
+            WGPUComputePassEncoder pass = wgpuCommandEncoderBeginComputePass(encoder, &cp_desc);
+            if (pass == nullptr) {
+                wgpuCommandEncoderRelease(encoder);
+                release_bgs();
+                return PROGPU_NATIVE_STATUS_INTERNAL_ERROR;
+            }
+
+            auto dispatch_direct = [&](const ComputeStage& st, const std::vector<std::uint32_t>& b0, const std::vector<std::uint32_t>& b1, std::uint32_t x, std::uint32_t y) {
+                WGPUBindGroup bg0 = make_bg(st.bgl0, g0_bufs, b0, true);
+                wgpuComputePassEncoderSetPipeline(pass, st.pipeline);
+                wgpuComputePassEncoderSetBindGroup(pass, 0U, bg0, 0U, nullptr);
+                if (!b1.empty()) {
+                    WGPUBindGroup bg1 = make_bg(st.bgl1, g1_bufs, b1, false);
+                    wgpuComputePassEncoderSetBindGroup(pass, 1U, bg1, 0U, nullptr);
+                }
+                wgpuComputePassEncoderDispatchWorkgroups(pass, x, y, 1U);
+            };
+            auto dispatch_indirect = [&](const ComputeStage& st, const std::vector<std::uint32_t>& b0, const std::vector<std::uint32_t>& b1, std::uint32_t slot) {
+                WGPUBindGroup bg0 = make_bg(st.bgl0, g0_bufs, b0, true);
+                wgpuComputePassEncoderSetPipeline(pass, st.pipeline);
+                wgpuComputePassEncoderSetBindGroup(pass, 0U, bg0, 0U, nullptr);
+                if (!b1.empty()) {
+                    WGPUBindGroup bg1 = make_bg(st.bgl1, g1_bufs, b1, false);
+                    wgpuComputePassEncoderSetBindGroup(pass, 1U, bg1, 0U, nullptr);
+                }
+                wgpuComputePassEncoderDispatchWorkgroupsIndirect(pass, indirect_slots_buf.buf, static_cast<std::uint64_t>(slot) * 16U);
+            };
+
+            // Stage 1: Adaptive curve flattening
+            dispatch_direct(flatten, {0U, 1U, 2U, 3U, 4U}, {}, (segment_count + 63U) / 64U, 1U);
+            dispatch_direct(prepare_bin, {0U, 4U, 5U}, {}, 1U, 1U);
+
+            // Stage 2: 4x4 tile clipping & binning
+            dispatch_indirect(bin_tiles, {0U, 3U, 4U, 6U, 7U}, {}, kIndirectBin);
+            dispatch_direct(prepare_sort, {0U, 4U, 5U, 9U}, {7U}, 1U, 1U);
+
+            // Stage 3: Pad & GPU bitonic sort
+            dispatch_indirect(pad_sort, {4U, 7U}, {}, kIndirectPad);
+            dispatch_indirect(bitonic_local, {7U}, {}, kIndirectSortLocal);
+            for (std::size_t s = 0U; s < cached_sort_specs.size(); ++s) {
+                const std::uint32_t dyn_off = static_cast<std::uint32_t>(s) * 256U;
+                const std::uint64_t ind_off = (static_cast<std::uint64_t>(kIndirectSortStepsBase) + s) * 16U;
+                if (cached_sort_specs[s].is_local_merge != 0U) {
+                    wgpuComputePassEncoderSetPipeline(pass, bitonic_merge_local.pipeline);
+                    wgpuComputePassEncoderSetBindGroup(pass, 0U, merge_bg0, 1U, &dyn_off);
+                } else {
+                    wgpuComputePassEncoderSetPipeline(pass, bitonic_step.pipeline);
+                    wgpuComputePassEncoderSetBindGroup(pass, 0U, step_bg0, 1U, &dyn_off);
+                }
+                wgpuComputePassEncoderDispatchWorkgroupsIndirect(pass, indirect_slots_buf.buf, ind_off);
+            }
+
+            // Stage 4: Prefix-scan tile/row compaction, Green's Theorem 4x4 integration & strip emission
+            dispatch_indirect(scan_tiles_local, {4U, 7U}, {0U, 1U}, kIndirectScanTilesLocal);
+            // Single-workgroup direct dispatch avoids WebGPU INDIRECT + STORAGE_READ_WRITE conflict.
+            dispatch_direct(scan_blocks, {0U, 4U, 5U}, {1U}, 1U, 1U);
+            dispatch_indirect(scatter_tiles, {0U, 4U, 7U}, {0U, 1U, 2U, 3U}, kIndirectScatterTiles);
+            dispatch_indirect(rasterize_tiles, {4U, 6U, 7U}, {2U, 4U}, kIndirectRasterizeTiles);
+            dispatch_indirect(count_rows, {0U, 1U, 4U}, {2U, 3U}, kIndirectCountRows);
+            dispatch_indirect(scan_rows_local, {4U}, {1U, 3U}, kIndirectScanRowsLocal);
+            dispatch_direct(scan_row_blocks, {0U, 4U}, {1U, 7U}, 1U, 1U);
+            dispatch_indirect(emit_strips, {0U, 4U}, {1U, 2U, 3U, 4U, 5U, 6U}, kIndirectEmitStrips);
+
+            if (use_pure_compute_composite) {
+                dispatch_direct(
+                    fine_composite, {0U, 1U, 4U}, {5U, 6U, 8U, 9U},
+                    (width + 7U) / 8U, (height + 7U) / 8U);
+            }
+
+            wgpuComputePassEncoderEnd(pass);
+            wgpuComputePassEncoderRelease(pass);
+
+            WGPUCommandBufferDescriptor cb_desc{};
+            WGPUCommandBuffer compute_cmd = wgpuCommandEncoderFinish(encoder, &cb_desc);
+            wgpuCommandEncoderRelease(encoder);
+            if (compute_cmd == nullptr) {
+                release_bgs();
+                return PROGPU_NATIVE_STATUS_INTERNAL_ERROR;
+            }
+            (void)webgpu::submit(queue, 1U, &compute_cmd);
+            wgpuCommandBufferRelease(compute_cmd);
+
+            // Separate readback submission avoids wgpu-native Vulkan storage-write->copy hazard.
+            bool ok = true;
+            {
+                WGPUCommandEncoder copy_enc = wgpuDeviceCreateCommandEncoder(device, &enc_desc);
+                if (copy_enc == nullptr) {
                     ok = false;
                 } else {
-                    (void)webgpu::submit(queue, 1U, &copy_cmd);
-                    wgpuCommandBufferRelease(copy_cmd);
+                    wgpuCommandEncoderCopyBufferToBuffer(
+                        copy_enc, counters_buf.buf, 0U, counters_read_buf.buf, 0U, sizeof(SparseCountersGpu));
+                    if (use_pure_compute_composite) {
+                        wgpuCommandEncoderCopyBufferToBuffer(
+                            copy_enc, compute_pixels_buf.buf, 0U, pixels_read_buf.buf, 0U, pixel_bytes);
+                    }
+                    WGPUCommandBuffer copy_cmd = wgpuCommandEncoderFinish(copy_enc, &cb_desc);
+                    wgpuCommandEncoderRelease(copy_enc);
+                    if (copy_cmd == nullptr) {
+                        ok = false;
+                    } else {
+                        (void)webgpu::submit(queue, 1U, &copy_cmd);
+                        wgpuCommandBufferRelease(copy_cmd);
+                    }
                 }
             }
-        }
 
-        if (ok) {
-            ok = readback_buffer_sync(device, counters_read, &out_counters, sizeof(SparseCountersGpu));
-        }
-        if (ok) {
-            if (use_pure_compute_composite) {
-                ok = readback_buffer_sync(device, pixels_read, out_rgba, pixel_bytes);
-            } else {
-                ok = render_graphics_composite_readback(
-                    width, height, clear_color, comp_uniforms_buf, paths_buf,
-                    strips_buf, alphas_buf, stops_buf, draw_indirect_buf,
-                    out_counters.strip_count, out_rgba);
+            if (ok) {
+                ok = readback_buffer_sync(device, counters_read_buf.buf, &out_counters, sizeof(SparseCountersGpu));
             }
-        }
+            if (ok && out_counters.overflow_flags != 0U && attempt == 0 && max_tile_segments < (1U << 20U)) {
+                // Grow overflowing capacities and retry cleanly once.
+                const std::uint32_t ov = out_counters.overflow_flags;
+                if ((ov & 1U) != 0U) { max_flat_lines = std::min(max_flat_lines * 2U, 1U << 20U); }
+                if ((ov & 2U) != 0U) { max_tile_segments = next_power_of_two_min_512(std::min(max_tile_segments * 2U, 1U << 20U)); }
+                if ((ov & 4U) != 0U) { max_active_tiles = std::min(max_active_tiles * 2U, 1U << 20U); }
+                if ((ov & 8U) != 0U) { max_active_rows = std::min(max_active_rows * 2U, 1U << 19U); }
+                if ((ov & 16U) != 0U) { max_strips = std::min(max_strips * 2U, 1U << 20U); }
+                if ((ov & 32U) != 0U) { max_alpha_cols = std::min(max_alpha_cols * 2U, 1U << 22U); }
+                release_bgs();
+                continue;
+            }
+            if (ok) {
+                if (use_pure_compute_composite) {
+                    ok = readback_buffer_sync(device, pixels_read_buf.buf, out_rgba, pixel_bytes);
+                } else {
+                    ok = render_graphics_composite_readback(
+                        width, height, clear_color, comp_uniforms_buf.buf, paths_buf.buf,
+                        strips_buf.buf, alphas_buf.buf, stops_buf.buf, draw_indirect_buf.buf,
+                        out_counters.strip_count, out_rgba);
+                }
+            }
 
-        release_buf(pixels_read);
-        release_buf(counters_read);
-        release_bgs();
-        release_all_scratch();
-        return ok ? PROGPU_NATIVE_STATUS_SUCCESS : PROGPU_NATIVE_STATUS_INTERNAL_ERROR;
+            release_bgs();
+            return ok ? PROGPU_NATIVE_STATUS_SUCCESS : PROGPU_NATIVE_STATUS_INTERNAL_ERROR;
+        }
+        return PROGPU_NATIVE_STATUS_INTERNAL_ERROR;
     }
 };
 

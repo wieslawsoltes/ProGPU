@@ -542,101 +542,164 @@ public sealed unsafe class SparseStripVectorEngine : IDisposable
             return default;
         }
 
-        var encoderDesc = new CommandEncoderDescriptor();
-        CommandEncoder* encoder = _context.Api.DeviceCreateCommandEncoder(_context.Device, &encoderDesc);
-        EncodeComputePasses(encoder, width, height, dpiScale, clearColor);
-
-        if (_resolvedExecutionPath == GpuComputeExecutionPath.NativeCompute && usePureComputeComposite)
+        SparseCounters finalCounters = default;
+        for (int attempt = 0; attempt < 2; attempt++)
         {
-            uint byteSize = checked((uint)pixelCount * sizeof(uint));
-            if (_computePixelsBuffer == null || _computePixelsBuffer.Size < byteSize)
+            var encoderDesc = new CommandEncoderDescriptor();
+            CommandEncoder* encoder = _context.Api.DeviceCreateCommandEncoder(_context.Device, &encoderDesc);
+            EncodeComputePasses(encoder, width, height, dpiScale, clearColor);
+
+            if (_resolvedExecutionPath == GpuComputeExecutionPath.NativeCompute && usePureComputeComposite)
             {
-                _computePixelsBuffer?.Dispose();
-                _computePixelsBuffer = new GpuBuffer(
-                    _context,
-                    Math.Max(256u, byteSize),
-                    BufferUsage.Storage | BufferUsage.CopySrc,
-                    "SparseStrip Compute Pixels");
+                uint byteSize = checked((uint)pixelCount * sizeof(uint));
+                if (_computePixelsBuffer == null || _computePixelsBuffer.Size < byteSize)
+                {
+                    _computePixelsBuffer?.Dispose();
+                    _computePixelsBuffer = new GpuBuffer(
+                        _context,
+                        Math.Max(256u, byteSize),
+                        BufferUsage.Storage | BufferUsage.CopySrc,
+                        "SparseStrip Compute Pixels");
+                }
+
+                BindGroup* compBg0 = CreateAutoComputeBindGroup0(_fineCompositePipeline, [0, 1, 4]);
+                BindGroup* compBg1 = CreateAutoComputeBindGroup1(_fineCompositePipeline, [5, 6, 8, 9]);
+                var passDesc = new ComputePassDescriptor();
+                ComputePassEncoder* pass = _context.Api.CommandEncoderBeginComputePass(encoder, &passDesc);
+                _context.Api.ComputePassEncoderSetPipeline(pass, _fineCompositePipeline);
+                _context.Api.ComputePassEncoderSetBindGroup(pass, 0, compBg0, 0, null);
+                _context.Api.ComputePassEncoderSetBindGroup(pass, 1, compBg1, 0, null);
+                _context.Api.ComputePassEncoderDispatchWorkgroups(pass, (width + 7u) / 8u, (height + 7u) / 8u, 1u);
+                _context.Api.ComputePassEncoderEnd(pass);
+                _context.Api.ComputePassEncoderRelease(pass);
+
+                var cmdDesc = new CommandBufferDescriptor();
+                CommandBuffer* cmd = _context.Api.CommandEncoderFinish(encoder, &cmdDesc);
+                _context.Api.QueueSubmit(_context.Queue, 1, &cmd);
+                _context.Api.CommandBufferRelease(cmd);
+                _context.Api.CommandEncoderRelease(encoder);
+                ReleaseBindGroup(compBg0);
+                ReleaseBindGroup(compBg1);
+
+                finalCounters = ReadBackCounters();
+                if (attempt == 0 && TryGrowCapacitiesForOverflow(finalCounters.OverflowFlags))
+                {
+                    ReleaseRetainedFrameBindGroups();
+                    continue;
+                }
+
+                _computePixelsBuffer.ReadBytes(MemoryMarshal.AsBytes(rgbaPixels.Slice(0, pixelCount)));
+                return finalCounters;
             }
 
-            BindGroup* compBg0 = CreateAutoComputeBindGroup0(_fineCompositePipeline, [0, 1, 4]);
-            BindGroup* compBg1 = CreateAutoComputeBindGroup1(_fineCompositePipeline, [5, 6, 8, 9]);
-            var passDesc = new ComputePassDescriptor();
-            ComputePassEncoder* pass = _context.Api.CommandEncoderBeginComputePass(encoder, &passDesc);
-            _context.Api.ComputePassEncoderSetPipeline(pass, _fineCompositePipeline);
-            _context.Api.ComputePassEncoderSetBindGroup(pass, 0, compBg0, 0, null);
-            _context.Api.ComputePassEncoderSetBindGroup(pass, 1, compBg1, 0, null);
-            _context.Api.ComputePassEncoderDispatchWorkgroups(pass, (width + 7u) / 8u, (height + 7u) / 8u, 1u);
-            _context.Api.ComputePassEncoderEnd(pass);
-            _context.Api.ComputePassEncoderRelease(pass);
+            // Graphics hardware strip composite into RGBA8Unorm render target
+            using var target = new GpuTexture(
+                _context,
+                width,
+                height,
+                TextureFormat.Rgba8Unorm,
+                TextureUsage.RenderAttachment | TextureUsage.CopySrc,
+                "SparseStrip Render Target",
+                alphaMode: GpuTextureAlphaMode.Premultiplied);
 
-            var cmdDesc = new CommandBufferDescriptor();
-            CommandBuffer* cmd = _context.Api.CommandEncoderFinish(encoder, &cmdDesc);
-            _context.Api.QueueSubmit(_context.Queue, 1, &cmd);
-            _context.Api.CommandBufferRelease(cmd);
-            _context.Api.CommandEncoderRelease(encoder);
-            ReleaseBindGroup(compBg0);
-            ReleaseBindGroup(compBg1);
-
-            _computePixelsBuffer.ReadBytes(MemoryMarshal.AsBytes(rgbaPixels.Slice(0, pixelCount)));
-            return ReadBackCounters();
-        }
-
-        // Graphics hardware strip composite into RGBA8Unorm render target
-        using var target = new GpuTexture(
-            _context,
-            width,
-            height,
-            TextureFormat.Rgba8Unorm,
-            TextureUsage.RenderAttachment | TextureUsage.CopySrc,
-            "SparseStrip Render Target",
-            alphaMode: GpuTextureAlphaMode.Premultiplied);
-
-        var attachment = new RenderPassColorAttachment
-        {
-            View = target.ViewPtr,
-            LoadOp = LoadOp.Clear,
-            StoreOp = StoreOp.Store,
-            ClearValue = new Silk.NET.WebGPU.Color
+            var attachment = new RenderPassColorAttachment
             {
-                R = clearColor.X * clearColor.W,
-                G = clearColor.Y * clearColor.W,
-                B = clearColor.Z * clearColor.W,
-                A = clearColor.W
-            }
-        };
-        var rpDesc = new RenderPassDescriptor
-        {
-            ColorAttachmentCount = 1,
-            ColorAttachments = &attachment
-        };
-        RenderPassEncoder* renderPass = _context.Api.CommandEncoderBeginRenderPass(encoder, &rpDesc);
-        DrawStrips(renderPass, TextureFormat.Rgba8Unorm, 1u, GpuBlendMode.SrcOver);
-        _context.Api.RenderPassEncoderEnd(renderPass);
-        _context.Api.RenderPassEncoderRelease(renderPass);
-
-        var finishDesc = new CommandBufferDescriptor();
-        CommandBuffer* cmdBuf = _context.Api.CommandEncoderFinish(encoder, &finishDesc);
-        _context.Api.QueueSubmit(_context.Queue, 1, &cmdBuf);
-        _context.Api.CommandBufferRelease(cmdBuf);
-        _context.Api.CommandEncoderRelease(encoder);
-
-        byte[] readBytes = target.ReadPixels();
-        MemoryMarshal.Cast<byte, uint>(readBytes.AsSpan(0, pixelCount * 4)).CopyTo(rgbaPixels);
-
-        if (_resolvedExecutionPath == GpuComputeExecutionPath.RasterShader)
-        {
-            return new SparseCounters
-            {
-                FlatLineCount = (uint)_cpuHybridOutput.FlatLineCount,
-                TileSegCount = (uint)_cpuHybridOutput.TileSegmentCount,
-                ActiveTileCount = (uint)_cpuHybridOutput.ActiveTileCount,
-                StripCount = _lastCpuStripCount,
-                AlphaColCount = (uint)_cpuHybridOutput.AlphaColumns.Count
+                View = target.ViewPtr,
+                LoadOp = LoadOp.Clear,
+                StoreOp = StoreOp.Store,
+                ClearValue = new Silk.NET.WebGPU.Color
+                {
+                    R = clearColor.X * clearColor.W,
+                    G = clearColor.Y * clearColor.W,
+                    B = clearColor.Z * clearColor.W,
+                    A = clearColor.W
+                }
             };
+            var rpDesc = new RenderPassDescriptor
+            {
+                ColorAttachmentCount = 1,
+                ColorAttachments = &attachment
+            };
+            RenderPassEncoder* renderPass = _context.Api.CommandEncoderBeginRenderPass(encoder, &rpDesc);
+            DrawStrips(renderPass, TextureFormat.Rgba8Unorm, 1u, GpuBlendMode.SrcOver);
+            _context.Api.RenderPassEncoderEnd(renderPass);
+            _context.Api.RenderPassEncoderRelease(renderPass);
+
+            var finishDesc = new CommandBufferDescriptor();
+            CommandBuffer* cmdBuf = _context.Api.CommandEncoderFinish(encoder, &finishDesc);
+            _context.Api.QueueSubmit(_context.Queue, 1, &cmdBuf);
+            _context.Api.CommandBufferRelease(cmdBuf);
+            _context.Api.CommandEncoderRelease(encoder);
+
+            if (_resolvedExecutionPath == GpuComputeExecutionPath.RasterShader)
+            {
+                byte[] readBytes = target.ReadPixels();
+                MemoryMarshal.Cast<byte, uint>(readBytes.AsSpan(0, pixelCount * 4)).CopyTo(rgbaPixels);
+                return new SparseCounters
+                {
+                    FlatLineCount = (uint)_cpuHybridOutput.FlatLineCount,
+                    TileSegCount = (uint)_cpuHybridOutput.TileSegmentCount,
+                    ActiveTileCount = (uint)_cpuHybridOutput.ActiveTileCount,
+                    StripCount = _lastCpuStripCount,
+                    AlphaColCount = (uint)_cpuHybridOutput.AlphaColumns.Count
+                };
+            }
+
+            finalCounters = ReadBackCounters();
+            if (attempt == 0 && TryGrowCapacitiesForOverflow(finalCounters.OverflowFlags))
+            {
+                ReleaseRetainedFrameBindGroups();
+                continue;
+            }
+
+            byte[] gpuBytes = target.ReadPixels();
+            MemoryMarshal.Cast<byte, uint>(gpuBytes.AsSpan(0, pixelCount * 4)).CopyTo(rgbaPixels);
+            return finalCounters;
         }
 
-        return ReadBackCounters();
+        return finalCounters;
+    }
+
+    private bool TryGrowCapacitiesForOverflow(uint overflowFlags)
+    {
+        if (overflowFlags == 0u || _maxTileSegments >= (1u << 20))
+        {
+            return false;
+        }
+
+        bool grew = false;
+        if ((overflowFlags & SparseStripConstants.OverflowFlatLines) != 0u && _maxFlatLines < (1u << 20))
+        {
+            _maxFlatLines = Math.Min(_maxFlatLines * 2u, 1u << 20);
+            grew = true;
+        }
+        if ((overflowFlags & SparseStripConstants.OverflowTileSegs) != 0u && _maxTileSegments < (1u << 20))
+        {
+            _maxTileSegments = NextPowerOfTwo(Math.Min(_maxTileSegments * 2u, 1u << 20));
+            _sortStepSpecs = Array.Empty<SparseSortStepSpec>();
+            grew = true;
+        }
+        if ((overflowFlags & SparseStripConstants.OverflowActiveTiles) != 0u && _maxActiveTiles < (1u << 20))
+        {
+            _maxActiveTiles = Math.Min(_maxActiveTiles * 2u, 1u << 20);
+            grew = true;
+        }
+        if ((overflowFlags & SparseStripConstants.OverflowActiveRows) != 0u && _maxActiveRows < (1u << 19))
+        {
+            _maxActiveRows = Math.Min(_maxActiveRows * 2u, 1u << 19);
+            grew = true;
+        }
+        if ((overflowFlags & SparseStripConstants.OverflowStrips) != 0u && _maxStrips < (1u << 20))
+        {
+            _maxStrips = Math.Min(_maxStrips * 2u, 1u << 20);
+            grew = true;
+        }
+        if ((overflowFlags & SparseStripConstants.OverflowAlphaCols) != 0u && _maxAlphaCols < (1u << 22))
+        {
+            _maxAlphaCols = Math.Min(_maxAlphaCols * 2u, 1u << 22);
+            grew = true;
+        }
+        return grew;
     }
 
     public SparseCounters ReadBackCounters()

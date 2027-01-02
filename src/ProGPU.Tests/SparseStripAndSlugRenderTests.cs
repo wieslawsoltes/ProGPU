@@ -5,6 +5,8 @@ using System.Runtime.InteropServices;
 using ProGPU.Backend;
 using ProGPU.Compute;
 using ProGPU.Fonts.Inter;
+using ProGPU.Fonts.Noto;
+using ProGPU.Scene;
 using ProGPU.Tests.Headless;
 using ProGPU.Text;
 using ProGPU.Vector;
@@ -366,6 +368,175 @@ public sealed class SparseStripAndSlugRenderTests
         // Higher DPI must resolve proportionally more detail (~4x at 2x DPI, ~9x at 3x DPI)
         Assert.True(inkCounts[1] > inkCounts[0] * 2, $"2x DPI ink ({inkCounts[1]}) should scale with resolution over 1x ({inkCounts[0]}).");
         Assert.True(inkCounts[2] > inkCounts[1] * 1.4, $"3x DPI ink ({inkCounts[2]}) should scale with resolution over 2x ({inkCounts[1]}).");
+    }
+
+    [Fact]
+    public void SparseStripSemiTransparentClearAndZoomedGradientsMatchAcrossBackends()
+    {
+        const uint width = 128;
+        const uint height = 96;
+        Vector4 clearColor = new(0.18f, 0.32f, 0.55f, 0.50f);
+
+        WgpuContext context = HeadlessWindow.Shared.Context;
+        using var gpuEngine = new SparseStripVectorEngine(context, GpuComputeExecutionPreference.NativeCompute);
+        using var hybridEngine = new SparseStripVectorEngine(context, GpuComputeExecutionPreference.RasterShader);
+        using var simdEngine = new SparseStripVectorEngine(context, GpuComputeExecutionPreference.IntrinsicSimdCpu);
+        using var scalarEngine = new SparseStripVectorEngine(context, GpuComputeExecutionPreference.ScalarCpu);
+
+        Matrix4x4 zoomXform = Matrix4x4.CreateScale(2.2f, 2.2f, 1f) * Matrix4x4.CreateTranslation(-20f, -14f, 0f);
+        var rect = CreateRectPath(12f, 10f, 54f, 42f);
+        var linearBrush = new LinearGradientBrush(
+            new Vector2(12f, 10f),
+            new Vector2(54f, 42f),
+            [
+                new GradientStop(new Vector4(0.95f, 0.25f, 0.15f, 0.90f), 0f),
+                new GradientStop(new Vector4(0.15f, 0.45f, 0.95f, 0.90f), 1f)
+            ]);
+        var circle = CreateCircleCubicPath(new Vector2(44f, 28f), 11f);
+        var radialBrush = new RadialGradientBrush(
+            new Vector2(44f, 28f),
+            11f,
+            [
+                new GradientStop(new Vector4(1.0f, 0.95f, 0.30f, 0.80f), 0f),
+                new GradientStop(new Vector4(0.20f, 0.80f, 0.45f, 0.80f), 1f)
+            ]);
+
+        void Populate(SparseStripVectorEngine engine)
+        {
+            engine.BeginFrame();
+            engine.AddPath(rect, in zoomXform, linearBrush);
+            engine.AddPath(circle, in zoomXform, radialBrush);
+        }
+
+        Populate(gpuEngine);
+        Populate(hybridEngine);
+        Populate(simdEngine);
+        Populate(scalarEngine);
+
+        uint[] scalarPx = new uint[width * height];
+        uint[] simdPx = new uint[width * height];
+        uint[] hybridPx = new uint[width * height];
+        uint[] gpuIndirectPx = new uint[width * height];
+        uint[] gpuPureComputePx = new uint[width * height];
+
+        scalarEngine.RenderToRgbaBuffer(width, height, 1f, clearColor, scalarPx);
+        simdEngine.RenderToRgbaBuffer(width, height, 1f, clearColor, simdPx);
+        hybridEngine.RenderToRgbaBuffer(width, height, 1f, clearColor, hybridPx);
+        SparseCounters indCnt = gpuEngine.RenderToRgbaBuffer(width, height, 1f, clearColor, gpuIndirectPx, usePureComputeComposite: false);
+        SparseCounters compCnt = gpuEngine.RenderToRgbaBuffer(width, height, 1f, clearColor, gpuPureComputePx, usePureComputeComposite: true);
+
+        Assert.Equal(0u, indCnt.OverflowFlags);
+        Assert.Equal(0u, compCnt.OverflowFlags);
+        AssertImagesClose(scalarPx, simdPx, width, height, maxChannelDiff: 1, maxMismatchedFraction: 0.001);
+        AssertImagesClose(gpuPureComputePx, gpuIndirectPx, width, height, maxChannelDiff: 2, maxMismatchedFraction: 0.002);
+        AssertImagesClose(scalarPx, gpuIndirectPx, width, height, maxChannelDiff: 6, maxMismatchedFraction: 0.01);
+        AssertImagesClose(scalarPx, hybridPx, width, height, maxChannelDiff: 4, maxMismatchedFraction: 0.005);
+    }
+
+    [Fact]
+    public void SlugRealOpenTypeCffCubicFontAndStemBoost2x2RgssMatchAcrossBackends()
+    {
+        const uint width = 160;
+        const uint height = 80;
+        uint clearColor = 0xFF101418u;
+
+        TtfFont cffFont = NotoFontFamily.Japanese;
+        ushort[] glyphIds =
+        [
+            cffFont.GetGlyphIndex('の'),
+            cffFont.GetGlyphIndex('あ'),
+            cffFont.GetGlyphIndex('描')
+        ];
+        Assert.All(glyphIds, gid => Assert.NotEqual((ushort)0, gid));
+
+        WgpuContext context = HeadlessWindow.Shared.Context;
+        using var fragEngine = new SlugGlyphEngine(context, GpuComputeExecutionPreference.RasterShader);
+        using var compEngine = new SlugGlyphEngine(context, GpuComputeExecutionPreference.NativeCompute);
+        using var simdEngine = new SlugGlyphEngine(context, GpuComputeExecutionPreference.IntrinsicSimdCpu);
+        using var scalarEngine = new SlugGlyphEngine(context, GpuComputeExecutionPreference.ScalarCpu);
+
+        Matrix4x4 ortho = CreateOrthoProjection(width, height);
+        void Populate(SlugGlyphEngine engine, bool opticalBoost)
+        {
+            engine.BeginFrame();
+            for (int i = 0; i < glyphIds.Length; i++)
+            {
+                Matrix4x4 world = Matrix4x4.CreateTranslation(10f + i * 48f, 62f, 0f);
+                int idx = engine.AddGlyph(
+                    cffFont,
+                    glyphIds[i],
+                    44f,
+                    in world,
+                    new Vector4(0.96f, 0.94f, 0.90f, 1.0f),
+                    sampleMode: SlugGlyphSampleMode.Supersampled2x2,
+                    opticalStemBoost: opticalBoost,
+                    stemBoost: opticalBoost ? 0.35f : 0f);
+                Assert.True(idx >= 0, $"Expected valid CFF cubic glyph outline for index {i}.");
+            }
+        }
+
+        // Verify genuine cubic curves were extracted from the OpenType CFF table.
+        Populate(scalarEngine, opticalBoost: false);
+        int cubicCurves = 0;
+        foreach (SlugCurve c in scalarEngine.Cache.Curves)
+        {
+            if (c.CurveKind == SlugGlyphCache.CurveKindCubic) cubicCurves++;
+        }
+        Assert.True(cubicCurves > 10, $"Expected > 10 CFF cubic curves in Slug cache, got {cubicCurves}.");
+
+        uint[] unboostedPx = new uint[width * height];
+        scalarEngine.RenderToRgbaBuffer(in ortho, width, height, 1f, unboostedPx, clearColor);
+
+        Populate(scalarEngine, opticalBoost: true);
+        Populate(simdEngine, opticalBoost: true);
+        Populate(compEngine, opticalBoost: true);
+        Populate(fragEngine, opticalBoost: true);
+
+        uint[] scalarPx = new uint[width * height];
+        uint[] simdPx = new uint[width * height];
+        uint[] compPx = new uint[width * height];
+        uint[] fragPx = new uint[width * height];
+
+        scalarEngine.RenderToRgbaBuffer(in ortho, width, height, 1f, scalarPx, clearColor);
+        simdEngine.RenderToRgbaBuffer(in ortho, width, height, 1f, simdPx, clearColor);
+        compEngine.RenderToRgbaBuffer(in ortho, width, height, 1f, compPx, clearColor);
+        fragEngine.RenderToRgbaBuffer(in ortho, width, height, 1f, fragPx, clearColor);
+
+        int ink = CountDifferentPixels(fragPx, clearColor);
+        Assert.True(ink > 500, $"Expected > 500 CFF cubic Slug ink pixels, got {ink}.");
+
+        long SumLuma(uint[] buf)
+        {
+            long sum = 0;
+            for (int i = 0; i < buf.Length; i++)
+            {
+                sum += (buf[i] & 255u) + ((buf[i] >> 8) & 255u) + ((buf[i] >> 16) & 255u);
+            }
+            return sum;
+        }
+        Assert.True(SumLuma(scalarPx) > SumLuma(unboostedPx), "Optical stem boost should brighten CFF glyph edges.");
+
+        AssertImagesClose(scalarPx, simdPx, width, height, maxChannelDiff: 1, maxMismatchedFraction: 0.001);
+        AssertImagesClose(scalarPx, compPx, width, height, maxChannelDiff: 3, maxMismatchedFraction: 0.005);
+        AssertImagesClose(compPx, fragPx, width, height, maxChannelDiff: 8, maxMismatchedFraction: 0.02);
+    }
+
+    [Fact]
+    public void CompositorOptionsValidatesSlugOpticalStemBoost()
+    {
+        var defaultOpts = new CompositorOptions();
+        defaultOpts.Validate();
+        Assert.Equal(0f, defaultOpts.SlugOpticalStemBoost);
+
+        var validOpts = new CompositorOptions { SlugOpticalStemBoost = 0.35f };
+        validOpts.Validate();
+
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            new CompositorOptions { SlugOpticalStemBoost = -0.05f }.Validate());
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            new CompositorOptions { SlugOpticalStemBoost = 1.25f }.Validate());
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            new CompositorOptions { SlugOpticalStemBoost = float.NaN }.Validate());
     }
 
     private static Matrix4x4 CreateOrthoProjection(uint width, uint height) => new(

@@ -1,2 +1,3 @@
 import ProGpuLean.Src.ProGPUTestsHeadless.Root
 import ProGpuLean.Src.ProGPUTestsHeadless.RootFiles
+import ProGpuLean.Src.ProGPUTestsHeadless.SparseStripCompositorTests

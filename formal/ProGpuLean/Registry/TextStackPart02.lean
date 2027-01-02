@@ -290,7 +290,8 @@ def laws : List LawEntry := [
   LawEntry.mk "ProGpuLean.Src.ProGPUNative.Text.FontFilesPart01.font_progpu_native_font_source_shared_release_once" "textStack" "src/ProGPU.Native/src/Text/Font/progpu_native_font_source.hpp" "L14-L53" "owned_font_source avoids copying shared caller bytes and calls a non-null release callback once in its destructor.",
   LawEntry.mk "ProGpuLean.Src.ProGPUText.RootFilesPart01.sfnt_font_face_load_single_face_index_bounded" "textStack" "src/ProGPU.Text/SfntFontFace.cs" "L144-L165" "SfntFontFace.LoadCore parses only the selected collection face without parsing other collection faces.",
   LawEntry.mk "ProGpuLean.Src.ProGPUText.Root.font_api_mobile_browser_search_dirs_nonempty" "textStack" "src/ProGPU.Text/FontApi.cs" "L460-L496" "FontApi.GetSystemFontDirectories covers Android/iOS/MacCatalyst system font roots and appends bundled BaseDirectory fonts/Fonts directories on all targets including Browser WASM.",
-  LawEntry.mk "ProGpuLean.Src.ProGPURust.Font.RootFiles.storage_try_shared_with_release_never_fires_on_error" "textStack" "src/ProGPU.Rust/src/font/storage.rs" "L155-L195" "FontData::try_shared_with_release shares caller bytes without copy, skips release on failure, and fires once on last drop."
+  LawEntry.mk "ProGpuLean.Src.ProGPURust.Font.RootFiles.storage_try_shared_with_release_never_fires_on_error" "textStack" "src/ProGPU.Rust/src/font/storage.rs" "L155-L195" "FontData::try_shared_with_release shares caller bytes without copy, skips release on failure, and fires once on last drop.",
+  LawEntry.mk "ProGpuLean.Src.ProGPURust.Text.Slug.rust_slug_glyph_band_partition_and_cubic_turns_bounded" "textStack" "src/ProGPU.Rust/src/text/slug.rs" "L1-L420" "slug.rs: clamped spatial band index stays strictly within [0, bandCount) and cubic turning points partition [0, 1] into 1..3 monotone intervals."
 ]
 
 end ProGpuLean.Registry.TextStackPart02

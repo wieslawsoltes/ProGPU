@@ -170,15 +170,15 @@ Scene: 16 curved cubic Bézier copper pads + 37 CAD text glyphs (`Inter-Regular.
 
 ### 5.2 C++20 `ProGPU.Native` Release Execution-Path Breakdown (Clang `-O3`, 512×512)
 
-#### Sparse-Strip Vector Pipeline (64 cubic Bézier CAD contours, 2,816 active 4×4 tiles, 2,048 coalesced strips)
+#### Sparse-Strip Vector Pipeline (64 cubic Bézier CAD contours, 2,432 coalesced strips, retained GPU scratch buffers)
 
 | Execution Path | Avg Frame Time | Relative to Scalar CPU | Notes |
 | --- | --- | --- | --- |
-| `ScalarCpu` (Reference Oracle) | 5.198 ms | 1.00× | Exact analytical baseline |
-| `IntrinsicSimdCpu` (SSE2 4-row parallel) | **3.016 ms** | **1.72× faster** | Vectorized Green's Theorem tile area + RGBA blend |
-| `RasterShader` Hybrid (SIMD strips → GPU composite) | 5.651 ms | 0.92× | Includes Lavapipe render pass + texture readback |
-| `NativeCompute` + Hardware `drawIndirect` Composite | 23.511 ms | — | Full 5-stage GPU compute + hardware strip blend (Lavapipe) |
-| `NativeCompute` + Pure-Compute Composite (`cs_fine_composite_strips`) | 330.613 ms | — | **14.06× slower** than hardware-blended `SparseStripComposite.wgsl` |
+| `ScalarCpu` (Reference Oracle) | 7.132 ms | 1.00× | Exact analytical baseline |
+| `IntrinsicSimdCpu` (SSE2 4-row parallel) | **3.921 ms** | **1.82× faster** | Vectorized Green's Theorem tile area + RGBA blend |
+| `RasterShader` Hybrid (SIMD strips → GPU composite) | 8.945 ms | 0.80× | Includes Lavapipe render pass + texture readback |
+| `NativeCompute` + Hardware `drawIndirect` Composite | **21.647 ms** | — | Full 5-stage GPU compute with retained growing `CachedBuffer` scratch reuse + uniform scan loops (Lavapipe) |
+| `NativeCompute` + Pure-Compute Composite (`cs_fine_composite_strips`) | 330.613 ms | — | **15.3× slower** than hardware-blended `SparseStripComposite.wgsl` |
 
 #### Slug Curve Glyph Pipeline (32 quadratic/cubic glyphs across 20-frame `0.25x → 32x` pinch-zoom, 512×512)
 
@@ -189,23 +189,24 @@ Scene: 16 curved cubic Bézier copper pads + 37 CAD text glyphs (`Inter-Regular.
 | `NativeCompute` (`cs_slug_glyph`, Lavapipe) | 34.442 ms | **4.83× faster** | 672 B / **0 B** |
 | `FragmentShader` (`vs_slug_glyph`/`fs_slug_glyph`, Lavapipe) | **4.562 ms** | **36.50× faster** | 672 B / **0 B** |
 
-### 5.3 C# Release CPU Sparse-Strip Timing (64 cubic contours @ 512×512)
+### 5.3 C# Release Sparse-Strip Timing (64 cubic contours @ 512×512)
 
-| Execution Path | Avg Frame Time | Notes |
-| --- | --- | --- |
-| `ScalarCpu` | 9.326 ms | Exact scalar oracle |
-| `IntrinsicSimdCpu` (`Vector128<float>`) | 12.102 ms | Vectorizes 4-column tile area; per-pixel `Vector128.Create` pack/unpack overhead noted on single-pixel blend |
-| `RasterShader` Hybrid (Lavapipe) | 25.977 ms | SIMD CPU strips + GPU hardware instanced composite |
-| `NativeCompute` Indirect (Lavapipe) | 36.452 ms | Full 5-stage GPU compute + `drawIndirect` composite |
-
-### 5.4 Cross-Path Differential Accuracy (All Live Vulkan Lavapipe Runs)
-
-| Stack & Pipeline | Paths Compared | Strip Parity | Mean Absolute Error (0–255 Channel Scale) |
+| Execution Path | Avg Frame Time | Relative to Scalar CPU | Notes |
 | --- | --- | --- | --- |
-| **C++20 Sparse-Strip** | Scalar vs SSE2 SIMD / Hybrid / GPU Indirect / GPU PureCompute | **151 / 151 exact** | SIMD `0.00006`, Hybrid `0.00006`, GPU Indirect `0.126`, GPU Compute `0.126`, GPU-vs-GPU **`0.000`** |
-| **C++20 Slug Glyphs** | Scalar vs SSE2 SIMD / FragmentShader / NativeCompute | — | SIMD **`0.000`**, Fragment **`0.000`**, Compute **`0.000`**, Frag-vs-Compute **`0.000`** |
-| **C# Sparse-Strip & Slug** | 5 Sparse-Strip paths + 4 Slug paths (`SparseStripAndSlugRenderTests`) | Verified | All within `<= 2.5` MAE (SIMD vs Scalar `<= 1.0`) |
-| **Rust Sparse-Strip & Slug** | 5 Sparse-Strip paths + 4 Slug paths (`sparse_strip_slug.rs`) | Verified | All within `<= 2.5` MAE (SIMD vs Scalar `<= 1.0`), 0 bytes zoom re-upload |
+| `ScalarCpu` | 12.356 ms | 1.00× | Exact scalar oracle |
+| `IntrinsicSimdCpu` (`Vector128<float>`) | **6.363 ms** | **1.94× faster** | Vectorized 4-column tile area + `Span.Fill` opaque spans + 4-pixel-wide `Vector128` RGBA source-over blend |
+| `RasterShader` Hybrid (Lavapipe) | 13.679 ms | 0.90× | SIMD CPU strips + GPU hardware instanced composite |
+| `NativeCompute` Indirect (Lavapipe) | 22.651 ms | — | Full 5-stage GPU compute + `drawIndirect` composite + auto single-retry overflow growth |
+
+### 5.4 Cross-Path Differential Accuracy & Formal Verification (Live Vulkan Lavapipe + Lean 4.36.0)
+
+| Stack & Pipeline | Paths & Workloads Verified | Strip / Symbol Parity | Mean Absolute Error / Proof Result |
+| --- | --- | --- | --- |
+| **C++20 Sparse-Strip** | 5-path differential + semi-transparent clear + zoomed linear gradient + multi-frame `CachedBuffer` reuse (Clang & GCC `-Wall -Wextra -Wpedantic -Werror`) | **151 / 151 exact**, exact `progpu-native-exports.txt` | SIMD `0.00006`, Hybrid `0.00006`, GPU Indirect `0.126`, GPU Compute `0.126`, GPU-vs-GPU **`0.000`**; SemiClear+ZoomGrad SIMD **`0.000`**, Compute **`0.006`** |
+| **C++20 Slug Glyphs** | 4-path differential + 20-frame `0.25x → 32x` pinch-zoom + `Supersampled2x2` RGSS & optical stem boost | **0 B** zoom re-upload | Analytic 4-path: SIMD/Frag/Compute/Pair all **`0.000`**; 2x2 RGSS + StemBoost: SIMD **`0.000`**, Compute **`0.000`**, Frag **`0.003`** |
+| **C# Sparse-Strip & Slug** | 5 Sparse-Strip paths + 4 Slug paths + real OpenType CFF cubic font (`NotoSansCJKjp-Regular.otf`: `'の'`, `'あ'`, `'描'`) + 2x2 RGSS + `SlugOpticalStemBoost` + `IsUniformSimilarity2D` zoomed gradients | Verified (`21/21` `ProGPU.Tests` + `12/12` `ProGPU.Tests.Headless`) | All within tight budgets (`SIMD <= 1 LSB`, `Compute <= 3 LSB`, `Fragment <= 8 LSB`) |
+| **Rust Sparse-Strip & Slug** | `#![forbid(unsafe_code)]`, `cargo fmt`, `cargo clippy`, Naga WGSL validation, real CFF `.otf` extraction + 5-path SparseStrip + 4-path Slug GPU test + 11/11 Lean oracle tests | Verified (**0 B** zoom re-upload) | `SIMD <= 1 LSB`, `Compute <= 3 LSB`, `Fragment <= 8 LSB`, `11/11` `lean_formal_tests` |
+| **Lean 4 Formal Verification** | 10 new proof modules (18 theorems), `ShaderCatalog` (`147` shaders), `TextStackCatalog`, `CodebaseCatalog`, 21 live source contracts, `leanchecker --fresh ProGpuLean` | **100.00%** coverage (`15,988/15,988` public API items, `2,956/2,956` shipped prod files) | **`4,324` registered laws (`7,967` theorems), `0 sorry`, `0` forbidden axioms, `169/169` oracle vectors** |
 
 ---
 
@@ -213,7 +214,7 @@ Scene: 16 curved cubic Bézier copper pads + 37 CAD text glyphs (`Inter-Regular.
 
 | Pipeline | Time Complexity | Space Complexity |
 | --- | --- | --- |
-| **Sparse-Strip** | $O(C \cdot S + T_{\text{seg}} \log^2 T_{\text{seg}} + T_{\text{act}} + R_{\text{act}} + P_{\text{cov}})$ where $C$ = raw curves, $S \le 32$ subdivisions, $T_{\text{seg}}$ = tile-clipped segments, $T_{\text{act}}$ = unique active 4×4 tiles, $R_{\text{act}}$ = active rows, $P_{\text{cov}}$ = covered pixels. Interior spans of arbitrary width emit one $O(1)$ strip record. | $O(C \cdot S + T_{\text{seg}} + T_{\text{act}} + N_{\text{strips}} + N_{\alpha})$ bounded storage buffers with fail-closed atomic overflow flags and $\le 6\text{ KiB}$ workgroup shared memory; **0 path atlas textures**. |
+| **Sparse-Strip** | $O(C \cdot S + T_{\text{seg}} \log^2 T_{\text{seg}} + T_{\text{act}} + R_{\text{act}} + P_{\text{cov}})$ where $C$ = raw curves, $S \le 32$ subdivisions, $T_{\text{seg}}$ = tile-clipped segments, $T_{\text{act}}$ = unique active 4×4 tiles, $R_{\text{act}}$ = active rows, $P_{\text{cov}}$ = covered pixels. Interior spans of arbitrary width emit one $O(1)$ strip record. | $O(C \cdot S + T_{\text{seg}} + T_{\text{act}} + N_{\text{strips}} + N_{\alpha})$ bounded storage buffers with fail-closed atomic overflow flags, persistent scratch reuse, and $\le 6\text{ KiB}$ workgroup shared memory; **0 path atlas textures**. |
 | **Slug Glyphs** | Cache build (once per glyph): $O(S \log S)$. Per-pixel render: $O(P \cdot (S / B + K))$ with $B \in [1, 16]$ spatial bands, early loop termination on descending bounds, and $K \le 8$ fixed Newton-Raphson iterations for cubics (`Supersampled2x2` multiplies by 4). | $O(G + B_{\text{tot}} + C_{\text{uniq}})$ retained GPU buffers (scale/DPI invariant) + $O(I)$ per-frame instances; **0 glyph bitmap atlas textures**. |
 
 ---
@@ -232,17 +233,24 @@ dotnet test src/ProGPU.Tests.Headless/ProGPU.Tests.Headless.csproj -c Release \
 ./eng/progpu-verify-native-contract.sh
 dotnet build src/ProGPU.Backend.Native/ProGPU.Backend.Native.csproj -c Release
 
-# 3. Rust (#![forbid(unsafe_code)], Naga WGSL Validation, Live wgpu 31 GPU Differential)
+# 3. Rust (#![forbid(unsafe_code)], Naga WGSL Validation, Live wgpu 31 GPU Differential & Lean Oracle)
 (cd src/ProGPU.Rust && cargo fmt --all --check && \
-  cargo test --locked --test shader_validation --test sparse_strip_slug --test native_engine)
+  cargo test --locked --test shader_validation --test sparse_strip_slug --test native_engine && \
+  cargo test --locked --test sparse_strip_slug -- --ignored --nocapture && \
+  PROGPU_REQUIRE_LEAN_ORACLE=1 cargo test --locked --features gpu --lib lean_formal_tests -- --nocapture)
 
-# 4. C++20 ProGPU.Native (Clang -Wall -Wextra -Wpedantic -Werror + Live Vulkan GPU Differential)
-cmake -S src/ProGPU.Native -B artifacts/progpu-native/build -G Ninja \
+# 4. C++20 ProGPU.Native (Clang & GCC -Wall -Wextra -Wpedantic -Werror + Export Parity + Live Vulkan GPU)
+cmake -S src/ProGPU.Native -B /tmp/progpu-native-clang -G Ninja \
   -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Release \
-  -DPROGPU_NATIVE_ENABLE_CPP_MODULES=OFF \
+  -DCMAKE_CXX_FLAGS="-Wall -Wextra -Wpedantic -Werror" \
   -DPROGPU_NATIVE_WEBGPU_INCLUDE_DIR="$PWD/artifacts/progpu-native/include" \
-  -DPROGPU_NATIVE_WEBGPU_LIBRARY="$HOME/.nuget/packages/silk.net.webgpu.native.wgpu/2.23.0/runtimes/linux-x64/native/libwgpu_native.so" \
-  -DPROGPU_NATIVE_BUILD_SAMPLE=OFF
-cmake --build artifacts/progpu-native/build --target progpu_native_sparse_strip_slug_tests
-ctest --test-dir artifacts/progpu-native/build -R progpu_native_sparse_strip_slug_tests --output-on-failure -V
+  -DPROGPU_NATIVE_WEBGPU_LIBRARY="$HOME/.nuget/packages/silk.net.webgpu.native.wgpu/2.23.0/runtimes/linux-x64/native/libwgpu_native.so"
+cmake --build /tmp/progpu-native-clang --target progpu_native progpu_native_sparse_strip_slug_tests progpu_native_tests
+nm -D --defined-only /tmp/progpu-native-clang/libprogpu_native.so | awk '$2=="T" && $3 ~ /^progpu_native_/ {print $3}' | sort -u | diff -u eng/progpu-native-exports.txt -
+LD_LIBRARY_PATH="$HOME/.nuget/packages/silk.net.webgpu.native.wgpu/2.23.0/runtimes/linux-x64/native:/tmp/progpu-native-clang" \
+  /tmp/progpu-native-clang/progpu_native_sparse_strip_slug_tests
+
+# 5. Lean 4 Formal Verification (Zero Sorry, Kernel Checker, 100% Coverage & Shipped-Code Proof Gate)
+(cd formal && lake build --wfail && lake env leanchecker --fresh ProGpuLean && \
+  python3 tools/verify.py --all --base-ref origin/main)
 ```
