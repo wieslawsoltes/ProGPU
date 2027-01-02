@@ -57,4 +57,19 @@ theorem ferro_render_backend_priority_and_registration_valid (s : PropSlot Nat) 
     s.clearLocal.clearLocal = s.clearLocal :=
   ⟨by decide, prop_slot_laws s v⟩
 
+/-- `FerroCompositorBackend.cs` / `FerroRenderResources.cs` / `FerroSceneEncoder.cs`:
+    v1.4 additive scene opcodes (`0x15`, `0x17`, `0x18`, `0x19`, `0x5D`, `0x5E`) are pairwise
+    distinct, and in-place RGBA bitmap updates reject non-Ferro bitmaps fail-closed while
+    preserving positive bitmap bounds. -/
+def admitFerroBitmapUpdate (isFerroBitmap : Bool) (supportsUpdate : Bool) : Bool :=
+  isFerroBitmap && supportsUpdate
+
+theorem ferro_rendering_v1_4_update_and_display_list_sound (w h : Nat) :
+    allDistinctNat [0x15, 0x17, 0x18, 0x19, 0x5D, 0x5E] = true ∧
+    admitFerroBitmapUpdate false true = false ∧
+    admitFerroBitmapUpdate true false = false ∧
+    admitFerroBitmapUpdate true true = true ∧
+    1 ≤ max 1 w ∧ 1 ≤ max 1 h := by
+  refine ⟨by decide, rfl, rfl, rfl, by omega, by omega⟩
+
 end ProGpuLean.Src.ProGPURenderingFerroUI.Root

@@ -228,5 +228,61 @@ public sealed class LiveNativeFerroHostTests
         int groupOffset = (int)(20u * stride2 + 100u * 4u);
         Assert.InRange(rgba2[groupOffset + 1], 0, 25);
         Assert.InRange(rgba2[groupOffset + 2], 110, 180);
+
+        // Verify v1.4 additive capabilities, inline path + inline clip, batch updates, compiled DisplayList,
+        // and in-place sub-rect RGBA bitmap mutation when running against a v1.4 native library.
+        if (compositor is FerroCompositorBackend ferroBackend
+            && encoder is FerroSceneEncoder ferroEncoder
+            && ferroBackend.SupportsBitmapUpdate
+            && ferroBackend.SupportsDisplayLists)
+        {
+            byte[] bmpBuf = new byte[16 * 16 * 4];
+            for (int i = 0; i < bmpBuf.Length; i += 4)
+            {
+                bmpBuf[i] = 240; bmpBuf[i + 1] = 20; bmpBuf[i + 2] = 20; bmpBuf[i + 3] = 255;
+            }
+            using IProGpuBitmap liveBmp = ferroBackend.CreateBitmapRgba(16u, 16u, 16u * 4u, bmpBuf);
+            using var dlWriter = new FerroSceneWriter(512);
+            dlWriter.DrawRect(0f, 0f, 16f, 16f, fillRgba8: FerroHostColor.FromRgba(0, 0, 200, 255));
+            dlWriter.DrawRect(1f, 1f, 14f, 14f, fillRgba8: FerroHostColor.FromRgba(0, 100, 200, 255));
+            dlWriter.DrawBitmap(liveBmp.NativeHandle, 0f, 0f, 16f, 16f, 0f, 0f, 16f, 16f, 1f);
+            using FerroDisplayList dl = ferroBackend.CreateDisplayListFromRing(dlWriter.GetWrittenSpan());
+
+            ferroEncoder.Reset();
+            ferroEncoder.CreateVisual(30u, ProGpuVisualKind.DrawList);
+            ferroEncoder.UpdateVisualBatch(
+                30u,
+                FerroHostVisualUpdateMask.Bounds | FerroHostVisualUpdateMask.DisplayList | FerroHostVisualUpdateMask.Visible,
+                x: 0f, y: 0f, width: 16f, height: 16f, visible: true, displayListHandle: dl.Handle);
+            ferroEncoder.CreateVisual(31u, ProGpuVisualKind.DrawList);
+            ferroEncoder.SetBounds(31u, 20f, 0f, 32f, 16f);
+            ferroEncoder.BeginDrawList(31u);
+            ReadOnlySpan<ProGpuPathVerb> boxVerbs = [ProGpuPathVerb.MoveTo, ProGpuPathVerb.LineTo, ProGpuPathVerb.LineTo, ProGpuPathVerb.LineTo, ProGpuPathVerb.Close];
+            ReadOnlySpan<float> clipCoords = [0f, 0f, 10f, 0f, 10f, 16f, 0f, 16f];
+            ferroEncoder.PushClipPathInline(boxVerbs, clipCoords, ProGpuFillRule.NonZero);
+            ferroEncoder.DrawRect(0f, 0f, 32f, 16f, fillRgba8: ProGpuRgbaColor.FromRgba(20, 240, 30, 255));
+            ferroEncoder.Pop(1u);
+            ferroEncoder.EndDrawList();
+            ferroEncoder.SetChildren(rootId, [new FerroHostChildOrder(30u, 1), new FerroHostChildOrder(31u, 2)]);
+
+            _ = ferroBackend.SubmitAndRenderScene(target, ferroEncoder, timestampSec: 0.6);
+            byte[] v14Frame1 = target.ReadPixelsRgba(out _, out _, out uint s1);
+            int pBmp = (int)(8u * s1 + 8u * 4u);
+            Assert.True(v14Frame1[pBmp] > 200 && v14Frame1[pBmp + 1] < 60, "Expected red DisplayList bitmap pixel.");
+            int pGreenIn = (int)(8u * s1 + 25u * 4u);
+            Assert.True(v14Frame1[pGreenIn + 1] > 200, "Expected inline-clipped green pixel inside clip.");
+            int pGreenOut = (int)(8u * s1 + 40u * 4u);
+            Assert.True(v14Frame1[pGreenOut + 1] < 60, "Expected inline-clipped pixel outside clip to remain clear.");
+
+            // Sub-rect in-place bitmap update turns center 8x8 white without re-submitting scene!
+            byte[] whitePatch = new byte[8 * 8 * 4];
+            Array.Fill(whitePatch, (byte)255);
+            Assert.True(ferroBackend.TryUpdateBitmapRgba(liveBmp, 4u, 4u, 8u, 8u, 8u * 4u, whitePatch));
+            _ = ferroBackend.RenderFrame(target, timestampSec: 0.65);
+            byte[] v14Frame2 = target.ReadPixelsRgba(out _, out _, out uint s2);
+            int pBmp2 = (int)(8u * s2 + 8u * 4u);
+            Assert.True(v14Frame2[pBmp2] > 230 && v14Frame2[pBmp2 + 1] > 230 && v14Frame2[pBmp2 + 2] > 230,
+                "Expected sub-rect bitmap_update_rgba to auto-repaint DisplayList center white.");
+        }
     }
 }

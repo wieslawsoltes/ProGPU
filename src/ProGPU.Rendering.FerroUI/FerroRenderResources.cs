@@ -17,6 +17,14 @@ public sealed class FerroBitmapAdapter : IProGpuBitmap
         bitmap.GetSize(out _width, out _height);
     }
 
+    internal FerroBitmapAdapter(FerroBitmap bitmap, uint width, uint height)
+    {
+        ArgumentNullException.ThrowIfNull(bitmap);
+        _bitmap = bitmap;
+        _width = width;
+        _height = height;
+    }
+
     public FerroBitmap NativeBitmap => _bitmap;
     public ulong NativeHandle => _bitmap.Handle;
     public uint Width => _width;

@@ -299,18 +299,21 @@ public sealed unsafe class FerroEventLoopAdapter : IProGpuEventLoop, IProGpuSyst
         uint wait = timeoutMs;
         while (true)
         {
-            try
+            FerroHostStatus status = _eventLoop.TryPumpEvents(_ringBuffer.AsSpan(), wait, out FerroEventReader reader, out bytesWritten);
+            if (status == FerroHostStatus.Ok)
             {
-                return _eventLoop.PumpEvents(_ringBuffer.AsSpan(), wait, out bytesWritten);
+                return reader;
             }
-            catch (FerroHostException ex) when (ex.Status == FerroHostStatus.BufferTooSmall && _ringBuffer.Length < MaxRingCapacity)
+            if (status == FerroHostStatus.BufferTooSmall && _ringBuffer.Length < MaxRingCapacity)
             {
                 int nextCapacity = Math.Min(MaxRingCapacity, checked(_ringBuffer.Length * 2));
                 byte[] old = _ringBuffer;
                 _ringBuffer = ArrayPool<byte>.Shared.Rent(nextCapacity);
                 ArrayPool<byte>.Shared.Return(old);
                 wait = 0u;
+                continue;
             }
+            FerroHostLibraryLoader.ThrowIfFailed(status, _eventLoop.Api, "event_loop_pump");
         }
     }
 

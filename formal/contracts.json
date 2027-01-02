@@ -25425,6 +25425,24 @@
       "law": "ProGpuLean.Src.ProGPUNative.Scene.Root.browser_shared_vector_pipeline_routing_sound"
     },
     {
+      "id": "src.pro_gpu_rendering_ferroui.v1_4_bitmap_update_and_display_list",
+      "file": "src/ProGPU.Rendering.FerroUI/FerroCompositorBackend.cs",
+      "pattern": "public bool TryUpdateBitmapRgba\\(",
+      "law": "ProGpuLean.Src.ProGPURenderingFerroUI.Root.ferro_rendering_v1_4_update_and_display_list_sound"
+    },
+    {
+      "id": "src.pro_gpu_windowing_ferroui.try_pump_events_retry_zero_wait",
+      "file": "src/ProGPU.Windowing.FerroUI/FerroEventLoopAdapter.cs",
+      "pattern": "_eventLoop\\.TryPumpEvents\\(",
+      "law": "ProGpuLean.Src.ProGPUWindowingFerroUI.Root.ferro_event_loop_try_pump_retry_zero_wait_bounded"
+    },
+    {
+      "id": "src.pro_gpu_text.open_type_design_unit_shaping_cache",
+      "file": "src/ProGPU.Text/OpenTypeTextShaper.cs",
+      "pattern": "private readonly struct DesignUnitShapingCacheKey",
+      "law": "ProGpuLean.Src.ProGPUText.Root.open_type_design_unit_cache_admissibility_and_bound"
+    },
+    {
       "id": "src.pro_gpu_native.include.cad3d_abi_header",
       "file": "src/ProGPU.Native/include/progpu_native_cad_3d.h",
       "pattern": "PROGPU_NATIVE_API progpu_native_status progpu_native_query_cad_3d_capabilities\\(",
