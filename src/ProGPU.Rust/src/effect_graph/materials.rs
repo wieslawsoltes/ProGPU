@@ -298,31 +298,41 @@ pub fn create_winui_acrylic(opts: &WinUiAcrylicOptions) -> EffectGraphDefinition
 
     let sat = b.add(|id| EffectNode::saturation(id, blurred, opts.saturation));
     let lum_color = b.add(|id| {
+        let a = (opts.luminosity_color[3] * opts.luminosity_opacity).clamp(0.0, 1.0);
         EffectNode::color_source(
             id,
             [
-                opts.luminosity_color[0],
-                opts.luminosity_color[1],
-                opts.luminosity_color[2],
-                (opts.luminosity_color[3] * opts.luminosity_opacity).clamp(0.0, 1.0),
+                opts.luminosity_color[0] * a,
+                opts.luminosity_color[1] * a,
+                opts.luminosity_color[2] * a,
+                a,
             ],
         )
     });
-    let lum_blend = b.add(|id| EffectNode::blend(id, sat, lum_color, EffectBlendMode::Luminosity, 1.0));
+    let lum_blend =
+        b.add(|id| EffectNode::blend(id, sat, lum_color, EffectBlendMode::Luminosity, 1.0));
     let tint_color = b.add(|id| {
+        let a = (opts.tint_color[3] * opts.tint_opacity).clamp(0.0, 1.0);
         EffectNode::color_source(
             id,
             [
-                opts.tint_color[0],
-                opts.tint_color[1],
-                opts.tint_color[2],
-                (opts.tint_color[3] * opts.tint_opacity).clamp(0.0, 1.0),
+                opts.tint_color[0] * a,
+                opts.tint_color[1] * a,
+                opts.tint_color[2] * a,
+                a,
             ],
         )
     });
-    let tint_blend = b.add(|id| EffectNode::blend(id, lum_blend, tint_color, EffectBlendMode::Color, 1.0));
+    let tint_blend =
+        b.add(|id| EffectNode::blend(id, lum_blend, tint_color, EffectBlendMode::Color, 1.0));
     let noisy = b.add(|id| {
-        EffectNode::material_noise(id, tint_blend, opts.noise_color, opts.noise_opacity, opts.noise_origin)
+        EffectNode::material_noise(
+            id,
+            tint_blend,
+            opts.noise_color,
+            opts.noise_opacity,
+            opts.noise_origin,
+        )
     });
     let fb_src = b.add(|id| {
         let a = opts.fallback_color[3];
@@ -354,7 +364,14 @@ pub fn create_winui_acrylic(opts: &WinUiAcrylicOptions) -> EffectGraphDefinition
 /// Builds the canonical WinUI Mica effect graph.
 #[must_use]
 pub fn create_winui_mica(opts: &WinUiMicaOptions) -> EffectGraphDefinition {
-    build_mica(opts, if opts.is_alt { "WinUiMicaAlt" } else { "WinUiMica" })
+    build_mica(
+        opts,
+        if opts.is_alt {
+            "WinUiMicaAlt"
+        } else {
+            "WinUiMica"
+        },
+    )
 }
 
 /// Builds the canonical WinUI MicaAlt effect graph.
@@ -401,22 +418,27 @@ fn build_mica(opts: &WinUiMicaOptions, label: &str) -> EffectGraphDefinition {
     });
     let sat = b.add(|id| EffectNode::saturation(id, blurred, opts.saturation));
     let lum_src = b.add(|id| {
-        EffectNode::color_source(
-            id,
-            [lum[0], lum[1], lum[2], (lum[3] * opts.luminosity_opacity).clamp(0.0, 1.0)],
-        )
+        let a = (lum[3] * opts.luminosity_opacity).clamp(0.0, 1.0);
+        EffectNode::color_source(id, [lum[0] * a, lum[1] * a, lum[2] * a, a])
     });
-    let lum_blend = b.add(|id| EffectNode::blend(id, sat, lum_src, EffectBlendMode::Luminosity, 1.0));
+    let lum_blend =
+        b.add(|id| EffectNode::blend(id, sat, lum_src, EffectBlendMode::Luminosity, 1.0));
     let tint_src = b.add(|id| {
-        EffectNode::color_source(
-            id,
-            [tint[0], tint[1], tint[2], (tint[3] * opts.tint_opacity).clamp(0.0, 1.0)],
-        )
+        let a = (tint[3] * opts.tint_opacity).clamp(0.0, 1.0);
+        EffectNode::color_source(id, [tint[0] * a, tint[1] * a, tint[2] * a, a])
     });
-    let tint_blend = b.add(|id| EffectNode::blend(id, lum_blend, tint_src, EffectBlendMode::Color, 1.0));
-    let fb_src = b.add(|id| EffectNode::color_source(id, [fb[0] * fb[3], fb[1] * fb[3], fb[2] * fb[3], fb[3]]));
+    let tint_blend =
+        b.add(|id| EffectNode::blend(id, lum_blend, tint_src, EffectBlendMode::Color, 1.0));
+    let fb_src = b.add(|id| {
+        EffectNode::color_source(id, [fb[0] * fb[3], fb[1] * fb[3], fb[2] * fb[3], fb[3]])
+    });
     let out = b.add(|id| {
-        EffectNode::cross_fade(id, tint_blend, fb_src, if opts.use_fallback { 1.0 } else { 0.0 })
+        EffectNode::cross_fade(
+            id,
+            tint_blend,
+            fb_src,
+            if opts.use_fallback { 1.0 } else { 0.0 },
+        )
     });
     b.build(out)
 }
@@ -516,7 +538,8 @@ where
             n.sampler_mode = opts.sampler_mode;
             n
         });
-        let mut rgb = b.add(|id| EffectNode::yuv_to_rgb(id, yuv, opts.yuv_color_space, opts.full_range));
+        let mut rgb =
+            b.add(|id| EffectNode::yuv_to_rgb(id, yuv, opts.yuv_color_space, opts.full_range));
         if opts.apply_pq_tonemap || opts.transfer_function == EffectTransferFunction::Pq {
             let prev = rgb;
             rgb = b.add(|id| {

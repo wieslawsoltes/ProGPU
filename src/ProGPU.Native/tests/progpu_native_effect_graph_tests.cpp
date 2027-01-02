@@ -1,7 +1,9 @@
 #include "progpu_native_effect_graph.h"
+#include "progpu_native_layer_effects.h"
 
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <iostream>
@@ -54,6 +56,14 @@ bool test_abi_struct_invariants() {
     static_assert(sizeof(progpu_native_effect_graph_mica_desc) == 88U);
     static_assert(sizeof(progpu_native_effect_graph_liquid_glass_desc) == 176U);
     static_assert(sizeof(progpu_native_effect_graph_transition_desc) == 32U);
+    static_assert(PROGPU_NATIVE_EFFECT_GRAPH_INPUT_INTERMEDIATE_SLOT == 4U);
+    static_assert(PROGPU_NATIVE_EFFECT_GRAPH_INPUT_PLANAR_LUMA == 5U);
+    static_assert(PROGPU_NATIVE_EFFECT_GRAPH_INPUT_PLANAR_CHROMA == 6U);
+    static_assert(
+        offsetof(progpu_native_effect_graph_execute_params, planar_luma_view) <
+        sizeof(progpu_native_effect_graph_execute_params));
+    static_assert(PROGPU_NATIVE_LAYER_EFFECT_PROGRAM_LINEAR_SAMPLER_BINDING == 11U);
+    static_assert(PROGPU_NATIVE_LAYER_EFFECT_PROGRAM_FLAG_LINEAR_SAMPLER == 1U);
 
     // Null guards on query/lifecycle functions must never crash.
     EG_REQUIRE(progpu_native_effect_graph_get_pass_count(nullptr) == 0U);
@@ -64,6 +74,17 @@ bool test_abi_struct_invariants() {
     EG_REQUIRE(progpu_native_effect_graph_create(nullptr, nullptr, &out_graph) == PROGPU_NATIVE_STATUS_INVALID_ARGUMENT);
     EG_REQUIRE(progpu_native_effect_graph_update_pass_uniforms(nullptr, 0U, nullptr, 0U) == PROGPU_NATIVE_STATUS_INVALID_ARGUMENT);
     EG_REQUIRE(progpu_native_effect_graph_execute(nullptr, nullptr) == PROGPU_NATIVE_STATUS_INVALID_ARGUMENT);
+
+    progpu_native_layer_effect_program* out_prog = nullptr;
+    EG_REQUIRE(
+        progpu_native_layer_effects_create_program_ex(
+            nullptr,
+            kDummyWgsl,
+            sizeof(kDummyWgsl) - 1U,
+            16U,
+            0U,
+            PROGPU_NATIVE_LAYER_EFFECT_PROGRAM_FLAG_LINEAR_SAMPLER,
+            &out_prog) == PROGPU_NATIVE_STATUS_INVALID_ARGUMENT);
     return true;
 }
 
@@ -80,11 +101,28 @@ bool test_descriptor_validation() {
     desc.passes = &p0;
     EG_REQUIRE(progpu_native_effect_graph_validate_desc(&desc) == PROGPU_NATIVE_STATUS_SUCCESS);
 
+    // Valid planar NV12/P010 video pass binding PLANAR_LUMA + PLANAR_CHROMA inputs.
+    auto planar_pass = make_valid_pass(
+        PROGPU_NATIVE_EFFECT_GRAPH_OUTPUT_FINAL,
+        0U,
+        PROGPU_NATIVE_EFFECT_GRAPH_FORMAT_RGBA16_FLOAT);
+    planar_pass.input_count = 2U;
+    planar_pass.inputs[0] = {PROGPU_NATIVE_EFFECT_GRAPH_INPUT_PLANAR_LUMA, 0U};
+    planar_pass.inputs[1] = {PROGPU_NATIVE_EFFECT_GRAPH_INPUT_PLANAR_CHROMA, 1U};
+    desc.passes = &planar_pass;
+    EG_REQUIRE(progpu_native_effect_graph_validate_desc(&desc) == PROGPU_NATIVE_STATUS_SUCCESS);
+
+    // Reject unknown input source kind above PLANAR_CHROMA.
+    auto bad_source_kind = planar_pass;
+    bad_source_kind.inputs[1] = {PROGPU_NATIVE_EFFECT_GRAPH_INPUT_PLANAR_CHROMA + 1U, 0U};
+    desc.passes = &bad_source_kind;
+    EG_REQUIRE(progpu_native_effect_graph_validate_desc(&desc) == PROGPU_NATIVE_STATUS_INVALID_ARGUMENT);
+
     // Valid multi-pass Dual-Kawase 2-iteration pyramid + fused material pass (5 passes, 3 pooled slots).
     std::array<progpu_native_effect_graph_pass_desc, 5U> kawase{
         make_valid_pass(0U, 1U),
         make_valid_pass(1U, 2U),
-        make_valid_pass(0U, 1U), // Reuses slot 0 after pass 1 finishes reading it!
+        make_valid_pass(0U, 1U), // Reuses slot 0 with matching (shift=1, RGBA8) after pass 1 finishes reading it.
         make_valid_pass(2U, 0U),
         make_valid_pass(PROGPU_NATIVE_EFFECT_GRAPH_OUTPUT_FINAL, 0U)
     };
@@ -98,6 +136,18 @@ bool test_descriptor_validation() {
     desc.intermediate_slot_count = 3U;
     desc.passes = kawase.data();
     EG_REQUIRE(progpu_native_effect_graph_validate_desc(&desc) == PROGPU_NATIVE_STATUS_SUCCESS);
+
+    // Reject slot reuse collision when downsample_shift differs on the same output_slot (P0 #1).
+    auto bad_slot_shift = kawase;
+    bad_slot_shift[2].downsample_shift = 2U; // Pass 0 wrote slot 0 with shift 1; pass 2 writes slot 0 with shift 2!
+    desc.passes = bad_slot_shift.data();
+    EG_REQUIRE(progpu_native_effect_graph_validate_desc(&desc) == PROGPU_NATIVE_STATUS_INVALID_ARGUMENT);
+
+    // Reject slot reuse collision when target_format differs on the same output_slot (P0 #1).
+    auto bad_slot_format = kawase;
+    bad_slot_format[2].target_format = PROGPU_NATIVE_EFFECT_GRAPH_FORMAT_RGBA16_FLOAT;
+    desc.passes = bad_slot_format.data();
+    EG_REQUIRE(progpu_native_effect_graph_validate_desc(&desc) == PROGPU_NATIVE_STATUS_INVALID_ARGUMENT);
 
     // Reject read-before-write intermediate slot hazard.
     auto bad_read_unwritten = kawase;
@@ -225,7 +275,7 @@ bool test_preset_uniform_packing_and_validation() {
     EG_REQUIRE(progpu_native_effect_graph_pack_mica_uniforms(&mica, 1920U, 1080U, mica_u) == PROGPU_NATIVE_STATUS_SUCCESS);
     EG_REQUIRE(mica_u[25] == 1.0F && mica_u[26] == 2.0F); // fallback=1, MicaAlt=2
 
-    // 3. Liquid Glass preset packing (MergedSdf + ReduceTransparency + IncreaseContrast)
+    // 3. Liquid Glass preset packing (MergedSdf + ReduceTransparency + IncreaseContrast + opacity == 0.0)
     progpu_native_effect_graph_liquid_glass_desc glass{};
     glass.struct_size = sizeof(glass);
     glass.blur_iterations = 2U;
@@ -269,7 +319,15 @@ bool test_preset_uniform_packing_and_validation() {
     EG_REQUIRE(glass_u[16] == 0.72F && glass_u[17] == 0.25F);
     EG_REQUIRE(glass_u[23] == 2.0F); // MergedSdf
     EG_REQUIRE(glass_u[24] == 1.0F && glass_u[25] == 1.0F && glass_u[26] == 1.0F && glass_u[27] == 2.0F);
-    EG_REQUIRE(glass_u[43] == 1.48F);
+    EG_REQUIRE(glass_u[41] == 1.0F && glass_u[43] == 1.48F);
+
+    // Explicit opacity == 0.0 must remain 0.0 (never snap to 1.0); negative sentinel defaults to 1.0.
+    glass.opacity = 0.0F;
+    EG_REQUIRE(progpu_native_effect_graph_pack_liquid_glass_uniforms(&glass, 640U, 360U, glass_u) == PROGPU_NATIVE_STATUS_SUCCESS);
+    EG_REQUIRE(glass_u[41] == 0.0F);
+    glass.opacity = -1.0F;
+    EG_REQUIRE(progpu_native_effect_graph_pack_liquid_glass_uniforms(&glass, 640U, 360U, glass_u) == PROGPU_NATIVE_STATUS_SUCCESS);
+    EG_REQUIRE(glass_u[41] == 1.0F);
 
     // Reject > 3 secondary glass rects.
     glass.secondary_rect_count = 4U;

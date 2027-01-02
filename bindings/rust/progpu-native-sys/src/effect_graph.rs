@@ -30,6 +30,8 @@ pub const PROGPU_NATIVE_EFFECT_GRAPH_INPUT_CONTENT: u32 = 1;
 pub const PROGPU_NATIVE_EFFECT_GRAPH_INPUT_BACKDROP: u32 = 2;
 pub const PROGPU_NATIVE_EFFECT_GRAPH_INPUT_CHILD_IMAGE: u32 = 3;
 pub const PROGPU_NATIVE_EFFECT_GRAPH_INPUT_INTERMEDIATE_SLOT: u32 = 4;
+pub const PROGPU_NATIVE_EFFECT_GRAPH_INPUT_PLANAR_LUMA: u32 = 5;
+pub const PROGPU_NATIVE_EFFECT_GRAPH_INPUT_PLANAR_CHROMA: u32 = 6;
 
 pub const PROGPU_NATIVE_EFFECT_GRAPH_TRANSITION_DISSOLVE: u32 = 0;
 pub const PROGPU_NATIVE_EFFECT_GRAPH_TRANSITION_MASK: u32 = 1;
@@ -59,7 +61,8 @@ pub struct progpu_native_effect_graph_pass_desc {
     pub initial_uniforms: *const ::core::ffi::c_void,
     pub sampler_mode: u32,
     pub input_count: u32,
-    pub inputs: [progpu_native_effect_graph_input_binding; PROGPU_NATIVE_EFFECT_GRAPH_MAX_PASS_INPUTS],
+    pub inputs:
+        [progpu_native_effect_graph_input_binding; PROGPU_NATIVE_EFFECT_GRAPH_MAX_PASS_INPUTS],
     pub output_slot: u32,
     pub downsample_shift: u32,
     pub target_format: u32,
@@ -78,7 +81,8 @@ impl Default for progpu_native_effect_graph_pass_desc {
             initial_uniforms: core::ptr::null(),
             sampler_mode: 0,
             input_count: 0,
-            inputs: [progpu_native_effect_graph_input_binding::default(); PROGPU_NATIVE_EFFECT_GRAPH_MAX_PASS_INPUTS],
+            inputs: [progpu_native_effect_graph_input_binding::default();
+                PROGPU_NATIVE_EFFECT_GRAPH_MAX_PASS_INPUTS],
             output_slot: PROGPU_NATIVE_EFFECT_GRAPH_OUTPUT_FINAL,
             downsample_shift: 0,
             target_format: PROGPU_NATIVE_EFFECT_GRAPH_FORMAT_RGBA8_UNORM,
@@ -122,6 +126,8 @@ pub struct progpu_native_effect_graph_execute_params {
     pub backdrop_view: usize,
     pub output_view: usize,
     pub child_views: *const usize,
+    pub planar_luma_view: usize,
+    pub planar_chroma_view: usize,
 }
 
 impl Default for progpu_native_effect_graph_execute_params {
@@ -135,6 +141,8 @@ impl Default for progpu_native_effect_graph_execute_params {
             backdrop_view: 0,
             output_view: 0,
             child_views: core::ptr::null(),
+            planar_luma_view: 0,
+            planar_chroma_view: 0,
         }
     }
 }

@@ -370,6 +370,11 @@ public sealed class MediaVideoEffectGraphDescriptor
             Mix((ulong)n.BlurIterations);
             Mix((ulong)n.SamplingMode);
             Mix(n.IsCompleteWgslModule ? 1UL : 0UL);
+            if (n.Kind == MediaVideoEffectNodeKind.CustomWgslPass)
+            {
+                Mix((ulong)Math.Max(1, (n.Parameters.Count + 3) / 4));
+            }
+
             if (!string.IsNullOrEmpty(n.CustomWgsl))
             {
                 Mix((ulong)n.CustomWgsl.Length);

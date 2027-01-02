@@ -47,7 +47,8 @@ enum {
 
     PROGPU_NATIVE_SPATIAL_BUILD_FULL = 0U,
     PROGPU_NATIVE_SPATIAL_BUILD_REFIT_ONLY = 1U << 0U,
-    PROGPU_NATIVE_SPATIAL_BUILD_ENABLE_TILED_GRID = 1U << 1U
+    PROGPU_NATIVE_SPATIAL_BUILD_ENABLE_TILED_GRID = 1U << 1U,
+    PROGPU_NATIVE_SPATIAL_BUILD_DISABLE_TILED_GRID = 1U << 2U
 };
 
 typedef enum progpu_native_spatial_entity_kind {
@@ -260,6 +261,13 @@ PROGPU_NATIVE_EXPORT progpu_native_status progpu_native_spatial_index_upload_ent
 PROGPU_NATIVE_EXPORT progpu_native_status progpu_native_spatial_index_upsert_group_tlas(
     progpu_native_spatial_index* index,
     const progpu_native_spatial_group_tlas_desc* group_desc);
+
+PROGPU_NATIVE_EXPORT progpu_native_status progpu_native_spatial_index_remove_group_tlas(
+    progpu_native_spatial_index* index,
+    uint32_t group_id);
+
+PROGPU_NATIVE_EXPORT progpu_native_status progpu_native_spatial_index_clear_groups(
+    progpu_native_spatial_index* index);
 
 PROGPU_NATIVE_EXPORT progpu_native_status progpu_native_spatial_index_build_or_refit(
     progpu_native_spatial_index* index,

@@ -71,6 +71,7 @@ constexpr std::uint32_t PATH_CUBIC_STEPS = 24U;
 constexpr std::uint32_t PATH_ARC_STEPS = 24U;
 constexpr std::uint32_t QUERY_MODE_BOUNDS = 2147483648U;
 constexpr std::uint32_t QUERY_MODE_ELLIPSE_REGION = 1073741824U;
+constexpr std::uint32_t QUERY_MODE_WINDOW_CONTAINMENT = 536870912U;
 constexpr std::uint32_t QUERY_RESULT_CAPACITY_MASK = 65535U;
 constexpr std::uint32_t INTERSECTION_DETAIL_NOT_CALCULATED = 0U;
 constexpr std::uint32_t INTERSECTION_DETAIL_EMPTY = 1U;
@@ -746,7 +747,19 @@ struct evaluator final {
 
     bool query_uses_bounds() const noexcept { return (query.flags & QUERY_MODE_BOUNDS) != 0U; }
     bool query_uses_ellipse_region() const noexcept { return (query.flags & QUERY_MODE_ELLIPSE_REGION) != 0U; }
+    bool query_requires_window_containment() const noexcept { return (query.flags & QUERY_MODE_WINDOW_CONTAINMENT) != 0U; }
     std::uint32_t query_result_capacity() const noexcept { return query.flags & QUERY_RESULT_CAPACITY_MASK; }
+    std::uint32_t effective_result_capacity() const noexcept {
+        const std::uint32_t requested = query_result_capacity();
+        if (requested == 0U || results.size() <= 1U) return 0U;
+        return std::min(requested, static_cast<std::uint32_t>(results.size() - 1U));
+    }
+    bool detail_admitted(std::uint32_t detail, bool region_query, bool force_window = false) const noexcept {
+        if (region_query && (force_window || query_requires_window_containment())) {
+            return detail == INTERSECTION_DETAIL_FULLY_INSIDE;
+        }
+        return detail != INTERSECTION_DETAIL_EMPTY;
+    }
     vec2 query_region_min() const noexcept { return vmin(to_vec2(query.point), to_vec2(query.region_max)); }
     vec2 query_region_max() const noexcept { return vmax(to_vec2(query.point), to_vec2(query.region_max)); }
 
@@ -1258,7 +1271,7 @@ struct evaluator final {
     }
 
     void record_hit(std::uint32_t primitive_index, const progpu_native_hit_test_primitive& p, std::uint32_t detail) noexcept {
-        const std::uint32_t capacity = query_result_capacity();
+        const std::uint32_t capacity = effective_result_capacity();
         if (capacity == 0U) {
             if (results[0].hit == 0U || p.z_index >= results[0].z_index) {
                 write_hit_result(0U, primitive_index, p, detail);
@@ -1341,7 +1354,7 @@ struct evaluator final {
                 } else if (precise_hit(to_vec2(query.point), p)) {
                     detail = INTERSECTION_DETAIL_NOT_CALCULATED;
                 }
-                if (detail != INTERSECTION_DETAIL_EMPTY) {
+                if (detail_admitted(detail, region_query)) {
                     ++hit_count;
                     record_hit(primitive_index, p, detail);
                 }

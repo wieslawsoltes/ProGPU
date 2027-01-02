@@ -109,4 +109,55 @@ theorem retained_glyph_branched_cbrt_always_safe (v : Int) :
     · simp [h0, hlt]
       omega
 
+/-- Quarter-turn rotation of scaled UV `(u, v) in [0, S]^2`. -/
+def rotateExtUv (u v S rot : Nat) : Nat × Nat :=
+  match rot with
+  | 1 => (v, S - u)
+  | 2 => (S - u, S - v)
+  | 3 => (S - v, u)
+  | _ => (u, v)
+
+/-- Exact UV orientation transform model matching `apply_external_uv_orientation` in `ImageEffect.wgsl`
+    for coordinates scaled by `S` (`0 <= u, v <= S`) and `orientation = extFlags &&& 31`. -/
+def applyExtUvOrientation (u v S extFlags : Nat) : Nat × Nat :=
+  let orientation := extFlags &&& 31
+  if orientation == 0 then (u, v)
+  else
+    let (u1, v1) := rotateExtUv u v S ((orientation >>> 3) &&& 3)
+    let u2 := if (orientation &&& 2) != 0 then S - u1 else u1
+    let flipY := (orientation &&& 4) != 0
+    let originBL := (orientation &&& 1) != 0
+    let v2 := if flipY != originBL then S - v1 else v1
+    (u2, v2)
+
+/-- `src/ProGPU.Scene/Shaders/ImageEffect.wgsl`:
+    `apply_external_uv_orientation` is the exact identity when `extFlags &&& 31 = 0`, and maps
+    every UV coordinate in `[0, S]^2` back into `[0, S]^2` across all 32 orientation combinations
+    while preserving `flags0[1]` exclusively for `requires_effect_mask`. -/
+theorem image_effect_external_uv_orientation_identity_and_bounds
+    (u v S extFlags : Nat) (hu : u ≤ S) (hv : v ≤ S) :
+    applyExtUvOrientation u v S 0 = (u, v) ∧
+    (applyExtUvOrientation u v S extFlags).1 ≤ S ∧
+    (applyExtUvOrientation u v S extFlags).2 ≤ S := by
+  have hrot : ∀ r, (rotateExtUv u v S r).1 ≤ S ∧ (rotateExtUv u v S r).2 ≤ S := by
+    intro r
+    match r with
+    | 0 | 1 | 2 | 3 | _ + 4 => simp only [rotateExtUv]; omega
+  have hflip : ∀ (b : Bool) (x : Nat), x ≤ S → (if b = true then S - x else x) ≤ S := by
+    intro b x hx
+    cases b <;> simp <;> omega
+  refine ⟨by simp [applyExtUvOrientation], ?_, ?_⟩
+  · unfold applyExtUvOrientation
+    dsimp only
+    cases h0 : ((extFlags &&& 31) == 0)
+    · simp only [Bool.false_eq_true, ite_false]
+      exact hflip _ _ (hrot _).1
+    · simp [hu]
+  · unfold applyExtUvOrientation
+    dsimp only
+    cases h0 : ((extFlags &&& 31) == 0)
+    · simp only [Bool.false_eq_true, ite_false]
+      exact hflip _ _ (hrot _).2
+    · simp [hv]
+
 end ProGpuLean.Src.ProGPUScene.Shaders

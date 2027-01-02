@@ -223,9 +223,10 @@ struct compiled_pass_state final {
     std::uint32_t output_slot = PROGPU_NATIVE_EFFECT_GRAPH_OUTPUT_FINAL;
     std::uint32_t downsample_shift = 0U;
     WGPUTextureFormat target_format = WGPUTextureFormat_RGBA8Unorm;
-    // Preset metadata: when true, viewport/texel size fields at float offsets [0..3] are refreshed on resize.
+    // Preset / custom metadata: viewport or texel size fields refreshed on execute.
     bool auto_update_viewport_vec4 = false;
     bool auto_update_kawase_texel = false;
+    bool auto_update_transition_viewport = false;
     std::uint32_t kawase_input_shift = 0U;
 
     void release() noexcept {
@@ -477,7 +478,9 @@ struct progpu_native_effect_graph final {
 
     WGPUTextureView resolve_input(
         const progpu_native_effect_graph_input_binding& binding,
-        const progpu_native_effect_graph_execute_params& params) const noexcept {
+        const progpu_native_effect_graph_execute_params& params,
+        std::uintptr_t planar_luma_view,
+        std::uintptr_t planar_chroma_view) const noexcept {
         switch (binding.source_kind) {
             case PROGPU_NATIVE_EFFECT_GRAPH_INPUT_CONTENT:
                 return params.content_view != 0U
@@ -501,6 +504,16 @@ struct progpu_native_effect_graph final {
                     return slots[binding.slot_index].view;
                 }
                 return empty_view;
+            case PROGPU_NATIVE_EFFECT_GRAPH_INPUT_PLANAR_LUMA:
+                return planar_luma_view != 0U
+                    ? reinterpret_cast<WGPUTextureView>(planar_luma_view)
+                    : (params.content_view != 0U
+                        ? reinterpret_cast<WGPUTextureView>(params.content_view)
+                        : empty_view);
+            case PROGPU_NATIVE_EFFECT_GRAPH_INPUT_PLANAR_CHROMA:
+                return planar_chroma_view != 0U
+                    ? reinterpret_cast<WGPUTextureView>(planar_chroma_view)
+                    : empty_view;
             default:
                 return empty_view;
         }
@@ -522,6 +535,8 @@ progpu_native_status progpu_native_effect_graph_validate_desc(
     }
 
     std::array<bool, PROGPU_NATIVE_EFFECT_GRAPH_MAX_SLOTS> slot_written{};
+    std::array<std::uint32_t, PROGPU_NATIVE_EFFECT_GRAPH_MAX_SLOTS> slot_shift{};
+    std::array<std::uint32_t, PROGPU_NATIVE_EFFECT_GRAPH_MAX_SLOTS> slot_format{};
     bool has_final_pass = false;
 
     for (std::uint32_t i = 0U; i < desc->pass_count; ++i) {
@@ -547,7 +562,7 @@ progpu_native_status progpu_native_effect_graph_validate_desc(
 
         for (std::uint32_t k = 0U; k < p.input_count; ++k) {
             const auto& inp = p.inputs[k];
-            if (inp.source_kind > PROGPU_NATIVE_EFFECT_GRAPH_INPUT_INTERMEDIATE_SLOT) {
+            if (inp.source_kind > PROGPU_NATIVE_EFFECT_GRAPH_INPUT_PLANAR_CHROMA) {
                 return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
             }
             if (inp.source_kind == PROGPU_NATIVE_EFFECT_GRAPH_INPUT_CHILD_IMAGE &&
@@ -568,7 +583,18 @@ progpu_native_status progpu_native_effect_graph_validate_desc(
         if (writes_final) {
             has_final_pass = true;
         } else {
-            slot_written[p.output_slot] = true;
+            if (slot_written[p.output_slot]) {
+                // Pooled intermediate slots must keep invariant (downsample_shift, target_format)
+                // across all writers so execute() never reallocates/destroys a live slot mid-encoder.
+                if (slot_shift[p.output_slot] != p.downsample_shift ||
+                    slot_format[p.output_slot] != p.target_format) {
+                    return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+                }
+            } else {
+                slot_written[p.output_slot] = true;
+                slot_shift[p.output_slot] = p.downsample_shift;
+                slot_format[p.output_slot] = p.target_format;
+            }
         }
     }
 
@@ -749,7 +775,7 @@ progpu_native_status progpu_native_effect_graph_pack_liquid_glass_uniforms(
     std::memcpy(out_uniforms + 36, desc->secondary_rects[2], 4U * sizeof(float));
     // vec4[10]: extra
     out_uniforms[40] = desc->secondary_corner_radius;
-    out_uniforms[41] = desc->opacity;
+    out_uniforms[41] = desc->opacity < 0.0F ? 1.0F : std::clamp(desc->opacity, 0.0F, 1.0F);
     out_uniforms[42] = desc->rim_thickness;
     out_uniforms[43] = desc->ior;
     return PROGPU_NATIVE_STATUS_SUCCESS;
@@ -958,7 +984,9 @@ progpu_native_status progpu_native_effect_graph_update_pass_uniforms(
 progpu_native_status progpu_native_effect_graph_execute(
     progpu_native_effect_graph* graph,
     const progpu_native_effect_graph_execute_params* params) {
-    if (graph == nullptr || params == nullptr || params->struct_size < sizeof(*params)) {
+    constexpr std::uint32_t execute_params_v1_size =
+        static_cast<std::uint32_t>(offsetof(progpu_native_effect_graph_execute_params, planar_luma_view));
+    if (graph == nullptr || params == nullptr || params->struct_size < execute_params_v1_size) {
         return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
     }
     progpu_native_engine& engine = *graph->engine;
@@ -974,13 +1002,18 @@ progpu_native_status progpu_native_effect_graph_execute(
         return engine.fail(PROGPU_NATIVE_STATUS_INVALID_ARGUMENT, "Effect graph execution requires positive dimensions and an output view.");
     }
 
-    const webgpu::dispatch_scope dispatch_scope(&engine.webgpu_dispatch);
-    const bool dimensions_changed = (graph->last_width != params->width || graph->last_height != params->height);
+    const bool has_planar_views = (params->struct_size >= sizeof(*params));
+    const std::uintptr_t planar_luma_view = has_planar_views ? params->planar_luma_view : 0U;
+    const std::uintptr_t planar_chroma_view = has_planar_views ? params->planar_chroma_view : 0U;
 
-    // 1. Ensure pooled intermediate textures and upload any dirty or dimension-dependent uniforms.
+    const webgpu::dispatch_scope dispatch_scope(&engine.webgpu_dispatch);
+
+    // 1. Ensure pooled intermediate textures and stamp physical viewport/texel uniforms on every execute.
     for (auto& pass : graph->passes) {
         const std::uint32_t dst_w = shifted_extent(params->width, pass.downsample_shift);
         const std::uint32_t dst_h = shifted_extent(params->height, pass.downsample_shift);
+        const float dst_w_f = static_cast<float>(dst_w);
+        const float dst_h_f = static_cast<float>(dst_h);
 
         if (pass.output_slot != PROGPU_NATIVE_EFFECT_GRAPH_OUTPUT_FINAL) {
             if (!graph->slots[pass.output_slot].ensure(engine.device, dst_w, dst_h, pass.target_format)) {
@@ -988,22 +1021,43 @@ progpu_native_status progpu_native_effect_graph_execute(
             }
         }
 
-        if (dimensions_changed && pass.auto_update_kawase_texel && pass.uniform_shadow.size() >= 32U) {
+        if (pass.auto_update_kawase_texel && pass.uniform_shadow.size() >= 32U) {
             const std::uint32_t src_w = shifted_extent(params->width, pass.kawase_input_shift);
             const std::uint32_t src_h = shifted_extent(params->height, pass.kawase_input_shift);
+            const float inv_src_w = 1.0F / static_cast<float>(src_w);
+            const float inv_src_h = 1.0F / static_cast<float>(src_h);
             float* u = reinterpret_cast<float*>(pass.uniform_shadow.data());
-            u[0] = 1.0F / static_cast<float>(src_w);
-            u[1] = 1.0F / static_cast<float>(src_h);
-            u[4] = static_cast<float>(dst_w);
-            u[5] = static_cast<float>(dst_h);
-            pass.uniform_dirty = true;
-        } else if (dimensions_changed && pass.auto_update_viewport_vec4 && pass.uniform_shadow.size() >= 16U) {
+            if (u[0] != inv_src_w || u[1] != inv_src_h || u[4] != dst_w_f || u[5] != dst_h_f) {
+                u[0] = inv_src_w;
+                u[1] = inv_src_h;
+                u[4] = dst_w_f;
+                u[5] = dst_h_f;
+                pass.uniform_dirty = true;
+            }
+        } else if (pass.auto_update_transition_viewport && pass.uniform_shadow.size() >= 32U) {
             float* u = reinterpret_cast<float*>(pass.uniform_shadow.data());
-            u[0] = static_cast<float>(dst_w);
-            u[1] = static_cast<float>(dst_h);
-            u[2] = 1.0F / static_cast<float>(dst_w);
-            u[3] = 1.0F / static_cast<float>(dst_h);
-            pass.uniform_dirty = true;
+            if (u[6] != dst_w_f || u[7] != dst_h_f) {
+                u[6] = dst_w_f;
+                u[7] = dst_h_f;
+                pass.uniform_dirty = true;
+            }
+        } else if (pass.uniform_shadow.size() >= 16U) {
+            float* u = reinterpret_cast<float*>(pass.uniform_shadow.data());
+            const bool viewport_unset = (u[0] == 0.0F && u[1] == 0.0F);
+            if (viewport_unset) {
+                pass.auto_update_viewport_vec4 = true;
+            }
+            if (pass.auto_update_viewport_vec4 || viewport_unset) {
+                const float inv_w = 1.0F / dst_w_f;
+                const float inv_h = 1.0F / dst_h_f;
+                if (u[0] != dst_w_f || u[1] != dst_h_f || u[2] != inv_w || u[3] != inv_h) {
+                    u[0] = dst_w_f;
+                    u[1] = dst_h_f;
+                    u[2] = inv_w;
+                    u[3] = inv_h;
+                    pass.uniform_dirty = true;
+                }
+            }
         }
 
         if (pass.uniform_dirty) {
@@ -1035,7 +1089,11 @@ progpu_native_status progpu_native_effect_graph_execute(
 
         for (std::uint32_t k = 0U; k < pass.input_count; ++k) {
             entries[2U + k].binding = 2U + k;
-            entries[2U + k].textureView = graph->resolve_input(pass.inputs[k], *params);
+            entries[2U + k].textureView = graph->resolve_input(
+                pass.inputs[k],
+                *params,
+                planar_luma_view,
+                planar_chroma_view);
         }
 
         WGPUBindGroupDescriptor bg_desc{};
@@ -1338,7 +1396,11 @@ progpu_native_status progpu_native_effect_graph_create_transition(
     graph_desc.intermediate_slot_count = 0U;
     graph_desc.passes = &tr_pass;
 
-    return progpu_native_effect_graph_create(engine, &graph_desc, out_graph);
+    const auto status = progpu_native_effect_graph_create(engine, &graph_desc, out_graph);
+    if (status == PROGPU_NATIVE_STATUS_SUCCESS && *out_graph != nullptr) {
+        (*out_graph)->passes[0].auto_update_transition_viewport = true;
+    }
+    return status;
 }
 
 } // extern "C"

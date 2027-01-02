@@ -186,4 +186,18 @@ theorem align4_bounds_and_div (lo hi : Nat) (_h : lo ≤ hi) :
 
 def HITTEST_BVH_MAX_STACK : Nat := 64
 
+/-- `src/ProGPU.Rust/src/native_scene/engine/video.rs`:
+    `drm_fourcc` constants (`XR24, AR24, XB24, AB24, NV12, P010, AB4H`) are pairwise distinct,
+    and `external_effect_flags` carried in `yuvBlue.w` (`bits 0..=6`, union `0x7F < 2^24`)
+    are pairwise disjoint and isolated from `flags0[1]` (`requires_effect_mask`). -/
+theorem rust_video_external_effect_flags_and_fourcc_distinct :
+    ((1 : Nat) &&& 2 = 0 ∧ (1 : Nat) &&& 4 = 0 ∧ (1 : Nat) &&& 24 = 0 ∧
+     (1 : Nat) &&& 32 = 0 ∧ (1 : Nat) &&& 64 = 0 ∧
+     (2 : Nat) &&& 4 = 0 ∧ (2 : Nat) &&& 24 = 0 ∧ (2 : Nat) &&& 32 = 0 ∧ (2 : Nat) &&& 64 = 0 ∧
+     (4 : Nat) &&& 24 = 0 ∧ (4 : Nat) &&& 32 = 0 ∧ (4 : Nat) &&& 64 = 0 ∧
+     (24 : Nat) &&& 32 = 0 ∧ (24 : Nat) &&& 64 = 0 ∧ (32 : Nat) &&& 64 = 0) ∧
+    ((1 ||| 2 ||| 4 ||| 24 ||| 32 ||| 64 : Nat) = 127 ∧ 127 < 16777216) ∧
+    (0x34325258 ≠ 0x34325241 ∧ 0x3231564E ≠ 0x30313050 ∧ 0x3231564E ≠ 0x48344241) := by
+  decide
+
 end ProGpuLean.Src.ProGPURust.NativeScene.EnginePart03

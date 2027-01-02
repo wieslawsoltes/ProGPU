@@ -185,7 +185,35 @@ std::uint64_t hash_normalized(std::string_view value) noexcept {
     return result == 0U ? 1U : result;
 }
 
+bool is_ascii_space(unsigned char byte) noexcept {
+    return byte == ' ' || byte == '\t' || byte == '\n' || byte == '\r' || byte == '\f' ||
+           byte == '\v';
+}
+
+std::string_view strip_family_quotes_and_space(std::string_view value) noexcept {
+    auto trim_space = [](std::string_view text) noexcept {
+        while (!text.empty() && is_ascii_space(static_cast<unsigned char>(text.front()))) {
+            text.remove_prefix(1U);
+        }
+        while (!text.empty() && is_ascii_space(static_cast<unsigned char>(text.back()))) {
+            text.remove_suffix(1U);
+        }
+        return text;
+    };
+    value = trim_space(value);
+    while (value.size() >= 2U &&
+           ((value.front() == '\'' && value.back() == '\'') ||
+            (value.front() == '"' && value.back() == '"'))) {
+        value.remove_prefix(1U);
+        value.remove_suffix(1U);
+        value = trim_space(value);
+    }
+    return value;
+}
+
 bool equal_normalized(std::string_view left, std::string_view right) noexcept {
+    left = strip_family_quotes_and_space(left);
+    right = strip_family_quotes_and_space(right);
     if (left.size() != right.size()) return false;
     for (std::size_t index = 0U; index < left.size(); ++index) {
         const auto a = static_cast<unsigned char>(left[index]);
@@ -634,8 +662,9 @@ std::span<const std::string_view> resolve_family_aliases(std::string_view family
 
     // Generic CSS / UI font families: ordered platform-appropriate candidate chains.
 #if defined(__APPLE__)
-    static constexpr std::array<sv, 12> generic_sans{
+    static constexpr std::array<sv, 15> generic_sans{
         "SF Pro", "SF Pro Text", "SF Pro Display", ".SF NS", ".SFNS-Regular",
+        ".SFUI-Regular", ".SF UI Text", ".SF UI Display",
         "Helvetica Neue", "Helvetica", "Arial", "Inter", "DejaVu Sans",
         "Liberation Sans", "Noto Sans"};
     static constexpr std::array<sv, 7> generic_serif{
@@ -717,7 +746,8 @@ std::span<const std::string_view> resolve_family_aliases(std::string_view family
 #endif
 
     if (equal_normalized(family, "sans-serif") || equal_normalized(family, "system-ui") ||
-        equal_normalized(family, "ui-sans-serif")) {
+        equal_normalized(family, "ui-sans-serif") || equal_normalized(family, "-apple-system") ||
+        equal_normalized(family, "blinkmacsystemfont")) {
         return generic_sans;
     }
     if (equal_normalized(family, "serif") || equal_normalized(family, "ui-serif")) {
@@ -744,8 +774,9 @@ std::span<const std::string_view> resolve_family_aliases(std::string_view family
     static constexpr std::array<sv, 10> alias_segoe_ui{
         "SF Pro", "SF Pro Text", "Helvetica Neue", "Inter", "DejaVu Sans",
         "Liberation Sans", "Helvetica", "Arial", "Noto Sans", "Roboto"};
-    static constexpr std::array<sv, 12> alias_sf_pro{
+    static constexpr std::array<sv, 15> alias_sf_pro{
         "SF Pro", "SF Pro Text", "SF Pro Display", ".SF NS", ".SFNS-Regular",
+        ".SFUI-Regular", ".SF UI Text", ".SF UI Display",
         "Helvetica Neue", "Inter", "Segoe UI", "DejaVu Sans", "Liberation Sans",
         "Helvetica", "Arial"};
     static constexpr std::array<sv, 9> alias_inter{
@@ -807,6 +838,17 @@ std::span<const std::string_view> resolve_family_aliases(std::string_view family
         "JetBrains Mono", "SF Mono", "Monaco", "Cascadia Mono", "Courier New"};
 #endif
 
+#if defined(__ANDROID__)
+    static constexpr std::array<sv, 9> alias_helvetica_neue{
+        "Roboto", "Helvetica", "Arial", "Noto Sans", "Liberation Sans",
+        "DejaVu Sans", "Inter", "SF Pro", "Segoe UI"};
+    static constexpr std::array<sv, 9> alias_helvetica{
+        "Roboto", "Helvetica Neue", "Arial", "Noto Sans", "Liberation Sans",
+        "DejaVu Sans", "Inter", "SF Pro", "Segoe UI"};
+    static constexpr std::array<sv, 9> alias_arial{
+        "Roboto", "Noto Sans", "Liberation Sans", "Helvetica Neue", "Helvetica",
+        "DejaVu Sans", "Inter", "Segoe UI", "SF Pro"};
+#else
     static constexpr std::array<sv, 9> alias_helvetica_neue{
         "Helvetica", "Arial", "Liberation Sans", "DejaVu Sans",
         "Noto Sans", "Inter", "SF Pro", "Segoe UI", "Roboto"};
@@ -816,6 +858,7 @@ std::span<const std::string_view> resolve_family_aliases(std::string_view family
     static constexpr std::array<sv, 9> alias_arial{
         "Liberation Sans", "Helvetica Neue", "Helvetica", "DejaVu Sans",
         "Noto Sans", "Inter", "Segoe UI", "SF Pro", "Roboto"};
+#endif
     static constexpr std::array<sv, 9> alias_dejavu_sans{
         "Liberation Sans", "Noto Sans", "Inter", "Ubuntu",
         "Segoe UI", "SF Pro", "Helvetica Neue", "Arial", "Roboto"};
@@ -858,8 +901,9 @@ std::span<const std::string_view> resolve_family_aliases(std::string_view family
     }
     if (equal_normalized(family, "sf pro") || equal_normalized(family, "sf pro text") ||
         equal_normalized(family, "sf pro display") || equal_normalized(family, ".applesystemuifont") ||
-        equal_normalized(family, "-apple-system") || equal_normalized(family, "blinkmacsystemfont") ||
-        equal_normalized(family, ".sf ns") || equal_normalized(family, ".sfns-regular")) {
+        equal_normalized(family, ".sf ns") || equal_normalized(family, ".sfns-regular") ||
+        equal_normalized(family, ".sfui-regular") || equal_normalized(family, ".sf ui text") ||
+        equal_normalized(family, ".sf ui display")) {
         return alias_sf_pro;
     }
     if (equal_normalized(family, "inter")) {
@@ -873,6 +917,10 @@ std::span<const std::string_view> resolve_family_aliases(std::string_view family
     }
     if (equal_normalized(family, "arial")) {
         return alias_arial;
+    }
+    if (equal_normalized(family, "tahoma") || equal_normalized(family, "verdana") ||
+        equal_normalized(family, "ubuntu") || equal_normalized(family, "cantarell")) {
+        return generic_sans;
     }
     if (equal_normalized(family, "dejavu sans")) {
         return alias_dejavu_sans;
@@ -905,6 +953,11 @@ std::span<const std::string_view> resolve_family_aliases(std::string_view family
     if (equal_normalized(family, "courier new") || equal_normalized(family, "courier")) {
         return alias_courier;
     }
+    if (equal_normalized(family, "jetbrains mono") || equal_normalized(family, "fira code") ||
+        equal_normalized(family, "ubuntu mono") || equal_normalized(family, "droid sans mono") ||
+        equal_normalized(family, "roboto mono") || equal_normalized(family, "lucida console")) {
+        return generic_mono;
+    }
     if (equal_normalized(family, "times new roman") || equal_normalized(family, "times")) {
         return alias_times_new_roman;
     }
@@ -915,8 +968,15 @@ std::span<const std::string_view> resolve_family_aliases(std::string_view family
         return alias_dejavu_serif;
     }
     if (equal_normalized(family, "noto serif") || equal_normalized(family, "georgia") ||
-        equal_normalized(family, "new york") || equal_normalized(family, "cambria")) {
+        equal_normalized(family, "new york") || equal_normalized(family, "cambria") ||
+        equal_normalized(family, "garamond") || equal_normalized(family, "palatino")) {
         return alias_other_serif;
+    }
+    if (equal_normalized(family, "apple color emoji") ||
+        equal_normalized(family, "segoe ui emoji") ||
+        equal_normalized(family, "noto color emoji") ||
+        equal_normalized(family, "noto emoji")) {
+        return generic_emoji;
     }
     return {};
 }

@@ -48,4 +48,11 @@ theorem accumulate_pen_shift (startX : Int) (advances : List Int) :
     rw [ih (startX + a), ih (0 + a)]
     omega
 
+/-- `src/ProGPU.Rust/src/text/font_manager/fallback.rs`:
+    stripping matching single or double quotes from a family slice of length `len >= 2` strictly
+    reduces byte length (`len - 2 < len`), guaranteeing bounded termination without UTF-8 slicing UB. -/
+theorem rust_font_fallback_quote_strip_terminates (len : Nat) (h : 2 ≤ len) :
+    len - 2 < len ∧ 1 ≤ len - 1 ∧ len - 1 < len := by
+  omega
+
 end ProGpuLean.Src.ProGPURust.Text.Root

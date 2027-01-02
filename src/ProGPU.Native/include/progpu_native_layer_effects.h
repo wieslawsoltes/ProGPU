@@ -209,15 +209,35 @@ PROGPU_NATIVE_API progpu_native_status progpu_native_layer_effects_material_nois
 
 /*
  * A program of the host. Its bindings in group 0: 0 a uniform block of uniform_size bytes, 1 a
- * uniform block of one vec4, 2 the content texture and 3 and up its images, all read with
- * textureLoad. The device reports a program it refuses through its error scopes.
+ * uniform block of one vec4, 2 the content texture and 3 and up its images. By default textures
+ * are bound as unfilterable floats read with textureLoad; with
+ * PROGPU_NATIVE_LAYER_EFFECT_PROGRAM_FLAG_LINEAR_SAMPLER, textures are bound as filterable floats
+ * and a filtering linear clamp-to-edge sampler is bound at binding 11. The device reports a
+ * program it refuses through its error scopes.
  */
+enum {
+    PROGPU_NATIVE_LAYER_EFFECT_PROGRAM_LINEAR_SAMPLER_BINDING = 11
+};
+
+typedef enum progpu_native_layer_effect_program_flags {
+    PROGPU_NATIVE_LAYER_EFFECT_PROGRAM_FLAG_NONE = 0U,
+    PROGPU_NATIVE_LAYER_EFFECT_PROGRAM_FLAG_LINEAR_SAMPLER = 1U << 0
+} progpu_native_layer_effect_program_flags;
+
 PROGPU_NATIVE_API progpu_native_status progpu_native_layer_effects_create_program(
     progpu_native_layer_effects* effects,
     const char* wgsl,
     size_t wgsl_size,
     uint32_t uniform_size,
     uint32_t image_count,
+    progpu_native_layer_effect_program** program);
+PROGPU_NATIVE_API progpu_native_status progpu_native_layer_effects_create_program_ex(
+    progpu_native_layer_effects* effects,
+    const char* wgsl,
+    size_t wgsl_size,
+    uint32_t uniform_size,
+    uint32_t image_count,
+    uint32_t flags,
     progpu_native_layer_effect_program** program);
 PROGPU_NATIVE_API void progpu_native_layer_effect_program_destroy(
     progpu_native_layer_effect_program* program);

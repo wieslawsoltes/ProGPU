@@ -47,7 +47,9 @@ typedef enum progpu_native_effect_graph_input_source {
     PROGPU_NATIVE_EFFECT_GRAPH_INPUT_CONTENT = 1,
     PROGPU_NATIVE_EFFECT_GRAPH_INPUT_BACKDROP = 2,
     PROGPU_NATIVE_EFFECT_GRAPH_INPUT_CHILD_IMAGE = 3,
-    PROGPU_NATIVE_EFFECT_GRAPH_INPUT_INTERMEDIATE_SLOT = 4
+    PROGPU_NATIVE_EFFECT_GRAPH_INPUT_INTERMEDIATE_SLOT = 4,
+    PROGPU_NATIVE_EFFECT_GRAPH_INPUT_PLANAR_LUMA = 5,
+    PROGPU_NATIVE_EFFECT_GRAPH_INPUT_PLANAR_CHROMA = 6
 } progpu_native_effect_graph_input_source;
 
 typedef enum progpu_native_effect_graph_transition_kind {
@@ -110,6 +112,9 @@ typedef struct progpu_native_effect_graph_execute_params {
     uintptr_t backdrop_view;
     uintptr_t output_view;
     const uintptr_t* child_views;
+    /* Optional v2 planar video inputs (accepted when struct_size >= sizeof(*params)). */
+    uintptr_t planar_luma_view;
+    uintptr_t planar_chroma_view;
 } progpu_native_effect_graph_execute_params;
 
 /* Built-in WinUI Acrylic material preset (Dual-Kawase pyramid + single fused Acrylic pass). */

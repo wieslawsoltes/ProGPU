@@ -106,7 +106,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 
     let d = evaluate_glass_sdf(p_px, dims);
     let coverage = clamp(0.5 - d, 0.0, 1.0);
-    let opacity = clamp(select(1.0, u_pass.extra.y, u_pass.extra.y > 0.0), 0.0, 1.0);
+    let opacity = clamp(select(1.0, u_pass.extra.y, u_pass.extra.y >= 0.0), 0.0, 1.0);
 
     // Accessibility: ReduceTransparency or high-contrast opaque fallback.
     let reduce_t = clamp(u_pass.accessibility.x, 0.0, 1.0);

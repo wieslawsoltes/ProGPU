@@ -133,12 +133,22 @@ WGPUBindGroupLayoutEntry uniform_entry(std::uint32_t binding, std::uint64_t size
     return entry;
 }
 
-WGPUBindGroupLayoutEntry texture_entry(std::uint32_t binding) noexcept {
+WGPUBindGroupLayoutEntry texture_entry(std::uint32_t binding, bool filterable = false) noexcept {
     WGPUBindGroupLayoutEntry entry{};
     entry.binding = binding;
     entry.visibility = WGPUShaderStage_Fragment;
-    entry.texture.sampleType = WGPUTextureSampleType_UnfilterableFloat;
+    entry.texture.sampleType = filterable
+        ? WGPUTextureSampleType_Float
+        : WGPUTextureSampleType_UnfilterableFloat;
     entry.texture.viewDimension = WGPUTextureViewDimension_2D;
+    return entry;
+}
+
+WGPUBindGroupLayoutEntry linear_sampler_entry(std::uint32_t binding) noexcept {
+    WGPUBindGroupLayoutEntry entry{};
+    entry.binding = binding;
+    entry.visibility = WGPUShaderStage_Fragment;
+    entry.sampler.type = WGPUSamplerBindingType_Filtering;
     return entry;
 }
 
@@ -155,6 +165,28 @@ WGPUBindGroupEntry texture_binding(std::uint32_t binding, WGPUTextureView view) 
     entry.binding = binding;
     entry.textureView = view;
     return entry;
+}
+
+WGPUBindGroupEntry sampler_binding(std::uint32_t binding, WGPUSampler sampler) noexcept {
+    WGPUBindGroupEntry entry{};
+    entry.binding = binding;
+    entry.sampler = sampler;
+    return entry;
+}
+
+WGPUSampler create_linear_sampler(WGPUDevice device) {
+    WGPUSamplerDescriptor descriptor{};
+    descriptor.label = webgpu::string_view("ProGPU layer effect program linear sampler");
+    descriptor.addressModeU = WGPUAddressMode_ClampToEdge;
+    descriptor.addressModeV = WGPUAddressMode_ClampToEdge;
+    descriptor.addressModeW = WGPUAddressMode_ClampToEdge;
+    descriptor.magFilter = WGPUFilterMode_Linear;
+    descriptor.minFilter = WGPUFilterMode_Linear;
+    descriptor.mipmapFilter = WGPUMipmapFilterMode_Nearest;
+    descriptor.lodMinClamp = 0.0F;
+    descriptor.lodMaxClamp = 0.0F;
+    descriptor.maxAnisotropy = 1U;
+    return wgpuDeviceCreateSampler(device, &descriptor);
 }
 
 WGPUBuffer create_uniform_buffer(WGPUDevice device, std::uint64_t size) {
@@ -347,8 +379,10 @@ struct progpu_native_layer_effect_program final {
     WGPURenderPipeline pipeline = nullptr;
     WGPUBuffer uniforms = nullptr;
     WGPUBuffer pass = nullptr;
+    WGPUSampler linear_sampler = nullptr;
     std::uint32_t uniform_size = 0U;
     std::uint32_t image_count = 0U;
+    bool uses_linear_sampler = false;
 
     ~progpu_native_layer_effect_program() {
         const webgpu::dispatch_scope dispatch_scope(&engine->webgpu_dispatch);
@@ -358,6 +392,7 @@ struct progpu_native_layer_effect_program final {
         if (shader != nullptr) wgpuShaderModuleRelease(shader);
         if (uniforms != nullptr) wgpuBufferRelease(uniforms);
         if (pass != nullptr) wgpuBufferRelease(pass);
+        if (linear_sampler != nullptr) wgpuSamplerRelease(linear_sampler);
     }
 };
 
@@ -566,9 +601,9 @@ progpu_native_status progpu_native_layer_effects_material_noise(progpu_native_la
     return effects->run(pass_kind::material_noise, *target, block);
 }
 
-progpu_native_status progpu_native_layer_effects_create_program(progpu_native_layer_effects* effects,
+progpu_native_status progpu_native_layer_effects_create_program_ex(progpu_native_layer_effects* effects,
     const char* wgsl, std::size_t wgsl_size, std::uint32_t uniform_size, std::uint32_t image_count,
-    progpu_native_layer_effect_program** program) {
+    std::uint32_t flags, progpu_native_layer_effect_program** program) {
     if (effects == nullptr || program == nullptr) return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
     *program = nullptr;
     progpu_native_engine& engine = *effects->engine;
@@ -578,10 +613,15 @@ progpu_native_status progpu_native_layer_effects_create_program(progpu_native_la
     if (engine.device_lost) {
         return engine.fail(PROGPU_NATIVE_STATUS_DEVICE_LOST, "The device of the layer effects was lost.");
     }
+    constexpr std::uint32_t valid_flags = static_cast<std::uint32_t>(PROGPU_NATIVE_LAYER_EFFECT_PROGRAM_FLAG_LINEAR_SAMPLER);
+    if ((flags & ~valid_flags) != 0U) {
+        return refuse(effects, "Unknown layer effect program flags.");
+    }
     if (wgsl == nullptr || wgsl_size == 0U || uniform_size == 0U || (uniform_size % 16U) != 0U ||
         image_count > PROGPU_NATIVE_LAYER_EFFECT_MAX_PROGRAM_IMAGES) {
         return refuse(effects, "A program needs WGSL, a block in multiples of 16 bytes and at most eight images.");
     }
+    const bool uses_linear_sampler = (flags & PROGPU_NATIVE_LAYER_EFFECT_PROGRAM_FLAG_LINEAR_SAMPLER) != 0U;
     const webgpu::dispatch_scope dispatch_scope(&engine.webgpu_dispatch);
     auto* created = new (std::nothrow) progpu_native_layer_effect_program();
     if (created == nullptr) {
@@ -590,6 +630,7 @@ progpu_native_status progpu_native_layer_effects_create_program(progpu_native_la
     created->engine = &engine;
     created->uniform_size = uniform_size;
     created->image_count = image_count;
+    created->uses_linear_sampler = uses_linear_sampler;
     webgpu::wgsl_source source(reinterpret_cast<const std::uint8_t*>(wgsl), wgsl_size);
     WGPUShaderModuleDescriptor shader_descriptor{};
     shader_descriptor.nextInChain = source.chain();
@@ -598,11 +639,14 @@ progpu_native_status progpu_native_layer_effects_create_program(progpu_native_la
     std::vector<WGPUBindGroupLayoutEntry> entries;
     bool made = false;
     try {
-        entries.reserve(3U + image_count);
+        entries.reserve(3U + image_count + (uses_linear_sampler ? 1U : 0U));
         entries.push_back(uniform_entry(0U, uniform_size));
         entries.push_back(uniform_entry(1U, 16U));
         for (std::uint32_t texture = 0U; texture <= image_count; ++texture) {
-            entries.push_back(texture_entry(2U + texture));
+            entries.push_back(texture_entry(2U + texture, uses_linear_sampler));
+        }
+        if (uses_linear_sampler) {
+            entries.push_back(linear_sampler_entry(PROGPU_NATIVE_LAYER_EFFECT_PROGRAM_LINEAR_SAMPLER_BINDING));
         }
         made = true;
     } catch (const std::bad_alloc&) {
@@ -622,23 +666,43 @@ progpu_native_status progpu_native_layer_effects_create_program(progpu_native_la
         created->pipeline_layout = wgpuDeviceCreatePipelineLayout(engine.device, &pipeline);
     }
     if (created->pipeline_layout != nullptr) {
-        // A program is named in the record by the hash of its WGSL and block.
+        // A program is named in the record by the hash of its WGSL, block, image count, and flags.
         std::uint64_t program_hash = pipeline_fingerprint::mix(0xCBF29CE484222325ULL,
             std::string_view(wgsl, wgsl_size));
         program_hash = pipeline_fingerprint::mix(program_hash, static_cast<std::uint64_t>(uniform_size));
         program_hash = pipeline_fingerprint::mix(program_hash, static_cast<std::uint64_t>(image_count));
+        if (flags != 0U) {
+            program_hash = pipeline_fingerprint::mix(program_hash, static_cast<std::uint64_t>(flags));
+        }
         created->pipeline = create_pipeline(engine, pipeline_family::layer_effect_program, program_hash,
             created->pipeline_layout, created->shader, "vs_main", "fs_main");
         created->uniforms = create_uniform_buffer(engine.device, uniform_size);
         created->pass = create_uniform_buffer(engine.device, 16U);
+        if (uses_linear_sampler) {
+            created->linear_sampler = create_linear_sampler(engine.device);
+        }
     }
-    if (created->pipeline == nullptr || created->uniforms == nullptr || created->pass == nullptr) {
+    if (created->pipeline == nullptr || created->uniforms == nullptr || created->pass == nullptr ||
+        (uses_linear_sampler && created->linear_sampler == nullptr)) {
         delete created;
         return engine.fail(PROGPU_NATIVE_STATUS_INTERNAL_ERROR, "A layer effect program could not be created.");
     }
     *program = created;
     engine.last_error.clear();
     return PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
+progpu_native_status progpu_native_layer_effects_create_program(progpu_native_layer_effects* effects,
+    const char* wgsl, std::size_t wgsl_size, std::uint32_t uniform_size, std::uint32_t image_count,
+    progpu_native_layer_effect_program** program) {
+    return progpu_native_layer_effects_create_program_ex(
+        effects,
+        wgsl,
+        wgsl_size,
+        uniform_size,
+        image_count,
+        PROGPU_NATIVE_LAYER_EFFECT_PROGRAM_FLAG_NONE,
+        program);
 }
 
 void progpu_native_layer_effect_program_destroy(progpu_native_layer_effect_program* program) {
@@ -660,7 +724,7 @@ progpu_native_status progpu_native_layer_effects_run_program(progpu_native_layer
     const webgpu::dispatch_scope dispatch_scope(&engine.webgpu_dispatch);
     wgpuQueueWriteBuffer(engine.queue, program->uniforms, 0U, uniforms, uniform_size);
     wgpuQueueWriteBuffer(engine.queue, program->pass, 0U, pass_block, 16U);
-    std::array<WGPUBindGroupEntry, 3U + PROGPU_NATIVE_LAYER_EFFECT_MAX_PROGRAM_IMAGES> entries{};
+    std::array<WGPUBindGroupEntry, 4U + PROGPU_NATIVE_LAYER_EFFECT_MAX_PROGRAM_IMAGES> entries{};
     entries[0] = buffer_binding(0U, program->uniforms, program->uniform_size);
     entries[1] = buffer_binding(1U, program->pass, 16U);
     entries[2] = texture_binding(2U, reinterpret_cast<WGPUTextureView>(target->first_view));
@@ -668,7 +732,13 @@ progpu_native_status progpu_native_layer_effects_run_program(progpu_native_layer
         if (image_views[image] == 0U) return refuse(effects, "An image of a program has no view.");
         entries[3U + image] = texture_binding(3U + image, reinterpret_cast<WGPUTextureView>(image_views[image]));
     }
-    if (!submit_pass(engine, program->pipeline, program->layout, entries.data(), 3U + image_count,
+    std::size_t entry_count = 3U + image_count;
+    if (program->uses_linear_sampler) {
+        entries[entry_count++] = sampler_binding(
+            PROGPU_NATIVE_LAYER_EFFECT_PROGRAM_LINEAR_SAMPLER_BINDING,
+            program->linear_sampler);
+    }
+    if (!submit_pass(engine, program->pipeline, program->layout, entries.data(), entry_count,
             reinterpret_cast<WGPUTextureView>(target->output_view))) {
         return engine.fail(PROGPU_NATIVE_STATUS_INTERNAL_ERROR, "A layer effect program could not be submitted.");
     }

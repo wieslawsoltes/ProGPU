@@ -198,7 +198,8 @@ def laws : List LawEntry := [
   LawEntry.mk "ProGpuLean.Src.ProGPURichText.Root.richtext_span_subslice_safe" "winuiFramework" "src/ProGPU.RichText/RichTextSpan.cs" "L1-L10" "RichTextSpan.cs: styled span sub-slicing stays strictly within span bounds.",
   LawEntry.mk "ProGpuLean.Src.ProGPURichText.Root.richtext_buffer_change_coalesce_start_min" "winuiFramework" "src/ProGPU.RichText/RichTextBufferChange.cs" "L1-L12" "RichTextBufferChange.cs: coalesced change records preserve minimum start offset.",
   LawEntry.mk "ProGpuLean.Src.ProGPURichText.Root.richtext_buffer_snapshot_restore_preserves_length" "winuiFramework" "src/ProGPU.RichText/RichTextBufferSnapshot.cs" "L1-L18" "RichTextBufferSnapshot.cs: immutable snapshot retains exact length across restore.",
-  LawEntry.mk "ProGpuLean.Src.ProGPURichText.Root.richtext_rtf_codec_color_clamp_and_utf16_escape" "winuiFramework" "src/ProGPU.RichText/RichTextRtfCodec.cs" "L1-L1860" "RichTextRtfCodec.cs: RTF color clamping stays within [0, 255] and signed UTF-16 \\uN? escapes round-trip bijectively."
+  LawEntry.mk "ProGpuLean.Src.ProGPURichText.Root.richtext_rtf_codec_color_clamp_and_utf16_escape" "winuiFramework" "src/ProGPU.RichText/RichTextRtfCodec.cs" "L1-L1860" "RichTextRtfCodec.cs: RTF color clamping stays within [0, 255] and signed UTF-16 \\uN? escapes round-trip bijectively.",
+  LawEntry.mk "ProGpuLean.Src.ProGPUWinUI.Media.winui_liquid_glass_brush_shapes_clamps_and_secondary_cap" "winuiFramework" "src/ProGPU.WinUI/Media/LiquidGlassBrush.cs" "L1-L150" "LiquidGlassBrush.cs: 3 distinct LiquidGlassShape modes, SecondaryGlassRects capped at <= 3, BlurIterations clamped in [1, 5], and opacity=0 yields zero."
 ]
 
 end ProGpuLean.Registry.WinUIFrameworkPart02

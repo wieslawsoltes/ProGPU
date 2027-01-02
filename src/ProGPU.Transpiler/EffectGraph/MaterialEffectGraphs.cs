@@ -124,15 +124,17 @@ public static class MaterialEffectGraphs
 
         // All post-blur stages are pointwise and fuse into ONE single WGSL fragment pass!
         int saturated = builder.Add(id => EffectNode.Saturation(id, blurred, opts.Saturation, "acrylic_saturation"));
+        float lumAlpha = Math.Clamp(opts.LuminosityColor.W * opts.LuminosityOpacity, 0f, 1f);
         int lumColor = builder.Add(id => EffectNode.ColorSource(
             id,
-            new Vector4(opts.LuminosityColor.X, opts.LuminosityColor.Y, opts.LuminosityColor.Z, Math.Clamp(opts.LuminosityColor.W * opts.LuminosityOpacity, 0f, 1f)),
+            new Vector4(opts.LuminosityColor.X * lumAlpha, opts.LuminosityColor.Y * lumAlpha, opts.LuminosityColor.Z * lumAlpha, lumAlpha),
             "acrylic_luminosity_color"));
         int lumBlend = builder.Add(id => EffectNode.Blend(id, saturated, lumColor, EffectBlendMode.Luminosity, 1f, "acrylic_luminosity_blend"));
 
+        float tintAlpha = Math.Clamp(opts.TintColor.W * opts.TintOpacity, 0f, 1f);
         int tintColor = builder.Add(id => EffectNode.ColorSource(
             id,
-            new Vector4(opts.TintColor.X, opts.TintColor.Y, opts.TintColor.Z, Math.Clamp(opts.TintColor.W * opts.TintOpacity, 0f, 1f)),
+            new Vector4(opts.TintColor.X * tintAlpha, opts.TintColor.Y * tintAlpha, opts.TintColor.Z * tintAlpha, tintAlpha),
             "acrylic_tint_color"));
         int tintBlend = builder.Add(id => EffectNode.Blend(id, lumBlend, tintColor, EffectBlendMode.Color, 1f, "acrylic_tint_blend"));
 
@@ -195,15 +197,17 @@ public static class MaterialEffectGraphs
 
         // Single fused Mica pointwise pass: Saturation + Luminosity + Tint + Inactive fallback.
         int sat = builder.Add(id => EffectNode.Saturation(id, blurred, opts.Saturation, "mica_saturation"));
+        float lumAlpha = Math.Clamp(lum.W * opts.LuminosityOpacity, 0f, 1f);
         int lumColor = builder.Add(id => EffectNode.ColorSource(
             id,
-            new Vector4(lum.X, lum.Y, lum.Z, Math.Clamp(lum.W * opts.LuminosityOpacity, 0f, 1f)),
+            new Vector4(lum.X * lumAlpha, lum.Y * lumAlpha, lum.Z * lumAlpha, lumAlpha),
             "mica_luminosity_color"));
         int lumBlend = builder.Add(id => EffectNode.Blend(id, sat, lumColor, EffectBlendMode.Luminosity, 1f, "mica_luminosity_blend"));
 
+        float tintAlpha = Math.Clamp(tint.W * opts.TintOpacity, 0f, 1f);
         int tintColor = builder.Add(id => EffectNode.ColorSource(
             id,
-            new Vector4(tint.X, tint.Y, tint.Z, Math.Clamp(tint.W * opts.TintOpacity, 0f, 1f)),
+            new Vector4(tint.X * tintAlpha, tint.Y * tintAlpha, tint.Z * tintAlpha, tintAlpha),
             "mica_tint_color"));
         int tintBlend = builder.Add(id => EffectNode.Blend(id, lumBlend, tintColor, EffectBlendMode.Color, 1f, "mica_tint_blend"));
 

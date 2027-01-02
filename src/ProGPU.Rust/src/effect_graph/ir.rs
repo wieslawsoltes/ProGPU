@@ -113,6 +113,8 @@ pub enum EffectBlendMode {
     Division = 24,
     /// Stochastic Dissolve blend.
     Dissolve = 25,
+    /// Direct2D Linear Dodge (Add) blend.
+    LinearDodge = 26,
 }
 
 /// YCbCr matrix coefficients for planar video decoding.
@@ -437,9 +439,23 @@ impl EffectNode {
         n
     }
 
+    /// Creates a [`EffectNodeKind::ShaderToyGlsl`] procedural source node.
+    #[must_use]
+    pub fn shader_toy_glsl(id: u32, source: impl Into<String>, time_seconds: f32) -> Self {
+        let mut n = Self::new(id, EffectNodeKind::ShaderToyGlsl);
+        n.custom_code = Some(source.into());
+        n.parameters = vec![time_seconds, 1.0 / 60.0, 0.0, 60.0, 0.0, 0.0, 0.0, 0.0];
+        n
+    }
+
     /// Creates a [`EffectNodeKind::ColorMatrix`] 5x4 color matrix node.
     #[must_use]
-    pub fn color_matrix(id: u32, input: u32, matrix_5x4: [f32; 20], premultiplied_input: bool) -> Self {
+    pub fn color_matrix(
+        id: u32,
+        input: u32,
+        matrix_5x4: [f32; 20],
+        premultiplied_input: bool,
+    ) -> Self {
         let mut n = Self::new(id, EffectNodeKind::ColorMatrix);
         n.inputs = vec![input];
         n.parameters = matrix_5x4.to_vec();
@@ -560,7 +576,13 @@ impl EffectNode {
 
     /// Creates a [`EffectNodeKind::MaterialNoise`] node.
     #[must_use]
-    pub fn material_noise(id: u32, input: u32, color: [f32; 4], opacity: f32, origin: [f32; 2]) -> Self {
+    pub fn material_noise(
+        id: u32,
+        input: u32,
+        color: [f32; 4],
+        opacity: f32,
+        origin: [f32; 2],
+    ) -> Self {
         let mut n = Self::new(id, EffectNodeKind::MaterialNoise);
         n.inputs = vec![input];
         n.color = color;
@@ -587,7 +609,12 @@ impl EffectNode {
 
     /// Creates a [`EffectNodeKind::YuvToRgb`] node.
     #[must_use]
-    pub fn yuv_to_rgb(id: u32, input: u32, color_space: EffectYuvColorSpace, full_range: bool) -> Self {
+    pub fn yuv_to_rgb(
+        id: u32,
+        input: u32,
+        color_space: EffectYuvColorSpace,
+        full_range: bool,
+    ) -> Self {
         let mut n = Self::new(id, EffectNodeKind::YuvToRgb);
         n.inputs = vec![input];
         n.yuv_color_space = color_space;
@@ -597,7 +624,13 @@ impl EffectNode {
 
     /// Creates a [`EffectNodeKind::PqTonemap`] node.
     #[must_use]
-    pub fn pq_tonemap(id: u32, input: u32, paper_white_nits: f32, hdr_max_nits: f32, output_scrgb: bool) -> Self {
+    pub fn pq_tonemap(
+        id: u32,
+        input: u32,
+        paper_white_nits: f32,
+        hdr_max_nits: f32,
+        output_scrgb: bool,
+    ) -> Self {
         let mut n = Self::new(id, EffectNodeKind::PqTonemap);
         n.inputs = vec![input];
         n.paper_white_nits = paper_white_nits;
@@ -654,7 +687,14 @@ impl EffectNode {
 
     /// Creates a [`EffectNodeKind::DropShadow`] node.
     #[must_use]
-    pub fn drop_shadow(id: u32, input: u32, sigma: f32, offset: [f32; 2], color: [f32; 4], shadow_only: bool) -> Self {
+    pub fn drop_shadow(
+        id: u32,
+        input: u32,
+        sigma: f32,
+        offset: [f32; 2],
+        color: [f32; 4],
+        shadow_only: bool,
+    ) -> Self {
         let mut n = Self::new(id, EffectNodeKind::DropShadow);
         n.inputs = vec![input];
         n.color = color;
@@ -665,7 +705,14 @@ impl EffectNode {
 
     /// Creates a [`EffectNodeKind::ConvolveMatrix`] 5x5 convolution node.
     #[must_use]
-    pub fn convolve_matrix(id: u32, input: u32, kernel: [f32; 25], gain: f32, bias: f32, keep_alpha: bool) -> Self {
+    pub fn convolve_matrix(
+        id: u32,
+        input: u32,
+        kernel: [f32; 25],
+        gain: f32,
+        bias: f32,
+        keep_alpha: bool,
+    ) -> Self {
         let mut n = Self::new(id, EffectNodeKind::ConvolveMatrix);
         n.inputs = vec![input];
         let mut packed = Vec::with_capacity(27);

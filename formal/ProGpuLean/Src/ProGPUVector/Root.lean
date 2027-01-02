@@ -74,4 +74,40 @@ theorem bvh_aabb_union_sound (a b : Aabb) (px py : Int)
   simp only [Bool.and_eq_true, decide_eq_true_eq] at h ⊢
   rcases h with ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ | ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ <;> omega
 
+/-- Exact `effective_result_capacity` and `detail_admitted` model from `GpuHitTesting.wgsl`
+    (`INTERSECTION_DETAIL_EMPTY = 0`, `INTERSECTION_DETAIL_FULLY_INSIDE = 2`). -/
+def effectiveHitResultCapacity (requested bufferLen : Nat) : Nat :=
+  if requested = 0 ∨ bufferLen ≤ 1 then 0 else min requested (bufferLen - 1)
+
+def hitDetailAdmitted (detail : Nat) (regionQuery forceWindow windowFlag : Bool) : Bool :=
+  if regionQuery && (forceWindow || windowFlag) then detail == 2 else detail != 0
+
+/-- `src/ProGPU.Vector/Shaders/GpuHitTesting.wgsl`:
+    `QUERY_MODE_WINDOW_CONTAINMENT = 536870912` (`1 << 29`) is exact; `effective_result_capacity`
+    never exceeds `buffer_len - 1` (preventing out-of-bounds writes past header slot 0); and
+    window containment admission strictly implies crossing admission. -/
+theorem gpu_hit_testing_window_containment_and_capacity_safe
+    (requested bufferLen detail : Nat) (regionQuery : Bool) :
+    ((1 <<< 29 : Nat) = 536870912) ∧
+    (effectiveHitResultCapacity requested bufferLen ≤ requested ∧
+     (1 ≤ bufferLen → effectiveHitResultCapacity requested bufferLen + 1 ≤ bufferLen)) ∧
+    (hitDetailAdmitted detail regionQuery true false = true →
+     hitDetailAdmitted detail regionQuery false false = true) := by
+  refine ⟨by decide, ?_, ?_⟩
+  · unfold effectiveHitResultCapacity
+    by_cases h : requested = 0 ∨ bufferLen ≤ 1
+    · simp only [h, ite_true]
+      exact ⟨Nat.zero_le _, fun hb => by omega⟩
+    · simp only [h, ite_false]
+      have h1 : min requested (bufferLen - 1) ≤ requested := Nat.min_le_left _ _
+      have h2 : min requested (bufferLen - 1) ≤ bufferLen - 1 := Nat.min_le_right _ _
+      exact ⟨h1, fun hb => by omega⟩
+  · unfold hitDetailAdmitted
+    cases regionQuery
+    · simp
+    · intro h
+      simp only [Bool.true_and, Bool.true_or, ite_true, beq_iff_eq] at h
+      subst h
+      decide
+
 end ProGpuLean.Src.ProGPUVector.Root

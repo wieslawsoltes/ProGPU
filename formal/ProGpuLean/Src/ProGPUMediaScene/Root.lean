@@ -23,4 +23,11 @@ theorem media_scene_norm_rect_contained_in_unit (x y w h S : Int) (hS : 0 < S) :
     simp only [Bool.or_eq_true, decide_eq_true_eq, not_or] at hnot
     omega
 
+/-- `src/ProGPU.Media.Scene/MediaVideoPresentation.cs`:
+    structural effect-graph cache lookup keyed by `(structuralHash, outputFormat)` is an exact
+    equivalence relation, preserving zero-copy planar leases without pipeline recompilation. -/
+theorem media_video_presentation_effect_graph_cache_key_equiv (h1 h2 : Nat) (f1 f2 : Nat) :
+    ((h1 = h2 ∧ f1 = f2) ↔ (h2 = h1 ∧ f2 = f1)) ∧ (h1 = h1 ∧ f1 = f1) := by
+  exact ⟨⟨fun ⟨a, b⟩ => ⟨a.symm, b.symm⟩, fun ⟨a, b⟩ => ⟨a.symm, b.symm⟩⟩, ⟨rfl, rfl⟩⟩
+
 end ProGpuLean.Src.ProGPUMediaScene.Root

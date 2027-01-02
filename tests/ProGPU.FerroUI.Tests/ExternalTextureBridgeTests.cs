@@ -376,6 +376,110 @@ public sealed class ExternalTextureBridgeTests
         Assert.True(rotated.HasFlag(FerroHostExternalTextureFlags.OriginBottomLeft));
     }
 
+    [Fact]
+    public void IOSurfaceDescriptor_PacksPlaneIndicesWithoutClobberingPrimaryStride()
+    {
+        var desc = FerroExternalTextureBridge.CreateIOSurfaceDescriptor(
+            new nint(0x4000_0001),
+            1920,
+            1080,
+            FerroHostExternalPixelFormat.Nv12,
+            FerroHostExternalColorSpace.Bt709Limited,
+            primaryPlaneIndex: 1u,
+            secondaryPlaneIndex: 2u);
+
+        Assert.True(FerroExternalTextureBridge.TryValidate(desc, out string? err), err);
+        Assert.Equal(0u, desc.PrimaryStride);
+        Assert.Equal(0u, desc.SecondaryStride);
+        Assert.Equal(FerroExternalTextureBridge.PackIOSurfacePlaneIndices(1u, 2u), desc.SecondaryHandle);
+        Assert.Equal(1u, FerroExternalTextureBridge.GetIOSurfacePrimaryPlaneIndex(desc));
+        Assert.Equal(2u, FerroExternalTextureBridge.GetIOSurfaceSecondaryPlaneIndex(desc));
+
+        // Explicit byte strides remain completely independent of packed plane indices.
+        desc.PrimaryStride = 1920u;
+        desc.SecondaryStride = 1920u;
+        Assert.True(FerroExternalTextureBridge.TryValidate(desc, out err), err);
+        Assert.Equal(1u, FerroExternalTextureBridge.GetIOSurfacePrimaryPlaneIndex(desc));
+        Assert.Equal(2u, FerroExternalTextureBridge.GetIOSurfaceSecondaryPlaneIndex(desc));
+
+        // Plane indices >= MaxIOSurfacePlanes (4) are rejected fail-closed.
+        var badPrimaryPlane = FerroExternalTextureBridge.CreateIOSurfaceDescriptor(
+            new nint(0x4000_0001), 1920, 1080, primaryPlaneIndex: FerroExternalTextureBridge.MaxIOSurfacePlanes);
+        Assert.False(FerroExternalTextureBridge.TryValidate(badPrimaryPlane, out _));
+
+        var badSecondaryPlane = FerroExternalTextureBridge.CreateIOSurfaceDescriptor(
+            new nint(0x4000_0001), 1920, 1080, FerroHostExternalPixelFormat.Nv12, secondaryPlaneIndex: 4u);
+        Assert.False(FerroExternalTextureBridge.TryValidate(badSecondaryPlane, out _));
+    }
+
+    [Fact]
+    public void DmaBufAndSyncFd_AcceptValidFdZeroAndUseUlongMaxSentinelForAbsentFd()
+    {
+        Assert.Equal(ulong.MaxValue, FerroExternalTextureBridge.InvalidNativeHandle);
+        Assert.Equal(ulong.MaxValue, FerroExternalTextureBridge.InvalidFd);
+        Assert.True(FerroExternalTextureBridge.IsValidPosixFd(0ul));
+        Assert.True(FerroExternalTextureBridge.IsValidPosixFd((ulong)int.MaxValue));
+        Assert.False(FerroExternalTextureBridge.IsValidPosixFd(FerroExternalTextureBridge.InvalidNativeHandle));
+        Assert.False(FerroExternalTextureBridge.IsValidPosixFd((ulong)int.MaxValue + 1ul));
+
+        // Valid POSIX fd == 0 for both DMA-BUF primary and SyncFd; absent secondaryFd uses InvalidNativeHandle (not 0).
+        var fdZeroSingle = FerroExternalTextureBridge.CreateDmaBufDescriptor(
+            primaryFd: 0,
+            width: 64,
+            height: 64,
+            primaryStride: 256,
+            drmFourcc: FerroHostDrmFormats.Argb8888,
+            secondaryFd: -1,
+            syncFd: 0);
+        Assert.Equal(0ul, fdZeroSingle.PrimaryHandle);
+        Assert.Equal(FerroExternalTextureBridge.InvalidNativeHandle, fdZeroSingle.SecondaryHandle);
+        Assert.Equal(FerroHostExternalFenceKind.SyncFd, fdZeroSingle.FenceKind);
+        Assert.Equal(0ul, fdZeroSingle.FenceHandle);
+        Assert.True(FerroExternalTextureBridge.TryValidate(fdZeroSingle, out string? err), err);
+
+        // Dual-plane NV12 with explicit secondaryFd == 0 stays distinct from absent InvalidNativeHandle.
+        var fdZeroDual = FerroExternalTextureBridge.CreateDmaBufDescriptor(
+            primaryFd: 0,
+            width: 128,
+            height: 128,
+            primaryStride: 128,
+            drmFourcc: FerroHostDrmFormats.Nv12,
+            pixelFormat: FerroHostExternalPixelFormat.Nv12,
+            secondaryFd: 0,
+            secondaryStride: 128,
+            syncFd: 0);
+        Assert.Equal(0ul, fdZeroDual.PrimaryHandle);
+        Assert.Equal(0ul, fdZeroDual.SecondaryHandle);
+        Assert.True(FerroExternalTextureBridge.TryValidate(fdZeroDual, out err), err);
+
+        // Negative primaryFd encodes InvalidNativeHandle and fails validation.
+        var badPrimaryNeg = FerroExternalTextureBridge.CreateDmaBufDescriptor(
+            primaryFd: -2,
+            width: 64,
+            height: 64,
+            primaryStride: 256,
+            drmFourcc: FerroHostDrmFormats.Argb8888);
+        Assert.Equal(FerroExternalTextureBridge.InvalidNativeHandle, badPrimaryNeg.PrimaryHandle);
+        Assert.False(FerroExternalTextureBridge.TryValidate(badPrimaryNeg, out _));
+
+        // Out-of-range DMA-BUF secondary fd (neither 0..int.MaxValue nor InvalidNativeHandle) fails validation.
+        var badSecondaryRange = fdZeroSingle;
+        badSecondaryRange.SecondaryHandle = (ulong)int.MaxValue + 1ul;
+        Assert.False(FerroExternalTextureBridge.TryValidate(badSecondaryRange, out _));
+
+        // SyncFd with InvalidNativeHandle fails validation; AHardwareBuffer with syncFd == 0 passes.
+        var badSyncFd = fdZeroSingle;
+        badSyncFd.FenceKind = FerroHostExternalFenceKind.SyncFd;
+        badSyncFd.FenceHandle = FerroExternalTextureBridge.InvalidNativeHandle;
+        Assert.False(FerroExternalTextureBridge.TryValidate(badSyncFd, out _));
+
+        var ahbSyncZero = FerroExternalTextureBridge.CreateAndroidHardwareBufferDescriptor(
+            new nint(0x5000_0001), 64, 64, syncFd: 0);
+        Assert.Equal(FerroHostExternalFenceKind.SyncFd, ahbSyncZero.FenceKind);
+        Assert.Equal(0ul, ahbSyncZero.FenceHandle);
+        Assert.True(FerroExternalTextureBridge.TryValidate(ahbSyncZero, out err), err);
+    }
+
     private static FerroHostExternalTextureDesc TranslateFromBackend(
         in ProGpuExternalTextureDescriptor backend,
         nint metalSharedEvent = 0,

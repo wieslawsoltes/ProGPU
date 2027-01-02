@@ -63,7 +63,8 @@ progpu_native_scene_image_effect build_rhi_video_image_effect(
     effect.texture0[0] = static_cast<float>(video.width);
     effect.texture0[1] = static_cast<float>(video.height);
     effect.flags0[0] = 1.0F;
-    effect.flags0[1] = video.transfer_function == PROGPU_NATIVE_VIDEO_TRANSFER_ST2084_PQ ? 1.0F : 0.0F;
+    // flags0[1] is strictly reserved for requires_effect_mask (NativeImageRole::Mask).
+    effect.flags0[1] = 0.0F;
     if ((video.flags & PROGPU_NATIVE_EXTERNAL_TEXTURE_FLAG_UNFILTERABLE_PLANAR) != 0U) {
         effect.flags |= PROGPU_NATIVE_SCENE_IMAGE_EFFECT_UNFILTERABLE_PLANAR;
     }
@@ -125,12 +126,27 @@ progpu_native_scene_image_effect build_rhi_video_image_effect(
             break;
     }
 
+    const bool pq_transfer =
+        video.transfer_function == PROGPU_NATIVE_VIDEO_TRANSFER_ST2084_PQ;
     const bool hdr_transfer =
-        video.transfer_function == PROGPU_NATIVE_VIDEO_TRANSFER_ST2084_PQ ||
+        pq_transfer ||
         video.transfer_function == PROGPU_NATIVE_VIDEO_TRANSFER_HLG;
+    std::uint32_t ext_flags = 0U;
+    if ((video.flags & PROGPU_NATIVE_EXTERNAL_TEXTURE_FLAG_ORIGIN_BOTTOM_LEFT) != 0U) {
+        ext_flags |= static_cast<std::uint32_t>(PROGPU_NATIVE_IMAGE_EFFECT_EXT_ORIGIN_BOTTOM_LEFT);
+    }
+    if ((video.flags & PROGPU_NATIVE_EXTERNAL_TEXTURE_FLAG_FLIP_X) != 0U) {
+        ext_flags |= static_cast<std::uint32_t>(PROGPU_NATIVE_IMAGE_EFFECT_EXT_FLIP_X);
+    }
+    if ((video.flags & PROGPU_NATIVE_EXTERNAL_TEXTURE_FLAG_FLIP_Y) != 0U) {
+        ext_flags |= static_cast<std::uint32_t>(PROGPU_NATIVE_IMAGE_EFFECT_EXT_FLIP_Y);
+    }
+    if (pq_transfer) {
+        ext_flags |= static_cast<std::uint32_t>(PROGPU_NATIVE_IMAGE_EFFECT_EXT_HDR_PQ);
+    }
     effect.yuv_red[3] = video.max_cll_nits > 0.0F ? video.max_cll_nits : (hdr_transfer ? 1000.0F : 0.0F);
     effect.yuv_green[3] = video.max_fall_nits > 0.0F ? video.max_fall_nits : (hdr_transfer ? 400.0F : 0.0F);
-    effect.yuv_blue[3] = 0.0F;
+    effect.yuv_blue[3] = static_cast<float>(ext_flags);
     return effect;
 }
 
@@ -726,17 +742,21 @@ progpu_native_status progpu_native_vk_import_external_video_surface(
         video->transfer_function == PROGPU_NATIVE_VIDEO_TRANSFER_ST2084_PQ;
 
     const bool p010 = video->pixel_format == PROGPU_NATIVE_VIDEO_FORMAT_P010;
-    const std::uintptr_t y_handle = static_cast<std::uintptr_t>(
-        video->y_plane_handle != 0U ? video->y_plane_handle : video->shared_handle_or_fd);
-    const std::uintptr_t uv_handle = static_cast<std::uintptr_t>(
-        video->uv_plane_handle != 0U ? video->uv_plane_handle : video->shared_handle_or_fd);
+    // Never reinterpret a raw DMA-BUF fd as VkImage/VkImageView; only populate
+    // vk_image when explicit plane VkImage handles are supplied.
+    const std::uintptr_t y_handle = video->y_plane_handle != 0U
+        ? static_cast<std::uintptr_t>(video->y_plane_handle)
+        : 0U;
+    const std::uintptr_t uv_handle = video->uv_plane_handle != 0U
+        ? static_cast<std::uintptr_t>(video->uv_plane_handle)
+        : 0U;
 
     imported.luma_plane.struct_size = sizeof(progpu_native_vk_external_image);
     imported.luma_plane.role = PROGPU_NATIVE_SCENE_EXTERNAL_IMAGE_PRIMARY;
     imported.luma_plane.resource_id = video->resource_id;
     imported.luma_plane.generation = video->generation;
     imported.luma_plane.vk_image = y_handle;
-    imported.luma_plane.vk_image_view = y_handle;
+    imported.luma_plane.vk_image_view = 0U;
     imported.luma_plane.vk_format = p010 ? kVkFormatR16Unorm : kVkFormatR8Unorm;
     imported.luma_plane.current_layout = PROGPU_NATIVE_VK_LAYOUT_GENERAL;
     imported.luma_plane.width = video->width;
@@ -747,7 +767,7 @@ progpu_native_status progpu_native_vk_import_external_video_surface(
     imported.chroma_plane.resource_id = video->resource_id;
     imported.chroma_plane.generation = video->generation;
     imported.chroma_plane.vk_image = uv_handle;
-    imported.chroma_plane.vk_image_view = uv_handle;
+    imported.chroma_plane.vk_image_view = 0U;
     imported.chroma_plane.vk_format = p010 ? kVkFormatR16G16Unorm : kVkFormatR8G8Unorm;
     imported.chroma_plane.current_layout = PROGPU_NATIVE_VK_LAYOUT_GENERAL;
     imported.chroma_plane.width = video->width / 2U;
@@ -779,10 +799,14 @@ progpu_native_status progpu_native_mtl_import_iosurface_video(
         video->transfer_function == PROGPU_NATIVE_VIDEO_TRANSFER_ST2084_PQ;
 
     const bool p010 = video->pixel_format == PROGPU_NATIVE_VIDEO_FORMAT_P010;
-    const std::uintptr_t y_tex = static_cast<std::uintptr_t>(
-        video->y_plane_handle != 0U ? video->y_plane_handle : video->shared_handle_or_fd);
-    const std::uintptr_t uv_tex = static_cast<std::uintptr_t>(
-        video->uv_plane_handle != 0U ? video->uv_plane_handle : video->shared_handle_or_fd);
+    // Never reinterpret a raw IOSurfaceRef as id<MTLTexture>; only populate
+    // mtl_texture when explicit plane MTLTexture handles are supplied.
+    const std::uintptr_t y_tex = video->y_plane_handle != 0U
+        ? static_cast<std::uintptr_t>(video->y_plane_handle)
+        : 0U;
+    const std::uintptr_t uv_tex = video->uv_plane_handle != 0U
+        ? static_cast<std::uintptr_t>(video->uv_plane_handle)
+        : 0U;
 
     imported.luma_plane.struct_size = sizeof(progpu_native_mtl_external_texture);
     imported.luma_plane.role = PROGPU_NATIVE_SCENE_EXTERNAL_IMAGE_PRIMARY;

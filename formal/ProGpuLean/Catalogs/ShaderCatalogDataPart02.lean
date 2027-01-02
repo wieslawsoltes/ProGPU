@@ -31,6 +31,10 @@ def shaderChunk5 : List ShaderCatalogEntry := [
   ⟨"src/ProGPU.Native/Shaders/HitTestReadback.wgsl", false, .vectorPath, 0, 64, 1, "ProGpuLean.Src.ProGPUNative.Shaders.RootPart02.hit_test_readback_bounds"⟩,
   ⟨"src/ProGPU.Native/Shaders/NativeAnalyticClipCommon.wgsl", false, .vectorPath, 0, 0, 0, "ProGpuLean.Src.ProGPUNative.Shaders.RootPart02.clip_range_roundtrip"⟩,
   ⟨"src/ProGPU.Native/Shaders/NativeColorVisionPostProcess.wgsl", false, .blendColor, 0, 0, 2, "ProGpuLean.Src.ProGPUNative.Shaders.RootPart01.color_vision_matrix_rows_and_dalton_clamped"⟩,
+  ⟨"src/ProGPU.Native/Shaders/NativeEffectGraphAcrylicMica.wgsl", false, .effectsFilters, 0, 0, 2, "ProGpuLean.Src.ProGPUNative.Shaders.EffectGraphShaders.native_effect_graph_acrylic_mica_luma_and_premul_bounds"⟩,
+  ⟨"src/ProGPU.Native/Shaders/NativeEffectGraphDualKawase.wgsl", false, .effectsFilters, 0, 0, 2, "ProGpuLean.Src.ProGPUNative.Shaders.EffectGraphShaders.native_effect_graph_dual_kawase_weights_partition_unity"⟩,
+  ⟨"src/ProGPU.Native/Shaders/NativeEffectGraphLiquidGlass.wgsl", false, .effectsFilters, 0, 0, 2, "ProGpuLean.Src.ProGPUNative.Shaders.EffectGraphShaders.native_effect_graph_liquid_glass_opacity_zero_and_premul_bounds"⟩,
+  ⟨"src/ProGPU.Native/Shaders/NativeEffectGraphTransition.wgsl", false, .effectsFilters, 0, 0, 2, "ProGpuLean.Src.ProGPUNative.Shaders.EffectGraphShaders.native_effect_graph_transition_weights_and_endpoints"⟩,
   ⟨"src/ProGPU.Native/Shaders/NativeFsrReactiveMask.wgsl", false, .effectsFilters, 0, 0, 2, "ProGpuLean.Src.ProGPUNative.Shaders.RootPart01.fsr_reactive_mask_clamped_and_hudless_skip"⟩,
   ⟨"src/ProGPU.Native/Shaders/NativeGroupEffectRaster.wgsl", false, .effectsFilters, 0, 0, 4, "ProGpuLean.Src.ProGPUCompute.ShadersPart01.gaussian_blur_recurrence_exact"⟩,
   ⟨"src/ProGPU.Native/Shaders/NativeHdrComposite.wgsl", false, .blendColor, 0, 0, 2, "ProGpuLean.Src.ProGPUNative.Shaders.RootPart01.hdr_composite_paper_white_and_pq_bounds"⟩,
@@ -99,7 +103,9 @@ def shaderChunk8 : List ShaderCatalogEntry := [
   ⟨"src/ProGPU.Tests/Shaders/HitGeometryLanes.wgsl", false, .scene3dRtEffects, 0, 1, 2, "ProGpuLean.Src.ProGPUNative.Shaders.RootPart02.hit_test_readback_bounds"⟩,
   ⟨"src/ProGPU.Tests/TestData/RasterCrossingReference/Glyph.wgsl", false, .scene3dRtEffects, 0, 256, 3, "ProGpuLean.Src.ProGPUBackend.ShadersPart02.glyph8x8_quantize_monotone"⟩,
   ⟨"src/ProGPU.Tests/TestData/RasterCrossingReference/Path.wgsl", false, .scene3dRtEffects, 0, 256, 7, "ProGpuLean.Src.ProGPUBackend.ShadersPart03.half_plane_cross_no_i32_overflow"⟩,
-  ⟨"src/ProGPU.Vector/Shaders/GpuHitTesting.wgsl", false, .vectorPath, 0, 64, 36, "ProGpuLean.Src.ProGPUVector.Root.gpu_hit_testing_ellipses_may_intersect_false_negative"⟩
+  ⟨"src/ProGPU.Transpiler/Shaders/EffectGraphCommon.wgsl", false, .effectsFilters, 0, 0, 0, "ProGpuLean.Src.ProGPUTranspiler.Shaders.transpiler_effect_graph_common_wgsl_luma_and_premul"⟩,
+  ⟨"src/ProGPU.Transpiler/Shaders/EffectGraphPasses.wgsl", false, .effectsFilters, 0, 0, 13, "ProGpuLean.Src.ProGPUTranspiler.Shaders.transpiler_effect_graph_passes_wgsl_bindings_and_taps"⟩,
+  ⟨"src/ProGPU.Vector/Shaders/GpuHitTesting.wgsl", false, .vectorPath, 0, 64, 37, "ProGpuLean.Src.ProGPUVector.Root.gpu_hit_testing_ellipses_may_intersect_false_negative"⟩
 ]
 
 end ProGpuLean.Catalogs.ShaderCatalogDataPart02

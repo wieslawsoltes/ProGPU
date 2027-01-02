@@ -83,6 +83,22 @@ typedef enum progpu_native_external_texture_flags {
 } progpu_native_external_texture_flags;
 
 /*
+ * Packed unsigned integer bit flags carried in
+ * `progpu_native_scene_image_effect.yuv_blue[3]` (exact in IEEE-754 float32)
+ * and consumed by `ImageEffect.wgsl`. `flags0[1]` is strictly reserved for
+ * `requires_effect_mask` (`NativeImageRole::Mask`) and is never set for PQ/HDR.
+ */
+enum {
+    PROGPU_NATIVE_IMAGE_EFFECT_EXT_ORIGIN_BOTTOM_LEFT = 1U << 0U,
+    PROGPU_NATIVE_IMAGE_EFFECT_EXT_FLIP_X             = 1U << 1U,
+    PROGPU_NATIVE_IMAGE_EFFECT_EXT_FLIP_Y             = 1U << 2U,
+    PROGPU_NATIVE_IMAGE_EFFECT_EXT_ROTATION_SHIFT     = 3U,
+    PROGPU_NATIVE_IMAGE_EFFECT_EXT_ROTATION_MASK      = 3U << 3U,
+    PROGPU_NATIVE_IMAGE_EFFECT_EXT_HDR_PQ             = 1U << 5U,
+    PROGPU_NATIVE_IMAGE_EFFECT_EXT_PREMULTIPLIED      = 1U << 6U
+};
+
+/*
  * Standard DRM fourcc helper values for Linux DMA-BUF external texture import.
  */
 enum {

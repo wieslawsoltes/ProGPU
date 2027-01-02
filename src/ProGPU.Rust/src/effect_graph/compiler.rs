@@ -106,7 +106,10 @@ impl CompiledEffectGraph {
         values: &[f32],
         float_offset_within_node: usize,
     ) -> bool {
-        if pass_buffers.len() != self.passes.len() {
+        if pass_buffers.len() != self.passes.len()
+            || values.is_empty()
+            || !values.iter().all(|v| v.is_finite())
+        {
             return false;
         }
         let mut updated = false;
@@ -116,7 +119,7 @@ impl CompiledEffectGraph {
                     continue;
                 }
                 if float_offset_within_node >= binding.float_count {
-                    return false;
+                    continue;
                 }
                 let dest = binding.float_offset + float_offset_within_node;
                 let avail = binding.float_count - float_offset_within_node;
@@ -125,9 +128,6 @@ impl CompiledEffectGraph {
                     return false;
                 }
                 for (i, &val) in values.iter().take(count).enumerate() {
-                    if !val.is_finite() {
-                        return false;
-                    }
                     pass_buffers[p_idx][dest + i] = val;
                 }
                 updated = true;
@@ -192,7 +192,9 @@ pub fn validate(graph: &EffectGraphDefinition) -> Vec<EffectValidationError> {
 }
 
 /// Compiles and optimizes an [`EffectGraphDefinition`] into a [`CompiledEffectGraph`].
-pub fn compile(graph: &EffectGraphDefinition) -> Result<CompiledEffectGraph, Vec<EffectValidationError>> {
+pub fn compile(
+    graph: &EffectGraphDefinition,
+) -> Result<CompiledEffectGraph, Vec<EffectValidationError>> {
     let errors = validate(graph);
     if !errors.is_empty() {
         return Err(errors);
@@ -233,13 +235,18 @@ pub fn compile(graph: &EffectGraphDefinition) -> Result<CompiledEffectGraph, Vec
                 &node_halo,
                 graph.output_format,
                 &mut logical_passes,
-            );
+            )?;
         }
     }
 
     let intermediate_slot_count = assign_pooled_slots(&mut logical_passes);
-    let (pipeline_cache_key, structural_hash) =
-        compute_structural_cache_key(graph, &by_id, &topo, &logical_passes, intermediate_slot_count);
+    let (pipeline_cache_key, structural_hash) = compute_structural_cache_key(
+        graph,
+        &by_id,
+        &topo,
+        &logical_passes,
+        intermediate_slot_count,
+    );
 
     let mut compiled_passes = Vec::with_capacity(logical_passes.len());
     for (i, lp) in logical_passes.iter().enumerate() {
@@ -350,7 +357,11 @@ fn validate_node(
         }
         EffectNodeKind::ShaderToyGlsl => {
             expect_arity(0, 0, errors);
-            if node.custom_code.as_deref().is_none_or(|s| s.trim().is_empty()) {
+            if node
+                .custom_code
+                .as_deref()
+                .is_none_or(|s| s.trim().is_empty())
+            {
                 errors.push(EffectValidationError {
                     code: "MISSING_CODE",
                     node_id: Some(node.id),
@@ -382,7 +393,11 @@ fn validate_node(
         | EffectNodeKind::PqTonemap => expect_arity(1, 1, errors),
         EffectNodeKind::CustomWgslExpr => {
             expect_arity(1, 1, errors);
-            if node.custom_code.as_deref().is_none_or(|s| s.trim().is_empty()) {
+            if node
+                .custom_code
+                .as_deref()
+                .is_none_or(|s| s.trim().is_empty())
+            {
                 errors.push(EffectValidationError {
                     code: "MISSING_CODE",
                     node_id: Some(node.id),
@@ -411,7 +426,10 @@ fn validate_node(
                 errors.push(EffectValidationError {
                     code: "INVALID_ITERATIONS",
                     node_id: Some(node.id),
-                    message: format!("DualKawase iterations {} must be in 1..={}.", node.blur_iterations, MAX_DUAL_KAWASE_ITERATIONS),
+                    message: format!(
+                        "DualKawase iterations {} must be in 1..={}.",
+                        node.blur_iterations, MAX_DUAL_KAWASE_ITERATIONS
+                    ),
                 });
             }
             if node.parameters.first().copied().unwrap_or(0.0) < 0.0 {
@@ -436,7 +454,10 @@ fn validate_node(
         EffectNodeKind::ShaderTransition => {
             expect_arity(2, 3, errors);
             if node.transition_kind == EffectTransitionKind::CustomWgsl
-                && node.custom_code.as_deref().is_none_or(|s| s.trim().is_empty())
+                && node
+                    .custom_code
+                    .as_deref()
+                    .is_none_or(|s| s.trim().is_empty())
             {
                 errors.push(EffectValidationError {
                     code: "MISSING_CODE",
@@ -450,11 +471,18 @@ fn validate_node(
                 errors.push(EffectValidationError {
                     code: "INVALID_EXTRA_TEXTURES",
                     node_id: Some(node.id),
-                    message: format!("Extra texture count {} exceeds {}.", node.extra_texture_count, MAX_EXTRA_INPUTS),
+                    message: format!(
+                        "Extra texture count {} exceeds {}.",
+                        node.extra_texture_count, MAX_EXTRA_INPUTS
+                    ),
                 });
             }
             expect_arity(1, MAX_PASS_INPUTS, errors);
-            if node.custom_code.as_deref().is_none_or(|s| s.trim().is_empty()) {
+            if node
+                .custom_code
+                .as_deref()
+                .is_none_or(|s| s.trim().is_empty())
+            {
                 errors.push(EffectValidationError {
                     code: "MISSING_CODE",
                     node_id: Some(node.id),
@@ -508,7 +536,14 @@ fn validate_acyclic_and_depth(
 
     let mut max_depth = 0;
     for node in &graph.nodes {
-        let d = dfs(node.id, by_id, &mut state, &mut depth, &mut cycle_found, errors);
+        let d = dfs(
+            node.id,
+            by_id,
+            &mut state,
+            &mut depth,
+            &mut cycle_found,
+            errors,
+        );
         max_depth = max_depth.max(d);
     }
 
@@ -561,7 +596,9 @@ fn compute_halo_bounds(
 fn local_halo(node: &EffectNode) -> u32 {
     let p = &node.parameters;
     match node.kind {
-        EffectNodeKind::GaussianBlur => (3.0 * p.first().copied().unwrap_or(0.0).max(0.0)).ceil() as u32,
+        EffectNodeKind::GaussianBlur => {
+            (3.0 * p.first().copied().unwrap_or(0.0).max(0.0)).ceil() as u32
+        }
         EffectNodeKind::DualKawaseBlur => {
             let r = p.first().copied().unwrap_or(0.0).max(0.0);
             let mult = (1u32 << node.blur_iterations.clamp(1, MAX_DUAL_KAWASE_ITERATIONS)) as f32;
@@ -583,7 +620,9 @@ fn local_halo(node: &EffectNode) -> u32 {
         EffectNodeKind::LiquidGlassRefraction => {
             (p.get(4).copied().unwrap_or(0.5).abs() * 32.0).ceil() as u32
         }
-        EffectNodeKind::ShaderTransition if node.transition_kind == EffectTransitionKind::BlurCrossFade => {
+        EffectNodeKind::ShaderTransition
+            if node.transition_kind == EffectTransitionKind::BlurCrossFade =>
+        {
             p.get(3).copied().unwrap_or(12.0).max(4.0).ceil() as u32
         }
         _ => 0,
@@ -711,14 +750,70 @@ fn emit_standard_header(wgsl: &mut String, param_vec4_count: usize, texture_coun
     let _ = writeln!(wgsl, "    viewport: vec4<f32>,");
     let _ = writeln!(wgsl, "    p: array<vec4<f32>, {safe_p}>,");
     let _ = writeln!(wgsl, "}};");
-    let _ = writeln!(wgsl, "@group(0) @binding(0) var<uniform> u_pass: PassUniforms;");
+    let _ = writeln!(
+        wgsl,
+        "@group(0) @binding(0) var<uniform> u_pass: PassUniforms;"
+    );
     let _ = writeln!(wgsl, "@group(0) @binding(1) var u_sampler: sampler;");
     for i in 0..safe_t {
-        let _ = writeln!(wgsl, "@group(0) @binding({}) var u_tex{i}: texture_2d<f32>;", 2 + i);
+        let _ = writeln!(
+            wgsl,
+            "@group(0) @binding({}) var u_tex{i}: texture_2d<f32>;",
+            2 + i
+        );
     }
     wgsl.push_str(
         "\nstruct VsOut {\n    @builtin(position) position: vec4<f32>,\n    @location(0) uv: vec2<f32>,\n};\n\n@vertex\nfn vs_main(@builtin(vertex_index) vid: u32) -> VsOut {\n    let x = select(-1.0, 3.0, vid == 1u);\n    let y = select(-1.0, 3.0, vid == 2u);\n    var out: VsOut;\n    out.position = vec4<f32>(x, y, 0.0, 1.0);\n    out.uv = vec2<f32>(0.5 * x + 0.5, 0.5 - 0.5 * y);\n    return out;\n}\n\n",
     );
+}
+
+fn lower_shader_toy_source(node_id: u32, source: &str) -> Result<String, EffectValidationError> {
+    let trimmed = source.trim();
+    if trimmed.is_empty() {
+        return Err(EffectValidationError {
+            code: "MISSING_CODE",
+            node_id: Some(node_id),
+            message: "ShaderToyGlsl requires source code.".to_string(),
+        });
+    }
+    if trimmed.contains("fn mainImage") {
+        return Ok(trimmed.to_string());
+    }
+    #[cfg(feature = "gpu")]
+    {
+        let program =
+            crate::shader_toy::ShaderToyProgram::new(trimmed, "effect_graph").map_err(|err| {
+                EffectValidationError {
+                    code: "SHADERTOY_TRANSLATION_FAILED",
+                    node_id: Some(node_id),
+                    message: format!("Failed to translate ShaderToy GLSL: {err}"),
+                }
+            })?;
+        let assembled = program.assemble(true);
+        let prefix = format!("{}\n", crate::shaders::SHADER_TOY_HEADER);
+        let suffix = format!("\n{}", crate::shaders::SHADER_TOY_PREMULTIPLIED);
+        let body = assembled
+            .strip_prefix(&prefix)
+            .and_then(|s| s.strip_suffix(&suffix))
+            .unwrap_or(&assembled)
+            .trim();
+        if !body.contains("fn mainImage") {
+            return Err(EffectValidationError {
+                code: "SHADERTOY_TRANSLATION_FAILED",
+                node_id: Some(node_id),
+                message: "ShaderToy source must define void mainImage(out vec4, in vec2) in GLSL or fn mainImage(vec2<f32>) -> vec4<f32> in WGSL.".to_string(),
+            });
+        }
+        Ok(body.to_string())
+    }
+    #[cfg(not(feature = "gpu"))]
+    {
+        Err(EffectValidationError {
+            code: "SHADERTOY_UNSUPPORTED",
+            node_id: Some(node_id),
+            message: "ShaderToy GLSL transpilation requires the 'gpu' crate feature (or provide WGSL fn mainImage).".to_string(),
+        })
+    }
 }
 
 fn emit_fused_pointwise_pass(
@@ -729,7 +824,7 @@ fn emit_fused_pointwise_pass(
     node_halo: &HashMap<u32, u32>,
     target_format: EffectPixelFormat,
     logical_passes: &mut Vec<LogicalPass>,
-) {
+) -> Result<(), Vec<EffectValidationError>> {
     let pass_index = logical_passes.len();
     let mut sub_visited = HashSet::new();
     let mut sub_order = Vec::new();
@@ -752,7 +847,14 @@ fn emit_fused_pointwise_pass(
         }
         order.push(id);
     }
-    collect_sub(root.id, root.id, by_id, materialized, &mut sub_visited, &mut sub_order);
+    collect_sub(
+        root.id,
+        root.id,
+        by_id,
+        materialized,
+        &mut sub_visited,
+        &mut sub_order,
+    );
     let sub_set: HashSet<u32> = sub_order.iter().copied().collect();
 
     let mut planar_to_yuv_rgb = HashSet::new();
@@ -770,6 +872,7 @@ fn emit_fused_pointwise_pass(
     let mut uniform_vecs: Vec<[f32; 4]> = Vec::new();
     let mut bindings: Vec<EffectUniformBinding> = Vec::new();
     let mut helpers: HashSet<&'static str> = HashSet::new();
+    let mut shadertoy_wgsl: Option<String> = None;
     let mut pass_sampler = EffectSamplerMode::LinearClamp;
     let mut sampler_picked = false;
 
@@ -824,7 +927,10 @@ fn emit_fused_pointwise_pass(
                         producer_pass: None,
                     },
                 );
-                let _ = writeln!(body, "    let v_{id}: vec4<f32> = textureSampleLevel(u_tex{t}, u_sampler, uv, 0.0);");
+                let _ = writeln!(
+                    body,
+                    "    let v_{id}: vec4<f32> = textureSampleLevel(u_tex{t}, u_sampler, uv, 0.0);"
+                );
             }
             EffectNodeKind::Backdrop => {
                 let t = add_or_get_texture_input(
@@ -835,7 +941,10 @@ fn emit_fused_pointwise_pass(
                         producer_pass: None,
                     },
                 );
-                let _ = writeln!(body, "    let v_{id}: vec4<f32> = textureSampleLevel(u_tex{t}, u_sampler, uv, 0.0);");
+                let _ = writeln!(
+                    body,
+                    "    let v_{id}: vec4<f32> = textureSampleLevel(u_tex{t}, u_sampler, uv, 0.0);"
+                );
             }
             EffectNodeKind::Image => {
                 let t = add_or_get_texture_input(
@@ -846,7 +955,10 @@ fn emit_fused_pointwise_pass(
                         producer_pass: None,
                     },
                 );
-                let _ = writeln!(body, "    let v_{id}: vec4<f32> = textureSampleLevel(u_tex{t}, u_sampler, uv, 0.0);");
+                let _ = writeln!(
+                    body,
+                    "    let v_{id}: vec4<f32> = textureSampleLevel(u_tex{t}, u_sampler, uv, 0.0);"
+                );
             }
             EffectNodeKind::PlanarYuv => {
                 let yt = add_or_get_texture_input(
@@ -877,14 +989,29 @@ fn emit_fused_pointwise_pass(
                         [n.paper_white_nits, n.hdr_max_nits, 1.0, 0.0],
                     ],
                 );
-                let _ = writeln!(body, "    let y_raw_{id}: f32 = textureSampleLevel(u_tex{yt}, u_sampler, uv, 0.0).r;");
-                let _ = writeln!(body, "    let uv_raw_{id}: vec2<f32> = textureSampleLevel(u_tex{uvt}, u_sampler, uv, 0.0).rg;");
+                let _ = writeln!(
+                    body,
+                    "    let y_raw_{id}: f32 = textureSampleLevel(u_tex{yt}, u_sampler, uv, 0.0).r;"
+                );
+                let _ = writeln!(
+                    body,
+                    "    let uv_raw_{id}: vec2<f32> = textureSampleLevel(u_tex{uvt}, u_sampler, uv, 0.0).rg;"
+                );
                 if planar_to_yuv_rgb.contains(&id) {
-                    let _ = writeln!(body, "    let v_{id}: vec4<f32> = vec4<f32>(y_raw_{id}, uv_raw_{id}.x, uv_raw_{id}.y, 1.0);");
+                    let _ = writeln!(
+                        body,
+                        "    let v_{id}: vec4<f32> = vec4<f32>(y_raw_{id}, uv_raw_{id}.x, uv_raw_{id}.y, 1.0);"
+                    );
                 } else {
                     helpers.insert("yuv");
-                    let _ = writeln!(body, "    let rgb_{id}: vec3<f32> = eg_ycbcr_to_rgb(y_raw_{id}, uv_raw_{id}.x, uv_raw_{id}.y, u32(u_pass.p[{u}].x + 0.5), u32(u_pass.p[{u}].z + 0.5));");
-                    let _ = writeln!(body, "    let v_{id}: vec4<f32> = vec4<f32>(rgb_{id}, 1.0);");
+                    let _ = writeln!(
+                        body,
+                        "    let rgb_{id}: vec3<f32> = eg_ycbcr_to_rgb(y_raw_{id}, uv_raw_{id}.x, uv_raw_{id}.y, u32(u_pass.p[{u}].x + 0.5), u32(u_pass.p[{u}].z + 0.5), u32(u_pass.p[{u}].w + 0.5));"
+                    );
+                    let _ = writeln!(
+                        body,
+                        "    let v_{id}: vec4<f32> = vec4<f32>(rgb_{id}, 1.0);"
+                    );
                 }
             }
             EffectNodeKind::ColorSource => {
@@ -892,6 +1019,8 @@ fn emit_fused_pointwise_pass(
                 let _ = writeln!(body, "    let v_{id}: vec4<f32> = u_pass.p[{u}];");
             }
             EffectNodeKind::ShaderToyGlsl => {
+                let src = n.custom_code.as_deref().unwrap_or("");
+                let lowered = lower_shader_toy_source(n.id, src).map_err(|e| vec![e])?;
                 let p = &n.parameters;
                 let u = alloc_u(
                     n,
@@ -910,8 +1039,19 @@ fn emit_fused_pointwise_pass(
                         ],
                     ],
                 );
-                let _ = writeln!(body, "    let st_t_{id}: f32 = u_pass.p[{u}].x;");
-                let _ = writeln!(body, "    let v_{id}: vec4<f32> = vec4<f32>(uv.x, uv.y, 0.5 + 0.5 * sin(st_t_{id}), 1.0);");
+                helpers.insert("shadertoy");
+                shadertoy_wgsl = Some(lowered);
+                let _ = writeln!(body, "    inputs.iResolution = vec3<f32>(dims, 1.0);");
+                let _ = writeln!(body, "    inputs.iTime = u_pass.p[{u}].x;");
+                let _ = writeln!(body, "    inputs.iTimeDelta = u_pass.p[{u}].y;");
+                let _ = writeln!(body, "    inputs.iFrame = i32(u_pass.p[{u}].z);");
+                let _ = writeln!(body, "    inputs.iFrameRate = u_pass.p[{u}].w;");
+                let _ = writeln!(body, "    inputs.iMouse = u_pass.p[{}];", u + 1);
+                let _ = writeln!(body, "    inputs.iDate = vec4<f32>(0.0);");
+                let _ = writeln!(
+                    body,
+                    "    let v_{id}: vec4<f32> = mainImage(vec2<f32>(uv.x * dims.x, (1.0 - uv.y) * dims.y));"
+                );
             }
             EffectNodeKind::ColorMatrix => {
                 let src = resolve_in(n.inputs[0]);
@@ -931,7 +1071,10 @@ fn emit_fused_pointwise_pass(
                 let _ = writeln!(
                     body,
                     "    let v_{id}: vec4<f32> = eg_color_matrix({src}, u_pass.p[{u}], u_pass.p[{}], u_pass.p[{}], u_pass.p[{}], u_pass.p[{}], {premul});",
-                    u + 1, u + 2, u + 3, u + 4
+                    u + 1,
+                    u + 2,
+                    u + 3,
+                    u + 4
                 );
             }
             EffectNodeKind::Tint => {
@@ -939,64 +1082,97 @@ fn emit_fused_pointwise_pass(
                 let amt = n.parameters.first().copied().unwrap_or(1.0);
                 let u = alloc_u(n, &[n.color, [amt, 0.0, 0.0, 0.0]]);
                 let _ = writeln!(body, "    let tint_in_{id}: vec4<f32> = {src};");
-                let _ = writeln!(body, "    let tint_w_{id}: f32 = clamp(u_pass.p[{u}].a * u_pass.p[{}].x, 0.0, 1.0);", u + 1);
-                let _ = writeln!(body, "    let v_{id}: vec4<f32> = vec4<f32>(mix(tint_in_{id}.rgb, u_pass.p[{u}].rgb * tint_in_{id}.a, tint_w_{id}), tint_in_{id}.a);");
+                let _ = writeln!(
+                    body,
+                    "    let tint_w_{id}: f32 = clamp(u_pass.p[{u}].a * u_pass.p[{}].x, 0.0, 1.0);",
+                    u + 1
+                );
+                let _ = writeln!(
+                    body,
+                    "    let v_{id}: vec4<f32> = vec4<f32>(mix(tint_in_{id}.rgb, u_pass.p[{u}].rgb * tint_in_{id}.a, tint_w_{id}), tint_in_{id}.a);"
+                );
             }
             EffectNodeKind::Saturation => {
                 let src = resolve_in(n.inputs[0]);
                 let sat = n.parameters.first().copied().unwrap_or(1.0);
                 let u = alloc_u(n, &[[sat, 0.0, 0.0, 0.0]]);
-                let _ = writeln!(body, "    let sat_in_{id}: vec4<f32> = {src};");
-                let _ = writeln!(body, "    let sat_l_{id}: f32 = dot(sat_in_{id}.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));");
-                let _ = writeln!(body, "    let v_{id}: vec4<f32> = vec4<f32>(clamp(mix(vec3<f32>(sat_l_{id}), sat_in_{id}.rgb, max(u_pass.p[{u}].x, 0.0)), vec3<f32>(0.0), vec3<f32>(1.0)), sat_in_{id}.a);");
+                helpers.insert("saturation");
+                let _ = writeln!(
+                    body,
+                    "    let v_{id}: vec4<f32> = eg_saturation({src}, u_pass.p[{u}].x);"
+                );
             }
             EffectNodeKind::Sepia => {
                 let src = resolve_in(n.inputs[0]);
                 let amt = n.parameters.first().copied().unwrap_or(1.0);
                 let u = alloc_u(n, &[[amt, 0.0, 0.0, 0.0]]);
-                let _ = writeln!(body, "    let sep_in_{id}: vec4<f32> = {src};");
-                let _ = writeln!(body, "    let sep_c_{id}: vec3<f32> = vec3<f32>(dot(sep_in_{id}.rgb, vec3<f32>(0.393, 0.769, 0.189)), dot(sep_in_{id}.rgb, vec3<f32>(0.349, 0.686, 0.168)), dot(sep_in_{id}.rgb, vec3<f32>(0.272, 0.534, 0.131)));");
-                let _ = writeln!(body, "    let v_{id}: vec4<f32> = vec4<f32>(clamp(mix(sep_in_{id}.rgb, sep_c_{id}, clamp(u_pass.p[{u}].x, 0.0, 1.0)), vec3<f32>(0.0), vec3<f32>(1.0)), sep_in_{id}.a);");
+                helpers.insert("sepia");
+                let _ = writeln!(
+                    body,
+                    "    let v_{id}: vec4<f32> = eg_sepia({src}, u_pass.p[{u}].x);"
+                );
             }
             EffectNodeKind::BrightnessContrast => {
                 let src = resolve_in(n.inputs[0]);
                 let br = n.parameters.first().copied().unwrap_or(0.0);
                 let ct = n.parameters.get(1).copied().unwrap_or(1.0);
                 let u = alloc_u(n, &[[br, ct, 0.0, 0.0]]);
-                let _ = writeln!(body, "    let bc_in_{id}: vec4<f32> = {src};");
-                let _ = writeln!(body, "    let bc_rgb_{id}: vec3<f32> = clamp((bc_in_{id}.rgb + vec3<f32>(u_pass.p[{u}].x) - vec3<f32>(0.5)) * u_pass.p[{u}].y + vec3<f32>(0.5), vec3<f32>(0.0), vec3<f32>(1.0));");
-                let _ = writeln!(body, "    let v_{id}: vec4<f32> = vec4<f32>(bc_rgb_{id}, bc_in_{id}.a);");
+                helpers.insert("brightness_contrast");
+                let _ = writeln!(
+                    body,
+                    "    let v_{id}: vec4<f32> = eg_brightness_contrast({src}, u_pass.p[{u}].x, u_pass.p[{u}].y);"
+                );
             }
             EffectNodeKind::Invert => {
                 let src = resolve_in(n.inputs[0]);
                 let amt = n.parameters.first().copied().unwrap_or(1.0);
                 let u = alloc_u(n, &[[amt, 0.0, 0.0, 0.0]]);
-                let _ = writeln!(body, "    let inv_in_{id}: vec4<f32> = {src};");
-                let _ = writeln!(body, "    let v_{id}: vec4<f32> = vec4<f32>(mix(inv_in_{id}.rgb, vec3<f32>(1.0) - inv_in_{id}.rgb, clamp(u_pass.p[{u}].x, 0.0, 1.0)), inv_in_{id}.a);");
+                helpers.insert("invert");
+                let _ = writeln!(
+                    body,
+                    "    let v_{id}: vec4<f32> = eg_invert({src}, u_pass.p[{u}].x);"
+                );
             }
             EffectNodeKind::LinearTransfer => {
                 let src = resolve_in(n.inputs[0]);
                 let u = alloc_u(n, &[n.color, n.secondary_color]);
-                let _ = writeln!(body, "    let v_{id}: vec4<f32> = clamp({src} * u_pass.p[{u}] + u_pass.p[{}], vec4<f32>(0.0), vec4<f32>(1.0));", u + 1);
+                helpers.insert("linear_transfer");
+                let _ = writeln!(
+                    body,
+                    "    let v_{id}: vec4<f32> = eg_linear_transfer({src}, u_pass.p[{u}], u_pass.p[{}]);",
+                    u + 1
+                );
             }
             EffectNodeKind::LuminanceToAlpha => {
                 let src = resolve_in(n.inputs[0]);
                 let _ = writeln!(body, "    let lta_in_{id}: vec4<f32> = {src};");
-                let _ = writeln!(body, "    let lta_a_{id}: f32 = clamp(dot(lta_in_{id}.rgb, vec3<f32>(0.2126, 0.7152, 0.0722)), 0.0, 1.0);");
-                let _ = writeln!(body, "    let v_{id}: vec4<f32> = vec4<f32>(0.0, 0.0, 0.0, lta_a_{id});");
+                let _ = writeln!(
+                    body,
+                    "    let lta_a_{id}: f32 = clamp(dot(lta_in_{id}.rgb, vec3<f32>(0.2126, 0.7152, 0.0722)), 0.0, 1.0);"
+                );
+                let _ = writeln!(
+                    body,
+                    "    let v_{id}: vec4<f32> = vec4<f32>(0.0, 0.0, 0.0, lta_a_{id});"
+                );
             }
             EffectNodeKind::Opacity => {
                 let src = resolve_in(n.inputs[0]);
                 let op = n.parameters.first().copied().unwrap_or(1.0);
                 let u = alloc_u(n, &[[op, 0.0, 0.0, 0.0]]);
-                let _ = writeln!(body, "    let v_{id}: vec4<f32> = {src} * clamp(u_pass.p[{u}].x, 0.0, 1.0);");
+                let _ = writeln!(
+                    body,
+                    "    let v_{id}: vec4<f32> = {src} * clamp(u_pass.p[{u}].x, 0.0, 1.0);"
+                );
             }
             EffectNodeKind::CrossFade => {
                 let a = resolve_in(n.inputs[0]);
                 let b = resolve_in(n.inputs[1]);
                 let w = n.parameters.first().copied().unwrap_or(0.5);
                 let u = alloc_u(n, &[[w, 0.0, 0.0, 0.0]]);
-                let _ = writeln!(body, "    let v_{id}: vec4<f32> = mix({a}, {b}, clamp(u_pass.p[{u}].x, 0.0, 1.0));");
+                let _ = writeln!(
+                    body,
+                    "    let v_{id}: vec4<f32> = mix({a}, {b}, clamp(u_pass.p[{u}].x, 0.0, 1.0));"
+                );
             }
             EffectNodeKind::Blend => {
                 let dst = resolve_in(n.inputs[0]);
@@ -1005,7 +1181,10 @@ fn emit_fused_pointwise_pass(
                 let u = alloc_u(n, &[[op, 0.0, 0.0, 0.0]]);
                 helpers.insert("blend");
                 let mode = n.blend_mode as u32;
-                let _ = writeln!(body, "    let v_{id}: vec4<f32> = eg_blend({dst}, {src}, {mode}u, clamp(u_pass.p[{u}].x, 0.0, 1.0), frag_pos);");
+                let _ = writeln!(
+                    body,
+                    "    let v_{id}: vec4<f32> = eg_blend({dst}, {src}, {mode}u, clamp(u_pass.p[{u}].x, 0.0, 1.0), frag_pos);"
+                );
             }
             EffectNodeKind::ArithmeticComposite => {
                 let a = resolve_in(n.inputs[0]);
@@ -1023,9 +1202,15 @@ fn emit_fused_pointwise_pass(
                 let _ = writeln!(body, "    let ac_a_{id}: vec4<f32> = {a};");
                 let _ = writeln!(body, "    let ac_b_{id}: vec4<f32> = {b};");
                 let _ = writeln!(body, "    let ac_k_{id}: vec4<f32> = u_pass.p[{u}];");
-                let _ = writeln!(body, "    let ac_raw_{id}: vec4<f32> = ac_k_{id}.x * ac_a_{id} * ac_b_{id} + ac_k_{id}.y * ac_a_{id} + ac_k_{id}.z * ac_b_{id} + vec4<f32>(ac_k_{id}.w);");
+                let _ = writeln!(
+                    body,
+                    "    let ac_raw_{id}: vec4<f32> = ac_k_{id}.x * ac_a_{id} * ac_b_{id} + ac_k_{id}.y * ac_a_{id} + ac_k_{id}.z * ac_b_{id} + vec4<f32>(ac_k_{id}.w);"
+                );
                 if n.flag0 {
-                    let _ = writeln!(body, "    let v_{id}: vec4<f32> = clamp(ac_raw_{id}, vec4<f32>(0.0), vec4<f32>(1.0));");
+                    let _ = writeln!(
+                        body,
+                        "    let v_{id}: vec4<f32> = clamp(ac_raw_{id}, vec4<f32>(0.0), vec4<f32>(1.0));"
+                    );
                 } else {
                     let _ = writeln!(body, "    let v_{id}: vec4<f32> = ac_raw_{id};");
                 }
@@ -1035,7 +1220,10 @@ fn emit_fused_pointwise_pass(
                 let mask = resolve_in(n.inputs[1]);
                 let _ = writeln!(body, "    let am_m_{id}: f32 = clamp({mask}.a, 0.0, 1.0);");
                 if n.flag0 {
-                    let _ = writeln!(body, "    let v_{id}: vec4<f32> = {src} * (1.0 - am_m_{id});");
+                    let _ = writeln!(
+                        body,
+                        "    let v_{id}: vec4<f32> = {src} * (1.0 - am_m_{id});"
+                    );
                 } else {
                     let _ = writeln!(body, "    let v_{id}: vec4<f32> = {src} * am_m_{id};");
                 }
@@ -1057,10 +1245,24 @@ fn emit_fused_pointwise_pass(
                 );
                 helpers.insert("noise");
                 let _ = writeln!(body, "    let mn_in_{id}: vec4<f32> = {src};");
-                let _ = writeln!(body, "    let mn_op_{id}: f32 = clamp(u_pass.p[{}].x, 0.0, 1.0);", u + 1);
-                let _ = writeln!(body, "    let mn_val_{id}: f32 = eg_hash_noise(frag_pos + u_pass.p[{}].yz);", u + 1);
-                let _ = writeln!(body, "    let mn_src_{id}: vec4<f32> = vec4<f32>(u_pass.p[{u}].rgb * mn_val_{id} * mn_op_{id}, mn_op_{id});");
-                let _ = writeln!(body, "    let v_{id}: vec4<f32> = mn_src_{id} + mn_in_{id} * (1.0 - mn_src_{id}.a);");
+                let _ = writeln!(
+                    body,
+                    "    let mn_op_{id}: f32 = clamp(u_pass.p[{}].x, 0.0, 1.0);",
+                    u + 1
+                );
+                let _ = writeln!(
+                    body,
+                    "    let mn_val_{id}: f32 = eg_hash_noise(frag_pos + u_pass.p[{}].yz);",
+                    u + 1
+                );
+                let _ = writeln!(
+                    body,
+                    "    let mn_src_{id}: vec4<f32> = vec4<f32>(u_pass.p[{u}].rgb * mn_val_{id} * mn_op_{id}, mn_op_{id});"
+                );
+                let _ = writeln!(
+                    body,
+                    "    let v_{id}: vec4<f32> = mn_src_{id} + mn_in_{id} * (1.0 - mn_src_{id}.a);"
+                );
             }
             EffectNodeKind::SceneLighting => {
                 let src = resolve_in(n.inputs[0]);
@@ -1082,23 +1284,31 @@ fn emit_fused_pointwise_pass(
                 let _ = writeln!(
                     body,
                     "    let v_{id}: vec4<f32> = eg_scene_lighting({src}, u_pass.p[{u}].rgb, u_pass.p[{}].xyz, u_pass.p[{}]);",
-                    u + 1, u + 2
+                    u + 1,
+                    u + 2
                 );
             }
             EffectNodeKind::YuvToRgb => {
                 let src = resolve_in(n.inputs[0]);
+                let is_p010 = n.flag0
+                    || (n.inputs.len() == 1
+                        && by_id[&n.inputs[0]].kind == EffectNodeKind::PlanarYuv
+                        && by_id[&n.inputs[0]].flag0);
                 let u = alloc_u(
                     n,
                     &[[
                         (n.yuv_color_space as u32) as f32,
                         if n.yuv_full_range { 1.0 } else { 0.0 },
-                        0.0,
+                        if is_p010 { 1.0 } else { 0.0 },
                         0.0,
                     ]],
                 );
                 helpers.insert("yuv");
                 let _ = writeln!(body, "    let yuv_in_{id}: vec4<f32> = {src};");
-                let _ = writeln!(body, "    let v_{id}: vec4<f32> = vec4<f32>(eg_ycbcr_to_rgb(yuv_in_{id}.r, yuv_in_{id}.g, yuv_in_{id}.b, u32(u_pass.p[{u}].x + 0.5), u32(u_pass.p[{u}].y + 0.5)), yuv_in_{id}.a);");
+                let _ = writeln!(
+                    body,
+                    "    let v_{id}: vec4<f32> = vec4<f32>(eg_ycbcr_to_rgb(yuv_in_{id}.r, yuv_in_{id}.g, yuv_in_{id}.b, u32(u_pass.p[{u}].x + 0.5), u32(u_pass.p[{u}].y + 0.5), u32(u_pass.p[{u}].z + 0.5)), yuv_in_{id}.a);"
+                );
             }
             EffectNodeKind::PqTonemap => {
                 let src = resolve_in(n.inputs[0]);
@@ -1112,7 +1322,10 @@ fn emit_fused_pointwise_pass(
                     ]],
                 );
                 helpers.insert("pq");
-                let _ = writeln!(body, "    let v_{id}: vec4<f32> = eg_pq_tonemap({src}, u_pass.p[{u}].x, u_pass.p[{u}].y, u_pass.p[{u}].z > 0.5);");
+                let _ = writeln!(
+                    body,
+                    "    let v_{id}: vec4<f32> = eg_pq_tonemap({src}, u_pass.p[{u}].x, u_pass.p[{u}].y, u_pass.p[{u}].z > 0.5);"
+                );
             }
             EffectNodeKind::CustomWgslExpr => {
                 let src = resolve_in(n.inputs[0]);
@@ -1147,6 +1360,10 @@ fn emit_fused_pointwise_pass(
     let mut wgsl = String::new();
     emit_standard_header(&mut wgsl, uniform_vecs.len(), pass_inputs.len());
     emit_helpers(&mut wgsl, &helpers);
+    if let Some(st_body) = shadertoy_wgsl {
+        wgsl.push_str(&st_body);
+        wgsl.push('\n');
+    }
     wgsl.push_str("@fragment\nfn fs_main(in: VsOut) -> @location(0) vec4<f32> {\n");
     wgsl.push_str("    let uv: vec2<f32> = clamp(in.uv, vec2<f32>(0.0), vec2<f32>(1.0));\n");
     wgsl.push_str("    let dims: vec2<f32> = max(select(vec2<f32>(textureDimensions(u_tex0)), u_pass.viewport.xy, u_pass.viewport.x > 0.0 && u_pass.viewport.y > 0.0), vec2<f32>(1.0));\n");
@@ -1169,6 +1386,7 @@ fn emit_fused_pointwise_pass(
         assigned_slot: None,
     });
     node_to_pass.insert(root.id, pass_index);
+    Ok(())
 }
 
 fn emit_spatial_barrier_passes(
@@ -1198,7 +1416,7 @@ fn emit_spatial_barrier_passes(
                     vec4_offset: 0,
                     vec4_count: 1,
                     float_offset: 4,
-                    float_count: 4,
+                    float_count: 1,
                 }],
                 sampler_mode: node.sampler_mode,
                 inputs: vec![input_ref],
@@ -1221,7 +1439,7 @@ fn emit_spatial_barrier_passes(
                     vec4_offset: 0,
                     vec4_count: 1,
                     float_offset: 4,
-                    float_count: 4,
+                    float_count: 1,
                 }],
                 sampler_mode: node.sampler_mode,
                 inputs: vec![PassInputRef {
@@ -1257,7 +1475,7 @@ fn emit_spatial_barrier_passes(
                         vec4_offset: 0,
                         vec4_count: 1,
                         float_offset: 4,
-                        float_count: 4,
+                        float_count: 1,
                     }],
                     sampler_mode: node.sampler_mode,
                     inputs: vec![current],
@@ -1289,7 +1507,7 @@ fn emit_spatial_barrier_passes(
                         vec4_offset: 0,
                         vec4_count: 1,
                         float_offset: 4,
-                        float_count: 4,
+                        float_count: 1,
                     }],
                     sampler_mode: node.sampler_mode,
                     inputs: vec![current],
@@ -1326,7 +1544,7 @@ fn emit_spatial_barrier_passes(
                     vec4_offset: 0,
                     vec4_count: 1,
                     float_offset: 4,
-                    float_count: 4,
+                    float_count: 1,
                 }],
                 sampler_mode: node.sampler_mode,
                 inputs: vec![input_ref],
@@ -1348,7 +1566,7 @@ fn emit_spatial_barrier_passes(
                     vec4_offset: 0,
                     vec4_count: 1,
                     float_offset: 4,
-                    float_count: 4,
+                    float_count: 1,
                 }],
                 sampler_mode: node.sampler_mode,
                 inputs: vec![PassInputRef {
@@ -1383,7 +1601,7 @@ fn emit_spatial_barrier_passes(
                     vec4_offset: 0,
                     vec4_count: 1,
                     float_offset: 4,
-                    float_count: 4,
+                    float_count: 1,
                 }],
                 sampler_mode: EffectSamplerMode::LinearClamp,
                 inputs: vec![input_ref.clone()],
@@ -1405,7 +1623,7 @@ fn emit_spatial_barrier_passes(
                     vec4_offset: 0,
                     vec4_count: 1,
                     float_offset: 4,
-                    float_count: 4,
+                    float_count: 1,
                 }],
                 sampler_mode: EffectSamplerMode::LinearClamp,
                 inputs: vec![PassInputRef {
@@ -1424,6 +1642,7 @@ fn emit_spatial_barrier_passes(
                 label: format!("DropShadowCompose_{}", node.name),
                 wgsl_source: build_drop_shadow_compose_wgsl(),
                 uniform_floats: pack_uniforms(&[
+                    [sigma, 0.0, 0.0, 0.0],
                     node.color,
                     [dx, dy, if node.flag0 { 1.0 } else { 0.0 }, 0.0],
                 ]),
@@ -1432,9 +1651,9 @@ fn emit_spatial_barrier_passes(
                     node_id: node.id,
                     pass_index: pass_c,
                     vec4_offset: 0,
-                    vec4_count: 2,
+                    vec4_count: 3,
                     float_offset: 4,
-                    float_count: 8,
+                    float_count: 12,
                 }],
                 sampler_mode: EffectSamplerMode::LinearClamp,
                 inputs: vec![
@@ -1533,7 +1752,12 @@ fn emit_spatial_barrier_passes(
                 node.secondary_color,
                 [p(0, 20.0), p(1, 20.0), p(2, 20.0), p(3, 20.0)],
                 [p(4, 0.65), p(5, 0.22), p(6, 0.85), p(7, 0.90)],
-                [p(8, -1.1), p(9, 1.25), p(10, 18.0), p(11, (node.glass_shape_kind as u32) as f32)],
+                [
+                    p(8, -1.1),
+                    p(9, 1.25),
+                    p(10, 18.0),
+                    p(11, (node.glass_shape_kind as u32) as f32),
+                ],
                 [
                     p(12, if node.flag0 { 1.0 } else { 0.0 }),
                     p(13, if node.flag1 { 1.0 } else { 0.0 }),
@@ -1576,7 +1800,11 @@ fn emit_spatial_barrier_passes(
             ];
             let has_mask = node.inputs.len() >= 3;
             if has_mask {
-                inputs.push(resolve_materialized_input(node.inputs[2], by_id, node_to_pass));
+                inputs.push(resolve_materialized_input(
+                    node.inputs[2],
+                    by_id,
+                    node_to_pass,
+                ));
             }
             let p = &node.parameters;
             let vecs = [
@@ -1588,7 +1816,9 @@ fn emit_spatial_barrier_passes(
                 ],
                 [
                     p.get(3).copied().unwrap_or(12.0),
-                    p.get(4).copied().unwrap_or(if node.flag0 { 1.0 } else { 0.0 }),
+                    p.get(4)
+                        .copied()
+                        .unwrap_or(if node.flag0 { 1.0 } else { 0.0 }),
                     if has_mask { 1.0 } else { 0.0 },
                     0.0,
                 ],
@@ -1767,7 +1997,11 @@ fn compute_structural_cache_key(
             n.blend_mode as u32,
             n.transition_kind as u32,
             n.glass_shape_kind as u32,
-            if n.kind == EffectNodeKind::DualKawaseBlur { n.blur_iterations } else { 0 },
+            if n.kind == EffectNodeKind::DualKawaseBlur {
+                n.blur_iterations
+            } else {
+                0
+            },
             n.extra_texture_count,
             u8::from(struct_flag),
         );
@@ -1830,6 +2064,67 @@ fn emit_helpers(wgsl: &mut String, needed: &HashSet<&'static str>) {
         out = vec4<f32>(out.rgb * out.a, out.a);
     }
     return out;
+}
+"#,
+        );
+    }
+    if needed.contains("saturation") {
+        wgsl.push_str(
+            r#"fn eg_saturation(c: vec4<f32>, sat: f32) -> vec4<f32> {
+    let a = clamp(c.a, 0.0, 1.0);
+    let s = select(vec3<f32>(0.0), c.rgb / max(a, 0.00001), a > 0.00001);
+    let l = dot(s, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let rgb = clamp(mix(vec3<f32>(l), s, max(sat, 0.0)), vec3<f32>(0.0), vec3<f32>(1.0)) * a;
+    return vec4<f32>(rgb, a);
+}
+"#,
+        );
+    }
+    if needed.contains("sepia") {
+        wgsl.push_str(
+            r#"fn eg_sepia(c: vec4<f32>, amt: f32) -> vec4<f32> {
+    let a = clamp(c.a, 0.0, 1.0);
+    let s = select(vec3<f32>(0.0), c.rgb / max(a, 0.00001), a > 0.00001);
+    let sep = vec3<f32>(
+        dot(s, vec3<f32>(0.393, 0.769, 0.189)),
+        dot(s, vec3<f32>(0.349, 0.686, 0.168)),
+        dot(s, vec3<f32>(0.272, 0.534, 0.131))
+    );
+    let rgb = clamp(mix(s, sep, clamp(amt, 0.0, 1.0)), vec3<f32>(0.0), vec3<f32>(1.0)) * a;
+    return vec4<f32>(rgb, a);
+}
+"#,
+        );
+    }
+    if needed.contains("brightness_contrast") {
+        wgsl.push_str(
+            r#"fn eg_brightness_contrast(c: vec4<f32>, brightness: f32, contrast: f32) -> vec4<f32> {
+    let a = clamp(c.a, 0.0, 1.0);
+    let s = select(vec3<f32>(0.0), c.rgb / max(a, 0.00001), a > 0.00001);
+    let adj = clamp((s + vec3<f32>(brightness) - vec3<f32>(0.5)) * contrast + vec3<f32>(0.5), vec3<f32>(0.0), vec3<f32>(1.0));
+    return vec4<f32>(adj * a, a);
+}
+"#,
+        );
+    }
+    if needed.contains("invert") {
+        wgsl.push_str(
+            r#"fn eg_invert(c: vec4<f32>, amt: f32) -> vec4<f32> {
+    let a = clamp(c.a, 0.0, 1.0);
+    let inv_rgb = vec3<f32>(a) - c.rgb;
+    let rgb = clamp(mix(c.rgb, inv_rgb, clamp(amt, 0.0, 1.0)), vec3<f32>(0.0), vec3<f32>(a));
+    return vec4<f32>(rgb, a);
+}
+"#,
+        );
+    }
+    if needed.contains("linear_transfer") {
+        wgsl.push_str(
+            r#"fn eg_linear_transfer(c: vec4<f32>, slope: vec4<f32>, intercept: vec4<f32>) -> vec4<f32> {
+    let a_in = clamp(c.a, 0.0, 1.0);
+    let s = vec4<f32>(select(vec3<f32>(0.0), c.rgb / max(a_in, 0.00001), a_in > 0.00001), a_in);
+    let out_s = clamp(s * slope + intercept, vec4<f32>(0.0), vec4<f32>(1.0));
+    return vec4<f32>(out_s.rgb * out_s.a, out_s.a);
 }
 "#,
         );
@@ -1908,6 +2203,7 @@ fn eg_blend_ch(mode: u32, b: f32, s: f32) -> f32 {
             if (s <= 0.00001) { return select(1.0, 0.0, b <= 0.0); }
             return min(b / s, 1.0);
         }
+        case 26u { return min(b + s, 1.0); }
         default { return s; }
     }
 }
@@ -1946,13 +2242,23 @@ fn eg_blend(dst: vec4<f32>, src_in: vec4<f32>, mode: u32, opacity: f32, frag_pos
     }
     if needed.contains("yuv") {
         wgsl.push_str(
-            r#"fn eg_ycbcr_to_rgb(y_raw: f32, cb_raw: f32, cr_raw: f32, matrix_id: u32, full_range: u32) -> vec3<f32> {
-    let y_lim = (y_raw - (16.0 / 255.0)) * (255.0 / 219.0);
-    let cb_lim = (cb_raw - (128.0 / 255.0)) * (255.0 / 224.0);
-    let cr_lim = (cr_raw - (128.0 / 255.0)) * (255.0 / 224.0);
-    let y = select(y_lim, y_raw, full_range == 1u);
-    let cb = select(cb_lim, cb_raw - 0.5, full_range == 1u);
-    let cr = select(cr_lim, cr_raw - 0.5, full_range == 1u);
+            r#"fn eg_ycbcr_to_rgb(y_raw: f32, cb_raw: f32, cr_raw: f32, matrix_id: u32, full_range: u32, is_p010: u32) -> vec3<f32> {
+    let p010 = is_p010 != 0u;
+    let y_lim_8 = (y_raw - (16.0 / 255.0)) * (255.0 / 219.0);
+    let cb_lim_8 = (cb_raw - (128.0 / 255.0)) * (255.0 / 224.0);
+    let cr_lim_8 = (cr_raw - (128.0 / 255.0)) * (255.0 / 224.0);
+    let y_lim_10 = (y_raw - (4096.0 / 65535.0)) * (65535.0 / 56064.0);
+    let cb_lim_10 = (cb_raw - (32768.0 / 65535.0)) * (65535.0 / 57344.0);
+    let cr_lim_10 = (cr_raw - (32768.0 / 65535.0)) * (65535.0 / 57344.0);
+    let y_lim = select(y_lim_8, y_lim_10, p010);
+    let cb_lim = select(cb_lim_8, cb_lim_10, p010);
+    let cr_lim = select(cr_lim_8, cr_lim_10, p010);
+    let y_full = select(y_raw, y_raw * (65535.0 / 65472.0), p010);
+    let cb_full = select(cb_raw - (128.0 / 255.0), (cb_raw - (32768.0 / 65535.0)) * (65535.0 / 65472.0), p010);
+    let cr_full = select(cr_raw - (128.0 / 255.0), (cr_raw - (32768.0 / 65535.0)) * (65535.0 / 65472.0), p010);
+    let y = select(y_lim, y_full, full_range == 1u);
+    let cb = select(cb_lim, cb_full, full_range == 1u);
+    let cr = select(cr_lim, cr_full, full_range == 1u);
     let rgb601 = vec3<f32>(y + 1.402 * cr, y - 0.344136 * cb - 0.714136 * cr, y + 1.772 * cb);
     let rgb709 = vec3<f32>(y + 1.5748 * cr, y - 0.187324 * cb - 0.468124 * cr, y + 1.8556 * cb);
     let rgb2020 = vec3<f32>(y + 1.4746 * cr, y - 0.164553 * cb - 0.571353 * cr, y + 1.8814 * cb);
@@ -2012,6 +2318,21 @@ fn eg_pq_tonemap(c: vec4<f32>, paper_white: f32, max_nits: f32, output_scrgb: bo
     let d = min(max(q.x, q.y), 0.0) + length(max(q, vec2<f32>(0.0))) - r;
     return clamp(0.5 - d, 0.0, 1.0);
 }
+"#,
+        );
+    }
+    if needed.contains("shadertoy") {
+        wgsl.push_str(
+            r#"struct ShaderToyInputs {
+    iResolution: vec3<f32>,
+    iTime: f32,
+    iTimeDelta: f32,
+    iFrame: i32,
+    iFrameRate: f32,
+    iMouse: vec4<f32>,
+    iDate: vec4<f32>,
+};
+var<private> inputs: ShaderToyInputs;
 "#,
         );
     }
@@ -2110,18 +2431,18 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 
 fn build_drop_shadow_compose_wgsl() -> String {
     let mut s = String::new();
-    emit_standard_header(&mut s, 2, 2);
+    emit_standard_header(&mut s, 3, 2);
     s.push_str(
         r#"@fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let uv = clamp(in.uv, vec2<f32>(0.0), vec2<f32>(1.0));
     let dims = max(vec2<f32>(textureDimensions(u_tex0)), vec2<f32>(1.0));
-    let shadow_uv = uv - u_pass.p[1].xy / dims;
+    let shadow_uv = uv - u_pass.p[2].xy / dims;
     let in_bounds = all(shadow_uv >= vec2<f32>(0.0)) && all(shadow_uv <= vec2<f32>(1.0));
     let blurred = textureSampleLevel(u_tex1, u_sampler, clamp(shadow_uv, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0);
-    let shadow_a = select(0.0, blurred.a * u_pass.p[0].a, in_bounds);
-    let shadow = vec4<f32>(u_pass.p[0].rgb * shadow_a, shadow_a);
-    if (u_pass.p[1].z > 0.5) { return shadow; }
+    let shadow_a = select(0.0, blurred.a * u_pass.p[1].a, in_bounds);
+    let shadow = vec4<f32>(u_pass.p[1].rgb * shadow_a, shadow_a);
+    if (u_pass.p[2].z > 0.5) { return shadow; }
     let src = textureSampleLevel(u_tex0, u_sampler, uv, 0.0);
     return src + shadow * (1.0 - src.a);
 }
@@ -2232,7 +2553,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let p_px = in.uv * dims;
     let d = eg_eval_glass_sdf(p_px, dims);
     let coverage = clamp(0.5 - d, 0.0, 1.0);
-    let opacity = clamp(select(1.0, u_pass.p[9].y, u_pass.p[9].y > 0.0), 0.0, 1.0);
+    let opacity = clamp(select(1.0, u_pass.p[9].y, u_pass.p[9].y >= 0.0), 0.0, 1.0);
     let reduce_t = clamp(u_pass.p[5].x, 0.0, 1.0);
     let contrast_t = clamp(u_pass.p[5].y, 0.0, 1.0);
     let dark_mode = clamp(u_pass.p[5].z, 0.0, 1.0);
@@ -2291,11 +2612,10 @@ fn build_transition_wgsl(
 ) -> String {
     let mut s = String::new();
     emit_standard_header(&mut s, 2, if has_mask { 3 } else { 2 });
-    if kind == EffectTransitionKind::CustomWgsl {
-        if let Some(code) = custom_wgsl {
-            s.push_str(code);
-            s.push_str(
-                r#"
+    if let Some(code) = custom_wgsl.filter(|_| kind == EffectTransitionKind::CustomWgsl) {
+        s.push_str(code);
+        s.push_str(
+            r#"
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let uv = clamp(in.uv, vec2<f32>(0.0), vec2<f32>(1.0));
@@ -2304,9 +2624,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     return transition_main(uv, from_c, to_c, clamp(u_pass.p[0].y, 0.0, 1.0));
 }
 "#,
-            );
-            return s;
-        }
+        );
+        return s;
     }
 
     s.push_str(

@@ -4,7 +4,7 @@ import ProGpuLean.Catalogs.ShaderCatalog
   # ProGpuLean.Catalogs.CodebaseCatalog
 
   Machine-checked 100.0% direct self-anchored codebase coverage catalog enumerating
-  ALL 102 ProGPU codebase units (3853 live source files) across ALL 10 domains.
+  ALL 109 ProGPU codebase units (4026 live source files) across ALL 10 domains.
   Every single unit's `primaryLaw` is anchored directly to a source file inside that unit.
 -/
 
@@ -32,8 +32,8 @@ def CodebaseUnit.isValid (u : CodebaseUnit) : Bool :=
   !u.path.isEmpty && u.fileCount > 0 && !u.primaryLaw.isEmpty
 
 private def cbChunk0 : List CodebaseUnit := [
-  ⟨"bindings/rust/progpu-native", .backendsRuntime, 7, "ProGpuLean.Bindings.Rust.ProGPUNative.Root.scope_save_restore_roundtrip"⟩,
-  ⟨"bindings/rust/progpu-native-sys", .backendsRuntime, 47, "ProGpuLean.Bindings.Rust.ProGPUNativeSys.Root.sdk_and_browser_libraries_valid"⟩,
+  ⟨"bindings/rust/progpu-native", .backendsRuntime, 12, "ProGpuLean.Bindings.Rust.ProGPUNative.Root.scope_save_restore_roundtrip"⟩,
+  ⟨"bindings/rust/progpu-native-sys", .backendsRuntime, 51, "ProGpuLean.Bindings.Rust.ProGPUNativeSys.Root.sdk_and_browser_libraries_valid"⟩,
   ⟨"src/ProGPU.A", .sceneCompositor, 3, "ProGpuLean.Src.ProGPUA.Root.avalonia_iosurface_pitch_256_aligned"⟩,
   ⟨"src/ProGPU.A.Rendering", .sceneCompositor, 45, "ProGpuLean.Src.ProGPUARendering.Root.avalonia_dirty_region_count_bounded"⟩,
   ⟨"src/ProGPU.A.Rendering.V11", .sceneCompositor, 1, "ProGpuLean.Src.ProGPUARenderingV11.Root.avalonia_rendering_v11_contract_valid"⟩,
@@ -52,11 +52,11 @@ private def cbChunk1 : List CodebaseUnit := [
   ⟨"src/ProGPU.Backend.Tests", .samplesTestsBench, 3, "ProGpuLean.Src.ProGPUBackendTests.Root.backend_tests_frame_insets_valid_nonneg_sums"⟩,
   ⟨"src/ProGPU.BinaryCompatibility", .backendsRuntime, 3, "ProGpuLean.Src.ProGPUBinaryCompatibility.Core.binary_compat_opt_in_requires_payload"⟩,
   ⟨"src/ProGPU.Browser", .backendsRuntime, 20, "ProGpuLean.Src.ProGPUBrowser.RootPart01.browser_media_composition_premul_valid"⟩,
-  ⟨"src/ProGPU.Compute", .geometryRayTracing, 30, "ProGpuLean.Src.ProGPUCompute.Root.wavefront_tile_grid_covers"⟩,
+  ⟨"src/ProGPU.Compute", .geometryRayTracing, 32, "ProGpuLean.Src.ProGPUCompute.Root.wavefront_tile_grid_covers"⟩,
   ⟨"src/ProGPU.Direct2D", .geometryRayTracing, 7, "ProGpuLean.Src.ProGPUDirect2D.Root.direct2d_recorder_target_positive_area"⟩,
   ⟨"src/ProGPU.DirectX", .backendsRuntime, 34, "ProGpuLean.Src.ProGPUDirectX.Root.directx_binding_map_injective"⟩,
   ⟨"src/ProGPU.Dxf", .geometryRayTracing, 10, "ProGpuLean.Src.ProGPUDxf.Root.dxf_sab_checked_advance_in_bounds"⟩,
-  ⟨"src/ProGPU.FerroUI.Interop", .backendsRuntime, 5, "ProGpuLean.Src.ProGPUFerroUIInterop.Root.ferroui_host_abi_struct_sizes_exact"⟩,
+  ⟨"src/ProGPU.FerroUI.Interop", .backendsRuntime, 6, "ProGpuLean.Src.ProGPUFerroUIInterop.Root.ferroui_host_abi_struct_sizes_exact"⟩,
   ⟨"src/ProGPU.Fonts.Inter", .textStack, 1, "ProGpuLean.Src.ProGPUFontsInter.Root.fonts_inter_slant_match_strictly_dominates_weight"⟩,
   ⟨"src/ProGPU.Fonts.Noto", .textStack, 1, "ProGpuLean.Src.ProGPUFontsNoto.Root.fonts_noto_symbols_precedes_cjk"⟩,
   ⟨"src/ProGPU.Layout", .winuiFramework, 3, "ProGpuLean.Src.ProGPULayout.Root.layout_grid_zero_star_safe"⟩,
@@ -64,29 +64,29 @@ private def cbChunk1 : List CodebaseUnit := [
 ]
 
 private def cbChunk2 : List CodebaseUnit := [
-  ⟨"src/ProGPU.Media", .mediaAudioVideo, 35, "ProGpuLean.Src.ProGPUMedia.Audio.media_split_timestamp_exact"⟩,
+  ⟨"src/ProGPU.Media", .mediaAudioVideo, 36, "ProGpuLean.Src.ProGPUMedia.Audio.media_split_timestamp_exact"⟩,
   ⟨"src/ProGPU.Media.Editing", .mediaAudioVideo, 8, "ProGpuLean.Src.ProGPUMediaEditing.Root.media_clip_trim_conservation"⟩,
   ⟨"src/ProGPU.Media.Scene", .mediaAudioVideo, 3, "ProGpuLean.Src.ProGPUMediaScene.Root.media_scene_norm_rect_contained_in_unit"⟩,
   ⟨"src/ProGPU.Native.Benchmarks", .samplesTestsBench, 20, "ProGpuLean.Src.ProGPUNativeBenchmarks.Root.benchmarks_stereo_interleave_disjoint_in_bounds"⟩,
   ⟨"src/ProGPU.Native.ManagedSample", .samplesTestsBench, 1, "ProGpuLean.Src.ProGPUNativeManagedSample.Root.managed_sample_dims_positive_and_exact_half"⟩,
   ⟨"src/ProGPU.Native.Sdk", .backendsRuntime, 1, "ProGpuLean.Src.ProGPUNativeSdk.Root.native_sdk_archive_only_policy"⟩,
-  ⟨"src/ProGPU.Native/Shaders", .shaders, 22, "ProGpuLean.Src.ProGPUNative.Shaders.RootPart01.gpu_solid_box_clip_flags_offset_60"⟩,
+  ⟨"src/ProGPU.Native/Shaders", .shaders, 32, "ProGpuLean.Src.ProGPUNative.Shaders.RootPart01.gpu_solid_box_clip_flags_offset_60"⟩,
   ⟨"src/ProGPU.Native/browser", .backendsRuntime, 14, "ProGpuLean.Src.ProGPUNative.Browser.Root.native_browser_readback_row_256_aligned"⟩,
   ⟨"src/ProGPU.Native/browser/npm", .backendsRuntime, 8, "ProGpuLean.Src.ProGPUNative.Browser.Npm.Root.browser_writer_grow_rejects_over_64mib"⟩,
-  ⟨"src/ProGPU.Native/include", .coreAbi, 31, "ProGpuLean.Src.ProGPUNative.Include.Root.native_include_conv_kernel_indices_in_bounds"⟩,
-  ⟨"src/ProGPU.Native/src/Backend", .sceneCompositor, 79, "ProGpuLean.Src.ProGPUNative.Backend.Root.buffer_capacity_encloses_required"⟩,
+  ⟨"src/ProGPU.Native/include", .coreAbi, 34, "ProGpuLean.Src.ProGPUNative.Include.Root.native_include_conv_kernel_indices_in_bounds"⟩,
+  ⟨"src/ProGPU.Native/src/Backend", .sceneCompositor, 85, "ProGpuLean.Src.ProGPUNative.Backend.Root.buffer_capacity_encloses_required"⟩,
   ⟨"src/ProGPU.Native/src/Compression", .imagingArchive, 6, "ProGpuLean.Src.ProGPUNative.Compression.Root.zlib_standard_headers_valid"⟩,
   ⟨"src/ProGPU.Native/src/Direct2D", .geometryRayTracing, 34, "ProGpuLean.Src.ProGPUNative.Direct2D.Root.d2d_scope_rejects_mismatch"⟩
 ]
 
 private def cbChunk3 : List CodebaseUnit := [
   ⟨"src/ProGPU.Native/src/Geometry", .geometryRayTracing, 11, "ProGpuLean.Src.ProGPUNative.Geometry.Root.native_geometry_dash_effective_count_even"⟩,
-  ⟨"src/ProGPU.Native/src/HitTesting", .geometryRayTracing, 6, "ProGpuLean.Src.ProGPUNative.HitTesting.Root.hit_bvh_forward_child_acyclic"⟩,
+  ⟨"src/ProGPU.Native/src/HitTesting", .geometryRayTracing, 7, "ProGpuLean.Src.ProGPUNative.HitTesting.Root.hit_bvh_forward_child_acyclic"⟩,
   ⟨"src/ProGPU.Native/src/Image", .imagingArchive, 14, "ProGpuLean.Src.ProGPUNative.Image.Root.native_image_png_paeth_range_and_roundtrip"⟩,
   ⟨"src/ProGPU.Native/src/Mil", .sceneCompositor, 5, "ProGpuLean.Src.ProGPUNative.Mil.Root.native_mil_cache_raster_axis_bounded"⟩,
   ⟨"src/ProGPU.Native/src/Scene", .sceneCompositor, 82, "ProGpuLean.Src.ProGPUNative.Scene.Root.path_bool_flag_pack_injective"⟩,
   ⟨"src/ProGPU.Native/src/Text", .textStack, 200, "ProGpuLean.Src.ProGPUNative.Text.Bidi.reverse_range_length"⟩,
-  ⟨"src/ProGPU.Native/tests", .samplesTestsBench, 209, "ProGpuLean.Src.ProGPUNative.Tests.Root.native_tests_dawn_flags_rejects_high_bit_and_multi_fallback"⟩,
+  ⟨"src/ProGPU.Native/tests", .samplesTestsBench, 213, "ProGpuLean.Src.ProGPUNative.Tests.Root.native_tests_dawn_flags_rejects_high_bit_and_multi_fallback"⟩,
   ⟨"src/ProGPU.Rendering.Abstractions", .backendsRuntime, 4, "ProGpuLean.Src.ProGPURenderingAbstractions.Root.progpu_render_backend_kind_discriminants_valid"⟩,
   ⟨"src/ProGPU.Rendering.FerroUI", .backendsRuntime, 5, "ProGpuLean.Src.ProGPURenderingFerroUI.Root.ferro_render_backend_mapping_bijective"⟩,
   ⟨"src/ProGPU.RichText", .winuiFramework, 12, "ProGpuLean.Src.ProGPURichText.Root.richtext_span_buffer_coalesce_and_clamp_safe"⟩,
@@ -101,9 +101,10 @@ private def cbChunk3 : List CodebaseUnit := [
 ]
 
 private def cbChunk4 : List CodebaseUnit := [
+  ⟨"src/ProGPU.Rust/src/effect_graph", .sceneCompositor, 5, "ProGpuLean.Src.ProGPURust.EffectGraph.Root.effect_graph_dag_topological_acyclic_and_depth_bounded"⟩,
   ⟨"src/ProGPU.Rust/src/effects", .sceneCompositor, 1, "ProGpuLean.Src.ProGPURust.Effects.Root.rust_effects_workgroup16_exact_cover"⟩,
   ⟨"src/ProGPU.Rust/src/font", .textStack, 85, "ProGpuLean.Src.ProGPURust.Font.Root.cmap12_probe_in_bounds"⟩,
-  ⟨"src/ProGPU.Rust/src/hit_query", .geometryRayTracing, 4, "ProGpuLean.Src.ProGPURust.HitQuery.RootPart01.rust_hit_query_summary_slot_always_in_bounds"⟩,
+  ⟨"src/ProGPU.Rust/src/hit_query", .geometryRayTracing, 5, "ProGpuLean.Src.ProGPURust.HitQuery.RootPart01.rust_hit_query_summary_slot_always_in_bounds"⟩,
   ⟨"src/ProGPU.Rust/src/image", .imagingArchive, 56, "ProGpuLean.Src.ProGPURust.Image.Png.png_adam7_total_pixels_exact"⟩,
   ⟨"src/ProGPU.Rust/src/image_effect", .imagingArchive, 3, "ProGpuLean.Src.ProGPURust.ImageEffect.Root.rust_image_effect_quat_row0_norm_sq"⟩,
   ⟨"src/ProGPU.Rust/src/image_filter", .imagingArchive, 7, "ProGpuLean.Src.ProGPURust.ImageFilter.Root.rust_image_filter_morphology_taps_bounded"⟩,
@@ -140,11 +141,11 @@ private def cbChunk6 : List CodebaseUnit := [
   ⟨"src/ProGPU.Samples.iOS", .samplesTestsBench, 1, "ProGpuLean.Src.ProGPUSamplesIOS.Root.samples_ios_release_device_is_pure_aot"⟩,
   ⟨"src/ProGPU.Scene", .sceneCompositor, 108, "ProGpuLean.Src.ProGPUScene.Root.path_atlas_exact_f32_bound"⟩,
   ⟨"src/ProGPU.Scene.Native", .sceneCompositor, 15, "ProGpuLean.Src.ProGPUSceneNative.Root.scene_arena_slice_in_bounds"⟩,
-  ⟨"src/ProGPU.Tests", .samplesTestsBench, 488, "ProGpuLean.Src.ProGPUTests.Root.binary_glyph_visit_trace_lane_bounds"⟩,
+  ⟨"src/ProGPU.Tests", .samplesTestsBench, 491, "ProGpuLean.Src.ProGPUTests.Root.binary_glyph_visit_trace_lane_bounds"⟩,
   ⟨"src/ProGPU.Tests.Headless", .samplesTestsBench, 22, "ProGpuLean.Src.ProGPUTestsHeadless.Root.tests_headless_adler32_pack_lossless"⟩,
   ⟨"src/ProGPU.Text", .textStack, 61, "ProGpuLean.Src.ProGPUText.Root.gsub_extension_forbids_self_recursion"⟩,
   ⟨"src/ProGPU.Text.Shaping", .textStack, 3, "ProGpuLean.Src.ProGPUTextShaping.Root.text_shaping_buffer_growth_bounded"⟩,
-  ⟨"src/ProGPU.Transpiler", .backendsRuntime, 1, "ProGpuLean.Src.ProGPUTranspiler.Root.transpiler_escape_never_reserved"⟩
+  ⟨"src/ProGPU.Transpiler", .backendsRuntime, 6, "ProGpuLean.Src.ProGPUTranspiler.Root.transpiler_escape_never_reserved"⟩
 ]
 
 private def cbChunk7 : List CodebaseUnit := [
@@ -153,7 +154,7 @@ private def cbChunk7 : List CodebaseUnit := [
   ⟨"src/ProGPU.Virtualization", .winuiFramework, 2, "ProGpuLean.Src.ProGPUVirtualization.Root.virtualization_viewport_range_valid"⟩,
   ⟨"src/ProGPU.Win2D", .backendsRuntime, 32, "ProGpuLean.Src.ProGPUWin2D.Root.win2d_dips_rejects_two_pow_31"⟩,
   ⟨"src/ProGPU.WinRT", .winuiFramework, 27, "ProGpuLean.Src.ProGPUWinRT.RootPart01.winrt_software_bitmap_valid_and_monotone_dispose"⟩,
-  ⟨"src/ProGPU.WinUI", .winuiFramework, 444, "ProGpuLean.Src.ProGPUWinUI.Core.winui_dp_non_inheritable_ignores_parent"⟩,
+  ⟨"src/ProGPU.WinUI", .winuiFramework, 445, "ProGpuLean.Src.ProGPUWinUI.Core.winui_dp_non_inheritable_ignores_parent"⟩,
   ⟨"src/ProGPU.WinUI.Charts", .winuiFramework, 17, "ProGpuLean.Src.ProGPUWinUICharts.Root.charts_safe_zoom_range_invariant"⟩,
   ⟨"src/ProGPU.WinUI.Themes.Fluent", .winuiFramework, 2, "ProGpuLean.Src.ProGPUWinUIThemesFluent.Root.winui_fluent_theme_init_always_reaches_ready"⟩,
   ⟨"src/ProGPU.Windowing.Abstractions", .backendsRuntime, 6, "ProGpuLean.Src.ProGPUWindowingAbstractions.Root.progpu_surface_kind_discriminants_and_dimensions_valid"⟩,
@@ -229,8 +230,8 @@ private theorem cb_prefix4_sorted : strictlySorted ((cbChunk0 ++ cbChunk1 ++ cbC
   have ha_eq : a = "src/ProGPU.Rust/src/composition" := by
     have hlast : ((cbChunk0 ++ cbChunk1 ++ cbChunk2 ++ cbChunk3).map CodebaseUnit.path).getLast? = some "src/ProGPU.Rust/src/composition" := by decide
     rw [hlast] at ha; injection ha with h; exact h.symm
-  have hb_eq : b = "src/ProGPU.Rust/src/effects" := by
-    have hhead : (cbChunk4.map CodebaseUnit.path).head? = some "src/ProGPU.Rust/src/effects" := by decide
+  have hb_eq : b = "src/ProGPU.Rust/src/effect_graph" := by
+    have hhead : (cbChunk4.map CodebaseUnit.path).head? = some "src/ProGPU.Rust/src/effect_graph" := by decide
     rw [hhead] at hb; injection hb with h; exact h.symm
   subst ha_eq; subst hb_eq; decide
 
@@ -270,8 +271,8 @@ private theorem cb_prefix7_sorted : strictlySorted ((cbChunk0 ++ cbChunk1 ++ cbC
     rw [hhead] at hb; injection hb with h; exact h.symm
   subst ha_eq; subst hb_eq; decide
 
-/-- Exact count of ALL cataloged ProGPU codebase units (108 units across 10 domains). -/
-theorem progpu_codebase_catalog_count : allProGpuCodebaseUnits.length = 108 := by
+/-- Exact count of ALL cataloged ProGPU codebase units (109 units across 10 domains). -/
+theorem progpu_codebase_catalog_count : allProGpuCodebaseUnits.length = 109 := by
   unfold allProGpuCodebaseUnits
   simp only [List.length_append]
   decide

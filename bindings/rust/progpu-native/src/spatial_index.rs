@@ -5,7 +5,8 @@ use progpu_native_sys::progpu::{
     progpu_native_status,
 };
 use progpu_native_sys::spatial_index::{
-    self, PROGPU_NATIVE_SPATIAL_BUILD_ENABLE_TILED_GRID, PROGPU_NATIVE_SPATIAL_BUILD_FULL,
+    self, PROGPU_NATIVE_SPATIAL_BUILD_DISABLE_TILED_GRID,
+    PROGPU_NATIVE_SPATIAL_BUILD_ENABLE_TILED_GRID, PROGPU_NATIVE_SPATIAL_BUILD_FULL,
     PROGPU_NATIVE_SPATIAL_BUILD_REFIT_ONLY, PROGPU_NATIVE_SPATIAL_MARQUEE_CROSSING,
     PROGPU_NATIVE_SPATIAL_MARQUEE_SHAPE_ELLIPSE, PROGPU_NATIVE_SPATIAL_MARQUEE_SHAPE_RECT,
     PROGPU_NATIVE_SPATIAL_MARQUEE_WINDOW, progpu_native_spatial_entity,
@@ -61,7 +62,13 @@ impl NativeSpatialIndex {
         max_cells_per_entity: u32,
     ) -> Result<Self, progpu_native_status> {
         // SAFETY: Passing null engine selects deterministic CPU reference mode.
-        unsafe { Self::new_with_engine(core::ptr::null_mut(), max_grid_dimension, max_cells_per_entity) }
+        unsafe {
+            Self::new_with_engine(
+                core::ptr::null_mut(),
+                max_grid_dimension,
+                max_cells_per_entity,
+            )
+        }
     }
 
     /// Creates a persistent spatial index optionally bound to a live `progpu_native_engine`.
@@ -100,15 +107,31 @@ impl NativeSpatialIndex {
         let status = unsafe {
             spatial_index::progpu_native_spatial_index_upload_entities(
                 self.raw,
-                if entities.is_empty() { core::ptr::null() } else { entities.as_ptr() },
+                if entities.is_empty() {
+                    core::ptr::null()
+                } else {
+                    entities.as_ptr()
+                },
                 entities.len() as u32,
-                if spans.is_empty() { core::ptr::null() } else { spans.as_ptr() },
+                if spans.is_empty() {
+                    core::ptr::null()
+                } else {
+                    spans.as_ptr()
+                },
                 spans.len() as u32,
-                if segments.is_empty() { core::ptr::null() } else { segments.as_ptr() },
+                if segments.is_empty() {
+                    core::ptr::null()
+                } else {
+                    segments.as_ptr()
+                },
                 segments.len() as u32,
             )
         };
-        if status == PROGPU_NATIVE_STATUS_SUCCESS { Ok(()) } else { Err(status) }
+        if status == PROGPU_NATIVE_STATUS_SUCCESS {
+            Ok(())
+        } else {
+            Err(status)
+        }
     }
 
     /// Upserts a retained group TLAS instance (O(G) transform refit without rebuilding entity BLAS).
@@ -120,7 +143,33 @@ impl NativeSpatialIndex {
         let status = unsafe {
             spatial_index::progpu_native_spatial_index_upsert_group_tlas(self.raw, &desc)
         };
-        if status == PROGPU_NATIVE_STATUS_SUCCESS { Ok(()) } else { Err(status) }
+        if status == PROGPU_NATIVE_STATUS_SUCCESS {
+            Ok(())
+        } else {
+            Err(status)
+        }
+    }
+
+    /// Removes a retained group TLAS instance by `group_id`.
+    pub fn remove_group_tlas(&mut self, group_id: u32) -> Result<(), progpu_native_status> {
+        let status = unsafe {
+            spatial_index::progpu_native_spatial_index_remove_group_tlas(self.raw, group_id)
+        };
+        if status == PROGPU_NATIVE_STATUS_SUCCESS {
+            Ok(())
+        } else {
+            Err(status)
+        }
+    }
+
+    /// Removes all retained group TLAS instances so shrunk group lists leave no ghost groups.
+    pub fn clear_groups(&mut self) -> Result<(), progpu_native_status> {
+        let status = unsafe { spatial_index::progpu_native_spatial_index_clear_groups(self.raw) };
+        if status == PROGPU_NATIVE_STATUS_SUCCESS {
+            Ok(())
+        } else {
+            Err(status)
+        }
     }
 
     /// Builds or refits the persistent LBVH and optional dynamic CSR tiled grid.
@@ -135,9 +184,16 @@ impl NativeSpatialIndex {
         }
         if enable_tiled_grid {
             flags |= PROGPU_NATIVE_SPATIAL_BUILD_ENABLE_TILED_GRID;
+        } else {
+            flags |= PROGPU_NATIVE_SPATIAL_BUILD_DISABLE_TILED_GRID;
         }
-        let status = unsafe { spatial_index::progpu_native_spatial_index_build_or_refit(self.raw, flags) };
-        if status == PROGPU_NATIVE_STATUS_SUCCESS { Ok(()) } else { Err(status) }
+        let status =
+            unsafe { spatial_index::progpu_native_spatial_index_build_or_refit(self.raw, flags) };
+        if status == PROGPU_NATIVE_STATUS_SUCCESS {
+            Ok(())
+        } else {
+            Err(status)
+        }
     }
 
     /// Queries ordered point hits (highest `z_order` first), returning `(hits, total_matches)`.
@@ -173,7 +229,11 @@ impl NativeSpatialIndex {
             spatial_index::progpu_native_spatial_index_query_point(
                 self.raw,
                 &query,
-                if results.is_empty() { core::ptr::null_mut() } else { results.as_mut_ptr() },
+                if results.is_empty() {
+                    core::ptr::null_mut()
+                } else {
+                    results.as_mut_ptr()
+                },
                 results.len() as u32,
                 &mut written,
                 &mut total,
@@ -204,7 +264,11 @@ impl NativeSpatialIndex {
                 out.as_mut_ptr(),
             )
         };
-        if status == PROGPU_NATIVE_STATUS_SUCCESS { Ok(out) } else { Err(status) }
+        if status == PROGPU_NATIVE_STATUS_SUCCESS {
+            Ok(out)
+        } else {
+            Err(status)
+        }
     }
 
     /// Queries marquee-selected entities (Window or Crossing, Rect or Ellipse) with dynamic capacity.
@@ -253,7 +317,11 @@ impl NativeSpatialIndex {
             spatial_index::progpu_native_spatial_index_query_marquee(
                 self.raw,
                 &query,
-                if results.is_empty() { core::ptr::null_mut() } else { results.as_mut_ptr() },
+                if results.is_empty() {
+                    core::ptr::null_mut()
+                } else {
+                    results.as_mut_ptr()
+                },
                 results.len() as u32,
                 &mut written,
                 &mut total,
@@ -309,7 +377,12 @@ impl NativeSpatialIndex {
             struct_size: core::mem::size_of::<progpu_native_spatial_index_stats>() as u32,
             ..Default::default()
         };
-        let status = unsafe { spatial_index::progpu_native_spatial_index_get_stats(self.raw, &mut stats) };
-        if status == PROGPU_NATIVE_STATUS_SUCCESS { Ok(stats) } else { Err(status) }
+        let status =
+            unsafe { spatial_index::progpu_native_spatial_index_get_stats(self.raw, &mut stats) };
+        if status == PROGPU_NATIVE_STATUS_SUCCESS {
+            Ok(stats)
+        } else {
+            Err(status)
+        }
     }
 }

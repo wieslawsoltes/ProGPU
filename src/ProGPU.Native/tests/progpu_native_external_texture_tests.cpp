@@ -419,6 +419,9 @@ void test_all_seven_handle_kinds_and_refcounting() {
 }
 
 void test_image_effect_yuv_pq_and_orientation_math() {
+    mock_platform_state st{};
+    const auto hooks = make_mock_hooks(&st);
+
     const auto eval_effect_rgb = [](const progpu_native_scene_image_effect& e, float y_raw, float cb_raw, float cr_raw) {
         const float y = (y_raw - e.yuv_range[0]) * e.yuv_range[1];
         const float cb = (cb_raw - e.yuv_range[2]) * e.yuv_range[3];
@@ -442,13 +445,16 @@ void test_image_effect_yuv_pq_and_orientation_math() {
         desc.flags |= PROGPU_NATIVE_EXTERNAL_TEXTURE_FLAG_UNFILTERABLE_PLANAR;
 
         progpu_native_external_texture_lease* lease = nullptr;
-        CHECK(progpu_native_external_texture_import(nullptr, &desc, &lease) == PROGPU_NATIVE_STATUS_SUCCESS);
+        CHECK(progpu_native_external_texture_import_with_hooks(nullptr, &desc, &hooks, &lease) ==
+            PROGPU_NATIVE_STATUS_SUCCESS);
 
         progpu_native_scene_image_effect eff{};
         CHECK(progpu_native_external_texture_fill_image_effect(lease, &eff) == PROGPU_NATIVE_STATUS_SUCCESS);
         CHECK(eff.struct_size == sizeof(progpu_native_scene_image_effect));
         CHECK(eff.flags == PROGPU_NATIVE_SCENE_IMAGE_EFFECT_UNFILTERABLE_PLANAR);
         CHECK(eff.flags0[0] == 1.0F && eff.flags0[1] == 0.0F);
+        CHECK(eff.texture0[2] == 0.0F && eff.texture0[3] == 0.0F);
+        CHECK(static_cast<std::uint32_t>(eff.yuv_blue[3] + 0.5F) == 0U);
         CHECK(approx(eff.yuv_red[2], 1.402F));
         CHECK(approx(eff.yuv_blue[1], 1.772F));
 
@@ -472,10 +478,12 @@ void test_image_effect_yuv_pq_and_orientation_math() {
         desc.primary_handle = 0xA2U;
 
         progpu_native_external_texture_lease* lease = nullptr;
-        CHECK(progpu_native_external_texture_import(nullptr, &desc, &lease) == PROGPU_NATIVE_STATUS_SUCCESS);
+        CHECK(progpu_native_external_texture_import_with_hooks(nullptr, &desc, &hooks, &lease) ==
+            PROGPU_NATIVE_STATUS_SUCCESS);
 
         progpu_native_scene_image_effect eff{};
         CHECK(progpu_native_external_texture_fill_image_effect(lease, &eff) == PROGPU_NATIVE_STATUS_SUCCESS);
+        CHECK(eff.flags0[0] == 1.0F && eff.flags0[1] == 0.0F);
         CHECK(approx(eff.yuv_range[0], 0.0F) && approx(eff.yuv_range[1], 1.0F));
         CHECK(approx(eff.yuv_red[2], 1.5748F));
         CHECK(approx(eff.yuv_blue[1], 1.8556F));
@@ -499,15 +507,24 @@ void test_image_effect_yuv_pq_and_orientation_math() {
         desc.flip_x = 1U;
 
         progpu_native_external_texture_lease* lease = nullptr;
-        CHECK(progpu_native_external_texture_import(nullptr, &desc, &lease) == PROGPU_NATIVE_STATUS_SUCCESS);
+        CHECK(progpu_native_external_texture_import_with_hooks(nullptr, &desc, &hooks, &lease) ==
+            PROGPU_NATIVE_STATUS_SUCCESS);
 
         progpu_native_scene_image_effect eff{};
         CHECK(progpu_native_external_texture_fill_image_effect(lease, &eff) == PROGPU_NATIVE_STATUS_SUCCESS);
-        CHECK(eff.flags0[0] == 1.0F && eff.flags0[1] == 1.0F);
+        // flags0[1] MUST remain 0.0F (reserved strictly for requires_effect_mask / NativeImageRole::Mask).
+        CHECK(eff.flags0[0] == 1.0F && eff.flags0[1] == 0.0F);
+        CHECK(eff.texture0[2] == 0.0F && eff.texture0[3] == 0.0F);
         CHECK(approx(eff.yuv_red[2], 1.4746F));
         CHECK(approx(eff.yuv_blue[1], 1.8814F));
         CHECK(approx(eff.yuv_red[3], 1000.0F));
         CHECK(approx(eff.yuv_green[3], 400.0F));
+        const std::uint32_t expected_ext_flags =
+            PROGPU_NATIVE_IMAGE_EFFECT_EXT_ORIGIN_BOTTOM_LEFT |
+            PROGPU_NATIVE_IMAGE_EFFECT_EXT_FLIP_X |
+            (1U << PROGPU_NATIVE_IMAGE_EFFECT_EXT_ROTATION_SHIFT) |
+            PROGPU_NATIVE_IMAGE_EFFECT_EXT_HDR_PQ;
+        CHECK(static_cast<std::uint32_t>(eff.yuv_blue[3] + 0.5F) == expected_ext_flags);
 
         // P010 studio white: 10-bit Y = 940 shifted left 6 = 60160 / 65535; Cb/Cr = 512 << 6 = 32768 / 65535.
         const auto white = eval_effect_rgb(eff, (940.0F * 64.0F) / 65535.0F, (512.0F * 64.0F) / 65535.0F, (512.0F * 64.0F) / 65535.0F);
@@ -527,6 +544,90 @@ void test_image_effect_yuv_pq_and_orientation_math() {
             }
         }
 
+        progpu_native_external_texture_release(lease);
+    }
+
+    // Packed RGBA8 premultiplied vs straight alpha carries bit 6 in yuv_blue[3] while keeping texture0[2..3] == 0.
+    for (bool premul : {false, true}) {
+        auto desc = make_base_desc(
+            PROGPU_NATIVE_EXTERNAL_TEXTURE_SAME_DEVICE_VIEW,
+            PROGPU_NATIVE_EXTERNAL_FORMAT_RGBA8,
+            PROGPU_NATIVE_EXTERNAL_COLOR_SPACE_SRGB,
+            256U, 256U);
+        desc.primary_handle = 0xA4U;
+        if (premul) {
+            desc.flags |= PROGPU_NATIVE_EXTERNAL_TEXTURE_FLAG_PREMULTIPLIED_ALPHA;
+        }
+        progpu_native_external_texture_lease* lease = nullptr;
+        CHECK(progpu_native_external_texture_import(nullptr, &desc, &lease) == PROGPU_NATIVE_STATUS_SUCCESS);
+        progpu_native_scene_image_effect eff{};
+        CHECK(progpu_native_external_texture_fill_image_effect(lease, &eff) == PROGPU_NATIVE_STATUS_SUCCESS);
+        CHECK(eff.flags0[0] == 0.0F && eff.flags0[1] == 0.0F);
+        CHECK(eff.texture0[2] == 0.0F && eff.texture0[3] == 0.0F);
+        const std::uint32_t expected = premul
+            ? static_cast<std::uint32_t>(PROGPU_NATIVE_IMAGE_EFFECT_EXT_PREMULTIPLIED)
+            : 0U;
+        CHECK(static_cast<std::uint32_t>(eff.yuv_blue[3] + 0.5F) == expected);
+        progpu_native_external_texture_release(lease);
+    }
+}
+
+void test_os_handles_without_hooks_return_unsupported() {
+    mock_platform_state st{};
+
+    // Every OS-native external handle kind MUST return PROGPU_NATIVE_STATUS_UNSUPPORTED
+    // when no platform importer hook is installed, and MUST NOT invoke owner_release.
+    const std::uint32_t os_kinds[] = {
+        PROGPU_NATIVE_EXTERNAL_TEXTURE_IOSURFACE,
+        PROGPU_NATIVE_EXTERNAL_TEXTURE_DMA_BUF,
+        PROGPU_NATIVE_EXTERNAL_TEXTURE_AHARDWAREBUFFER,
+        PROGPU_NATIVE_EXTERNAL_TEXTURE_DXGI_SHARED_HANDLE,
+        PROGPU_NATIVE_EXTERNAL_TEXTURE_DAWN_SHARED_MEMORY,
+        PROGPU_NATIVE_EXTERNAL_TEXTURE_WEBGPU_VIDEO_FRAME
+    };
+
+    for (std::uint32_t kind : os_kinds) {
+        auto desc = make_base_desc(
+            kind,
+            PROGPU_NATIVE_EXTERNAL_FORMAT_RGBA8,
+            PROGPU_NATIVE_EXTERNAL_COLOR_SPACE_SRGB,
+            128U, 128U);
+        desc.owner_user_data = &st;
+        desc.owner_release = mock_owner_release;
+        if (kind == PROGPU_NATIVE_EXTERNAL_TEXTURE_DMA_BUF) {
+            desc.drm_fourcc = PROGPU_NATIVE_DRM_FORMAT_ABGR8888;
+            desc.plane_count = 1U;
+            desc.planes[0] = {9, 0ULL, 128U * 4U, 0U};
+        } else {
+            desc.primary_handle = 0x5555U;
+        }
+
+        progpu_native_external_texture_lease* lease = reinterpret_cast<progpu_native_external_texture_lease*>(0x1U);
+        CHECK(progpu_native_external_texture_import(nullptr, &desc, &lease) ==
+            PROGPU_NATIVE_STATUS_UNSUPPORTED);
+        CHECK(lease == nullptr);
+    }
+    CHECK(st.owner_releases == 0U);
+
+    // SAME_DEVICE_VIEW without hooks continues to succeed directly (both packed and planar).
+    {
+        auto desc = make_base_desc(
+            PROGPU_NATIVE_EXTERNAL_TEXTURE_SAME_DEVICE_VIEW,
+            PROGPU_NATIVE_EXTERNAL_FORMAT_NV12,
+            PROGPU_NATIVE_EXTERNAL_COLOR_SPACE_BT709_LIMITED,
+            640U, 360U);
+        desc.primary_handle = 0x7001U;
+        desc.secondary_handle = 0x7002U;
+        progpu_native_external_texture_lease* lease = nullptr;
+        CHECK(progpu_native_external_texture_import(nullptr, &desc, &lease) == PROGPU_NATIVE_STATUS_SUCCESS);
+        CHECK(lease != nullptr);
+        progpu_native_scene_external_image_binding bindings[2]{};
+        std::size_t count = 0U;
+        CHECK(progpu_native_external_texture_get_scene_bindings(lease, bindings, 2U, &count) ==
+            PROGPU_NATIVE_STATUS_SUCCESS);
+        CHECK(count == 2U);
+        CHECK(bindings[0].texture_view == 0x7001U);
+        CHECK(bindings[1].texture_view == 0x7002U);
         progpu_native_external_texture_release(lease);
     }
 }
@@ -802,6 +903,7 @@ void test_upgraded_rhi_video_imports() {
 int main() {
     test_all_seven_handle_kinds_and_refcounting();
     test_image_effect_yuv_pq_and_orientation_math();
+    test_os_handles_without_hooks_return_unsupported();
     test_fence_lifecycle_and_retirement_polling();
     test_invalid_descriptors_fail_closed();
     test_upgraded_rhi_video_imports();

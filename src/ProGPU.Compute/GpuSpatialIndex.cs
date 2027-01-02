@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
 using ProGPU.Backend;
+using Silk.NET.Core.Native;
 using Silk.NET.WebGPU;
 
 namespace ProGPU.Compute;
@@ -16,6 +17,7 @@ public static class GpuSpatialIndexShaderSource
 {
     public const string ComputeMortonEntryPoint = "cs_compute_morton";
     public const string RefitBvhLeavesEntryPoint = "cs_refit_bvh_leaves";
+    public const string RefitBvhInternalLevelEntryPoint = "cs_refit_bvh_internal_level";
     public const string BuildTiledGridCountEntryPoint = "cs_build_tiled_grid_count";
     public const string BuildTiledGridScatterEntryPoint = "cs_build_tiled_grid_scatter";
     public const string QueryPointBatchEntryPoint = "cs_query_point_batch";
@@ -340,6 +342,91 @@ public sealed class GpuSpatialIndex : IDisposable
     private const int QuadraticSubdivisions = 16;
     private const int ArcSubdivisions = 24;
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct GpuSpatialIndexParams
+    {
+        public float SceneMinX;
+        public float SceneMinY;
+        public float SceneMaxX;
+        public float SceneMaxY;
+        public uint EntityCount;
+        public uint BvhNodeCount;
+        public uint GroupCount;
+        public uint SegmentCount;
+        public uint GridWidth;
+        public uint GridHeight;
+        public uint MaxCellsPerEntity;
+        public uint RootBvhNode;
+        public uint PointQueryCount;
+        public uint RadiusQueryCount;
+        public uint EntitySpanCount;
+        public uint Flags;
+        public float InvCamRow0X;
+        public float InvCamRow0Y;
+        public float InvCamRow0Z;
+        public float InvCamRow0W;
+        public float InvCamRow1X;
+        public float InvCamRow1Y;
+        public float InvCamRow1Z;
+        public float InvCamRow1W;
+        public uint GridOffsetsBase;
+        public uint GridEntriesBase;
+        public uint GridOffsetsLen;
+        public uint GridEntriesLen;
+        public uint RefitStart;
+        public uint RefitCount;
+        public uint RefitUseMap;
+        public uint RefitPad;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct GpuSpatialPointQuery
+    {
+        public float X;
+        public float Y;
+        public float PickTolerance;
+        public uint FilterMask;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct GpuSpatialRadiusQuery
+    {
+        public float X;
+        public float Y;
+        public float Radius;
+        public uint FilterMask;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct GpuSpatialMarqueeQuery
+    {
+        public float MinX;
+        public float MinY;
+        public float MaxX;
+        public float MaxY;
+        public uint Mode;
+        public uint Shape;
+        public uint FilterMask;
+        public uint Reserved;
+        public float InvCamRow0X;
+        public float InvCamRow0Y;
+        public float InvCamRow0Z;
+        public float InvCamRow0W;
+        public float InvCamRow1X;
+        public float InvCamRow1Y;
+        public float InvCamRow1Z;
+        public float InvCamRow1W;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct GpuMarqueeOutputHeader
+    {
+        public uint TotalMatches;
+        public uint OverflowCount;
+        public uint Capacity;
+        public uint Reserved;
+    }
+
     private readonly ReaderWriterLockSlim _lock = new(LockRecursionPolicy.NoRecursion);
     private readonly WgpuContext? _context;
     private readonly int _maxGridDimension;
@@ -359,12 +446,16 @@ public sealed class GpuSpatialIndex : IDisposable
     private uint[] _gridCellOffsets = Array.Empty<uint>();
     private uint[] _gridCellEntries = Array.Empty<uint>();
     private int _gridOverflowCount;
+    private Vector2 _gridMin;
+    private Vector2 _gridMax;
 
     private Vector2 _sceneMin;
     private Vector2 _sceneMax;
     private long _blasGeneration;
     private long _tlasGeneration;
     private bool _hasBuiltBlas;
+    private bool _topologyDirty = true;
+    private bool _boundsDirty;
     private bool _disposed;
 
     // Optional GPU-resident persistent storage buffers (populated when WgpuContext is supplied).
@@ -376,6 +467,35 @@ public sealed class GpuSpatialIndex : IDisposable
     private GpuBuffer? _groupsBuffer;
     private GpuBuffer? _gridOffsetsBuffer;
     private GpuBuffer? _gridEntriesBuffer;
+
+    // Private compute pipeline & dispatch scratch resources (grow-only, reused across queries).
+    private GpuBuffer? _packedIndicesBuffer;
+    private GpuBuffer? _paramsBuffer;
+    private GpuBuffer? _refitLevelNodesBuffer;
+    private GpuBuffer? _pointQueriesBuffer;
+    private GpuBuffer? _pointResultsBuffer;
+    private GpuBuffer? _marqueeQueryBuffer;
+    private GpuBuffer? _marqueeOutputBuffer;
+    private GpuBuffer? _radiusQueriesBuffer;
+    private GpuBuffer? _radiusResultsBuffer;
+
+    private nint _shaderModule;
+    private nint _group0Layout;
+    private nint _pointG1Layout;
+    private nint _marqueeG1Layout;
+    private nint _radiusG1Layout;
+    private nint _refitG1Layout;
+    private nint _pointPipelineLayout;
+    private nint _marqueePipelineLayout;
+    private nint _radiusPipelineLayout;
+    private nint _refitPipelineLayout;
+    private nint _pointPipeline;
+    private nint _pointGridPipeline;
+    private nint _marqueePipeline;
+    private nint _radiusPipeline;
+    private nint _refitLeavesPipeline;
+    private nint _refitLevelPipeline;
+    private bool _gpuPipelinesReady;
 
     private sealed class GroupRecord
     {
@@ -404,6 +524,10 @@ public sealed class GpuSpatialIndex : IDisposable
         _context = context;
         _maxGridDimension = Math.Clamp(maxGridDimension, 1, 256);
         _maxCellsPerEntity = Math.Max(1, maxCellsPerEntity);
+        if (_context != null && !_context.IsDisposed)
+        {
+            TryInitGpuPipelines();
+        }
     }
 
     public GpuBuffer? EntitiesBuffer => _entitiesBuffer;
@@ -420,31 +544,153 @@ public sealed class GpuSpatialIndex : IDisposable
         ReadOnlySpan<SpatialEntitySpan> spans = default,
         ReadOnlySpan<SpatialSegment> segments = default)
     {
+        // Stage and validate all inputs BEFORE acquiring write lock or mutating any internal state (atomic on error).
+        if (spans.Length > entities.Length)
+        {
+            throw new ArgumentException("Spans length cannot exceed entities length.", nameof(spans));
+        }
+
+        var stagedEntities = entities.Length == 0 ? Array.Empty<SpatialEntity>() : entities.ToArray();
+        for (int i = 0; i < stagedEntities.Length; i++)
+        {
+            ref var e = ref stagedEntities[i];
+            if (!float.IsFinite(e.MinX) || !float.IsFinite(e.MinY) ||
+                !float.IsFinite(e.MaxX) || !float.IsFinite(e.MaxY))
+            {
+                throw new ArgumentException($"Entity {i} contains non-finite bounds.", nameof(entities));
+            }
+            if (e.MinX > e.MaxX) (e.MinX, e.MaxX) = (e.MaxX, e.MinX);
+            if (e.MinY > e.MaxY) (e.MinY, e.MaxY) = (e.MaxY, e.MinY);
+        }
+
+        var stagedSegments = segments.Length == 0 ? Array.Empty<SpatialSegment>() : segments.ToArray();
+        for (int i = 0; i < stagedSegments.Length; i++)
+        {
+            ref readonly var s = ref stagedSegments[i];
+            if (s.SegmentKind > (uint)SpatialSegmentKind.Arc)
+            {
+                throw new ArgumentException($"Segment {i} has unknown segment kind {s.SegmentKind}.", nameof(segments));
+            }
+            if (!float.IsFinite(s.HalfWidth) || s.HalfWidth < 0f)
+            {
+                throw new ArgumentException($"Segment {i} has invalid half-width.", nameof(segments));
+            }
+            if (!float.IsFinite(s.P0X) || !float.IsFinite(s.P0Y) ||
+                !float.IsFinite(s.P1X) || !float.IsFinite(s.P1Y))
+            {
+                throw new ArgumentException($"Segment {i} contains non-finite endpoints.", nameof(segments));
+            }
+            if (s.SegmentKind >= (uint)SpatialSegmentKind.QuadraticBezier &&
+                (!float.IsFinite(s.P2X) || !float.IsFinite(s.P2Y)))
+            {
+                throw new ArgumentException($"Segment {i} contains non-finite curve data.", nameof(segments));
+            }
+            if (s.SegmentKind >= (uint)SpatialSegmentKind.CubicBezier &&
+                (!float.IsFinite(s.P3X) || !float.IsFinite(s.P3Y)))
+            {
+                throw new ArgumentException($"Segment {i} contains non-finite cubic/arc data.", nameof(segments));
+            }
+            if (s.SegmentKind == (uint)SpatialSegmentKind.Arc && (s.P1X < 0f || s.P1Y < 0f))
+            {
+                throw new ArgumentException($"Arc segment {i} has negative radii.", nameof(segments));
+            }
+        }
+
+        var stagedSpans = spans.Length == 0 ? Array.Empty<SpatialEntitySpan>() : spans.ToArray();
+        for (int i = 0; i < stagedSpans.Length; i++)
+        {
+            ref readonly var sp = ref stagedSpans[i];
+            if (!float.IsFinite(sp.StrokeHalfWidth) || sp.StrokeHalfWidth < 0f)
+            {
+                throw new ArgumentException($"Span {i} has invalid stroke half-width.", nameof(spans));
+            }
+            if (sp.SegmentCount > 0)
+            {
+                ulong end = (ulong)sp.FirstSegment + sp.SegmentCount;
+                if (end > (ulong)stagedSegments.Length)
+                {
+                    throw new ArgumentException($"Span {i} segment range [{sp.FirstSegment}..{end}) exceeds segment count {stagedSegments.Length}.", nameof(spans));
+                }
+            }
+        }
+
         _lock.EnterWriteLock();
         try
         {
             ThrowIfDisposed();
-            _entities = entities.Length == 0 ? Array.Empty<SpatialEntity>() : entities.ToArray();
-            for (int i = 0; i < _entities.Length; i++)
+
+            bool sameTopology = _hasBuiltBlas &&
+                                !_topologyDirty &&
+                                _bvhNodes.Length > 0 &&
+                                stagedEntities.Length == _entities.Length &&
+                                stagedEntities.Length > 0;
+            if (sameTopology)
             {
-                ref var e = ref _entities[i];
-                if (!float.IsFinite(e.MinX) || !float.IsFinite(e.MinY) ||
-                    !float.IsFinite(e.MaxX) || !float.IsFinite(e.MaxY))
+                for (int g = 0; g < _groups.Count; g++)
                 {
-                    throw new ArgumentException($"Entity {i} contains non-finite bounds.", nameof(entities));
+                    if (!_groups[g].BlasBuilt)
+                    {
+                        sameTopology = false;
+                        break;
+                    }
                 }
-                if (e.MinX > e.MaxX) (e.MinX, e.MaxX) = (e.MaxX, e.MinX);
-                if (e.MinY > e.MaxY) (e.MinY, e.MaxY) = (e.MaxY, e.MinY);
+            }
+            if (sameTopology)
+            {
+                const uint groupLocalBit = (uint)SpatialEntityFlags.GroupLocal;
+                for (int i = 0; i < stagedEntities.Length; i++)
+                {
+                    if ((stagedEntities[i].KindFlags & groupLocalBit) != (_entities[i].KindFlags & groupLocalBit))
+                    {
+                        sameTopology = false;
+                        break;
+                    }
+                }
             }
 
-            _spans = spans.Length == 0 ? Array.Empty<SpatialEntitySpan>() : spans.ToArray();
-            _segments = segments.Length == 0 ? Array.Empty<SpatialSegment>() : segments.ToArray();
-            _hasBuiltBlas = false;
-            for (int i = 0; i < _groups.Count; i++)
+            // Preserve assigned group indices in staged spans if topology matches.
+            if (sameTopology && stagedSpans.Length > 0)
             {
-                _groups[i].BlasBuilt = false;
-                _groups[i].Instance.BlasRoot = InvalidIndex;
-                _groups[i].Instance.BlasNodeCount = 0;
+                for (int g = 0; g < _groups.Count; g++)
+                {
+                    var grp = _groups[g];
+                    int start = (int)Math.Min(grp.FirstEntity, (uint)stagedEntities.Length);
+                    int end = (int)Math.Min((ulong)grp.FirstEntity + grp.EntityCount, (ulong)stagedEntities.Length);
+                    for (int eidx = start; eidx < end && eidx < stagedSpans.Length; eidx++)
+                    {
+                        stagedSpans[eidx].GroupIndex = (uint)g;
+                    }
+                }
+            }
+
+            _entities = stagedEntities;
+            _spans = stagedSpans;
+            _segments = stagedSegments;
+            _boundsDirty = true;
+
+            if (!sameTopology)
+            {
+                // Clear stale BVH/grid immediately so queries before BuildOrRefit never read stale nodes/cells.
+                _bvhNodes = Array.Empty<SpatialBvhNode>();
+                _sortedEntityIndices = Array.Empty<uint>();
+                _worldEntityIndices = Array.Empty<uint>();
+                _worldBlasRoot = InvalidIndex;
+                ClearTiledGrid();
+                _sceneMin = Vector2.Zero;
+                _sceneMax = Vector2.Zero;
+                _hasBuiltBlas = false;
+                _topologyDirty = true;
+                for (int i = 0; i < _groups.Count; i++)
+                {
+                    _groups[i].BlasBuilt = false;
+                    _groups[i].HasLocalBounds = false;
+                    _groups[i].Instance.BlasRoot = InvalidIndex;
+                    _groups[i].Instance.BlasNodeCount = 0;
+                    _groups[i].Instance.WorldMinX = 0f;
+                    _groups[i].Instance.WorldMinY = 0f;
+                    _groups[i].Instance.WorldMaxX = 0f;
+                    _groups[i].Instance.WorldMaxY = 0f;
+                }
             }
         }
         finally
@@ -482,7 +728,10 @@ public sealed class GpuSpatialIndex : IDisposable
         uint entityCount,
         Matrix3x2 worldTransform)
     {
-        if (!IsFiniteAffine(worldTransform) || !Matrix3x2.Invert(worldTransform, out var invTransform) || !IsFiniteAffine(invTransform))
+        if (!IsFiniteAffine(worldTransform) ||
+            MathF.Abs(AffineDeterminant(worldTransform)) < 1e-12f ||
+            !Matrix3x2.Invert(worldTransform, out var invTransform) ||
+            !IsFiniteAffine(invTransform))
         {
             throw new ArgumentException("Group TLAS transform must be finite and invertible.", nameof(worldTransform));
         }
@@ -516,6 +765,9 @@ public sealed class GpuSpatialIndex : IDisposable
                 {
                     existing.BlasBuilt = false;
                     existing.HasLocalBounds = false;
+                    existing.Instance.BlasRoot = InvalidIndex;
+                    existing.Instance.BlasNodeCount = 0;
+                    _topologyDirty = true;
                 }
                 else if (existing.HasLocalBounds)
                 {
@@ -547,8 +799,61 @@ public sealed class GpuSpatialIndex : IDisposable
                 };
                 ApplyGroupInstanceTransform(record);
                 _groups.Add(record);
+                _topologyDirty = true;
             }
 
+            RecomputeSceneBounds();
+            _tlasGeneration++;
+            SyncGroupGpuBuffer();
+        }
+        finally
+        {
+            _lock.ExitWriteLock();
+        }
+    }
+
+    /// <summary>
+    /// Removes a TLAS group instance by ID so shrinking group lists do not leave ghost groups behind.
+    /// </summary>
+    public bool RemoveGroupTlas(uint groupId)
+    {
+        _lock.EnterWriteLock();
+        try
+        {
+            ThrowIfDisposed();
+            for (int i = 0; i < _groups.Count; i++)
+            {
+                if (_groups[i].GroupId == groupId)
+                {
+                    _groups.RemoveAt(i);
+                    _topologyDirty = true;
+                    RecomputeSceneBounds();
+                    _tlasGeneration++;
+                    SyncGroupGpuBuffer();
+                    return true;
+                }
+            }
+            return false;
+        }
+        finally
+        {
+            _lock.ExitWriteLock();
+        }
+    }
+
+    /// <summary>
+    /// Clears all TLAS group instances from the spatial index.
+    /// </summary>
+    public void ClearGroups()
+    {
+        _lock.EnterWriteLock();
+        try
+        {
+            ThrowIfDisposed();
+            if (_groups.Count == 0) return;
+            _groups.Clear();
+            _topologyDirty = true;
+            RecomputeSceneBounds();
             _tlasGeneration++;
             SyncGroupGpuBuffer();
         }
@@ -574,6 +879,8 @@ public sealed class GpuSpatialIndex : IDisposable
                 _sceneMin = Vector2.Zero;
                 _sceneMax = Vector2.Zero;
                 _hasBuiltBlas = true;
+                _topologyDirty = false;
+                _boundsDirty = false;
                 _blasGeneration++;
                 SyncAllGpuBuffers();
                 return;
@@ -589,13 +896,21 @@ public sealed class GpuSpatialIndex : IDisposable
                 }
             }
 
-            if (refitOnly && _hasBuiltBlas && _bvhNodes.Length > 0 && allGroupsBuilt)
+            if (refitOnly && _hasBuiltBlas && !_topologyDirty && _bvhNodes.Length > 0 && allGroupsBuilt)
             {
-                RefitExistingBvh();
+                bool refitOnGpu = _gpuPipelinesReady &&
+                                  _context != null &&
+                                  !_context.IsDisposed &&
+                                  TryDispatchGpuRefitBvhLocked();
+                if (!refitOnGpu)
+                {
+                    RefitExistingBvh();
+                }
                 RefreshGroupWorldBounds();
                 RecomputeSceneBounds();
                 if (enableTiledGrid) BuildTiledCsrGrid();
                 else ClearTiledGrid();
+                _boundsDirty = false;
                 _blasGeneration++;
                 SyncAllGpuBuffers();
                 return;
@@ -605,6 +920,10 @@ public sealed class GpuSpatialIndex : IDisposable
             var sortedList = new List<uint>(_entities.Length);
 
             var inGroup = new bool[_entities.Length];
+            for (int eidx = 0; eidx < _spans.Length; eidx++)
+            {
+                _spans[eidx].GroupIndex = InvalidIndex;
+            }
             for (int g = 0; g < _groups.Count; g++)
             {
                 var grp = _groups[g];
@@ -662,6 +981,10 @@ public sealed class GpuSpatialIndex : IDisposable
                 else
                 {
                     grp.HasLocalBounds = false;
+                    grp.Instance.WorldMinX = 0f;
+                    grp.Instance.WorldMinY = 0f;
+                    grp.Instance.WorldMaxX = 0f;
+                    grp.Instance.WorldMaxY = 0f;
                 }
             }
 
@@ -671,6 +994,8 @@ public sealed class GpuSpatialIndex : IDisposable
             if (enableTiledGrid) BuildTiledCsrGrid();
             else ClearTiledGrid();
             _hasBuiltBlas = true;
+            _topologyDirty = false;
+            _boundsDirty = false;
             _blasGeneration++;
             SyncAllGpuBuffers();
         }
@@ -688,7 +1013,9 @@ public sealed class GpuSpatialIndex : IDisposable
         Matrix3x2? inverseCamera = null)
     {
         hit = SpatialHitResult.Miss;
-        if (!float.IsFinite(queryPoint.X) || !float.IsFinite(queryPoint.Y) || !float.IsFinite(pickTolerance))
+        if (!float.IsFinite(queryPoint.X) || !float.IsFinite(queryPoint.Y) ||
+            !float.IsFinite(pickTolerance) || pickTolerance < 0f ||
+            !IsValidOptionalInverseCamera(inverseCamera))
         {
             return false;
         }
@@ -697,6 +1024,21 @@ public sealed class GpuSpatialIndex : IDisposable
         try
         {
             ThrowIfDisposed();
+            if (_entities.Length == 0 || (_worldBlasRoot == InvalidIndex && _groups.Count == 0))
+            {
+                return false;
+            }
+            if (CanUseGpuComputeLocked())
+            {
+                Span<Vector2> pts = stackalloc Vector2[1];
+                Span<SpatialHitResult> res = stackalloc SpatialHitResult[1];
+                pts[0] = queryPoint;
+                if (TryDispatchGpuPointBatchLocked(pts, pickTolerance, filterMask, inverseCamera, res))
+                {
+                    hit = res[0];
+                    return hit.IsHit;
+                }
+            }
             hit = QueryPointTopLocked(queryPoint, pickTolerance, filterMask, inverseCamera);
             return hit.IsHit;
         }
@@ -715,7 +1057,9 @@ public sealed class GpuSpatialIndex : IDisposable
     {
         ArgumentNullException.ThrowIfNull(results);
         results.Clear();
-        if (!float.IsFinite(queryPoint.X) || !float.IsFinite(queryPoint.Y) || !float.IsFinite(pickTolerance))
+        if (!float.IsFinite(queryPoint.X) || !float.IsFinite(queryPoint.Y) ||
+            !float.IsFinite(pickTolerance) || pickTolerance < 0f ||
+            !IsValidOptionalInverseCamera(inverseCamera))
         {
             return 0;
         }
@@ -728,7 +1072,7 @@ public sealed class GpuSpatialIndex : IDisposable
             var dummy = SpatialHitResult.Miss;
             if (_worldBlasRoot != InvalidIndex)
             {
-                TraverseBvhPoint(_worldBlasRoot, worldPt, worldTol, filterMask, false, Matrix3x2.Identity, 0, ref dummy, results);
+                TraverseBvhPoint(_worldBlasRoot, worldPt, worldPt, worldTol, worldTol, filterMask, false, Matrix3x2.Identity, 0, ref dummy, results);
             }
             QueryGroupsPoint(worldPt, worldTol, filterMask, ref dummy, results);
             results.Sort(CompareHitsDescending);
@@ -752,10 +1096,31 @@ public sealed class GpuSpatialIndex : IDisposable
             throw new ArgumentException("Results span must be at least as long as queryPoints.", nameof(results));
         }
 
+        bool validParams = float.IsFinite(pickTolerance) &&
+                           pickTolerance >= 0f &&
+                           IsValidOptionalInverseCamera(inverseCamera);
+
         _lock.EnterReadLock();
         try
         {
             ThrowIfDisposed();
+            if (queryPoints.Length == 0) return;
+
+            if (!validParams || _entities.Length == 0 || (_worldBlasRoot == InvalidIndex && _groups.Count == 0))
+            {
+                for (int i = 0; i < queryPoints.Length; i++)
+                {
+                    results[i] = SpatialHitResult.Miss;
+                }
+                return;
+            }
+
+            if (CanUseGpuComputeLocked() &&
+                TryDispatchGpuPointBatchLocked(queryPoints, pickTolerance, filterMask, inverseCamera, results[..queryPoints.Length]))
+            {
+                return;
+            }
+
             for (int i = 0; i < queryPoints.Length; i++)
             {
                 var pt = queryPoints[i];
@@ -782,7 +1147,9 @@ public sealed class GpuSpatialIndex : IDisposable
     {
         ArgumentNullException.ThrowIfNull(results);
         results.Clear();
-        if (!float.IsFinite(min.X) || !float.IsFinite(min.Y) || !float.IsFinite(max.X) || !float.IsFinite(max.Y))
+        if (!float.IsFinite(min.X) || !float.IsFinite(min.Y) ||
+            !float.IsFinite(max.X) || !float.IsFinite(max.Y) ||
+            !IsValidOptionalInverseCamera(inverseCamera))
         {
             return 0;
         }
@@ -791,23 +1158,57 @@ public sealed class GpuSpatialIndex : IDisposable
         try
         {
             ThrowIfDisposed();
+            if (_entities.Length == 0) return 0;
+
             var qmin = Vector2.Min(min, max);
             var qmax = Vector2.Max(min, max);
-            Vector2 rmin, rmax;
-            if (inverseCamera is { } inv && IsFiniteAffine(inv))
+            bool useInvCam = inverseCamera.HasValue;
+            Matrix3x2 invCam = inverseCamera ?? Matrix3x2.Identity;
+            Matrix3x2 fwdCam = Matrix3x2.Identity;
+            if (useInvCam)
             {
-                TransformBounds(inv, qmin, qmax, out rmin, out rmax);
+                if (MathF.Abs(AffineDeterminant(invCam)) < 1e-12f || !Matrix3x2.Invert(invCam, out fwdCam) || !IsFiniteAffine(fwdCam))
+                {
+                    return 0;
+                }
+            }
+
+            if (CanUseGpuComputeLocked() &&
+                TryDispatchGpuMarqueeLocked(qmin, qmax, mode, shape, filterMask, inverseCamera, results, maxResults, out int gpuTotal))
+            {
+                return gpuTotal;
+            }
+
+            bool rotatedCam = useInvCam && (MathF.Abs(invCam.M12) > 1e-6f || MathF.Abs(invCam.M21) > 1e-6f);
+            Vector2 q0, q1, q2, q3;
+            Vector2 rmin, rmax;
+            if (useInvCam)
+            {
+                q0 = Vector2.Transform(qmin, invCam);
+                q1 = Vector2.Transform(new Vector2(qmax.X, qmin.Y), invCam);
+                q2 = Vector2.Transform(qmax, invCam);
+                q3 = Vector2.Transform(new Vector2(qmin.X, qmax.Y), invCam);
+                rmin = Vector2.Min(Vector2.Min(q0, q1), Vector2.Min(q2, q3));
+                rmax = Vector2.Max(Vector2.Max(q0, q1), Vector2.Max(q2, q3));
             }
             else
             {
+                q0 = qmin;
+                q1 = new Vector2(qmax.X, qmin.Y);
+                q2 = qmax;
+                q3 = new Vector2(qmin.X, qmax.Y);
                 rmin = qmin;
                 rmax = qmax;
             }
 
+            var marqueeCtx = new MarqueeQueryContext(
+                qmin, qmax, rmin, rmax, q0, q1, q2, q3,
+                useInvCam, rotatedCam, fwdCam, mode, shape);
+
             var allMatches = new List<SpatialHitResult>();
             if (_worldBlasRoot != InvalidIndex)
             {
-                TraverseBvhMarquee(_worldBlasRoot, rmin, rmax, rmin, rmax, mode, shape, filterMask, false, Matrix3x2.Identity, 0, allMatches);
+                TraverseBvhMarquee(_worldBlasRoot, rmin, rmax, in marqueeCtx, filterMask, false, Matrix3x2.Identity, 0, allMatches);
             }
 
             for (int g = 0; g < _groups.Count; g++)
@@ -830,7 +1231,7 @@ public sealed class GpuSpatialIndex : IDisposable
                     continue;
                 }
                 TransformBounds(grp.InvTransform, rmin, rmax, out var localMin, out var localMax);
-                TraverseBvhMarquee(grp.Instance.BlasRoot, localMin, localMax, rmin, rmax, mode, shape, filterMask, true, grp.WorldTransform, grp.Instance.ZOrder, allMatches);
+                TraverseBvhMarquee(grp.Instance.BlasRoot, localMin, localMax, in marqueeCtx, filterMask, true, grp.WorldTransform, grp.Instance.ZOrder, allMatches);
             }
 
             allMatches.Sort(CompareHitsDescending);
@@ -860,7 +1261,9 @@ public sealed class GpuSpatialIndex : IDisposable
         Matrix3x2? inverseCamera = null)
     {
         nearestHit = SpatialHitResult.Miss;
-        if (!float.IsFinite(queryPoint.X) || !float.IsFinite(queryPoint.Y) || !float.IsFinite(radius) || radius < 0f)
+        if (!float.IsFinite(queryPoint.X) || !float.IsFinite(queryPoint.Y) ||
+            !float.IsFinite(radius) || radius < 0f ||
+            !IsValidOptionalInverseCamera(inverseCamera))
         {
             return false;
         }
@@ -869,13 +1272,23 @@ public sealed class GpuSpatialIndex : IDisposable
         try
         {
             ThrowIfDisposed();
+            if (_entities.Length == 0 || (_worldBlasRoot == InvalidIndex && _groups.Count == 0))
+            {
+                return false;
+            }
+            if (CanUseGpuComputeLocked() &&
+                TryDispatchGpuRadiusSnapLocked(queryPoint, radius, filterMask, inverseCamera, out nearestHit))
+            {
+                return nearestHit.IsHit;
+            }
+
             ResolveQueryPoint(queryPoint, radius, inverseCamera, out var worldPt, out var worldRadius);
             var best = SpatialHitResult.Miss;
             best.Distance = worldRadius;
 
             if (_worldBlasRoot != InvalidIndex)
             {
-                TraverseBvhRadius(_worldBlasRoot, worldPt, worldPt, worldRadius, filterMask, false, Matrix3x2.Identity, ref best);
+                TraverseBvhRadius(_worldBlasRoot, worldPt, worldPt, worldRadius, filterMask, false, Matrix3x2.Identity, 0, ref best);
             }
 
             for (int g = 0; g < _groups.Count; g++)
@@ -899,7 +1312,7 @@ public sealed class GpuSpatialIndex : IDisposable
                 }
                 var localPt = Vector2.Transform(worldPt, grp.InvTransform);
                 float localRadius = best.Distance * AffineMaxScale(grp.InvTransform);
-                TraverseBvhRadius(grp.Instance.BlasRoot, localPt, worldPt, localRadius, filterMask, true, grp.WorldTransform, ref best);
+                TraverseBvhRadius(grp.Instance.BlasRoot, localPt, worldPt, localRadius, filterMask, true, grp.WorldTransform, grp.Instance.ZOrder, ref best);
             }
 
             if (!best.IsHit)
@@ -933,7 +1346,7 @@ public sealed class GpuSpatialIndex : IDisposable
                 _gridOverflowCount,
                 _blasGeneration,
                 _tlasGeneration,
-                _context != null && !_context.IsDisposed,
+                _gpuPipelinesReady && _context != null && !_context.IsDisposed,
                 _sceneMin,
                 _sceneMax);
         }
@@ -945,18 +1358,21 @@ public sealed class GpuSpatialIndex : IDisposable
 
     public void Dispose()
     {
+        // Do NOT dispose _lock here: concurrent callers blocked in EnterReadLock/EnterWriteLock
+        // would observe ObjectDisposedException from ReaderWriterLockSlim itself rather than
+        // our clean ThrowIfDisposed() check.
         _lock.EnterWriteLock();
         try
         {
             if (_disposed) return;
             _disposed = true;
             ReleaseGpuBuffers();
+            ReleaseGpuPipelines();
         }
         finally
         {
             _lock.ExitWriteLock();
         }
-        _lock.Dispose();
     }
 
     private void ThrowIfDisposed()
@@ -965,6 +1381,298 @@ public sealed class GpuSpatialIndex : IDisposable
         {
             throw new ObjectDisposedException(nameof(GpuSpatialIndex));
         }
+    }
+
+    private bool CanUseGpuComputeLocked() =>
+        _gpuPipelinesReady &&
+        _context != null &&
+        !_context.IsDisposed &&
+        !_boundsDirty &&
+        !_topologyDirty;
+
+    private unsafe void TryInitGpuPipelines()
+    {
+        if (_context == null || _context.IsDisposed) return;
+        lock (_context.RenderLock)
+        {
+            if (_context.IsDisposed || _context.Device == null) return;
+            try
+            {
+                var api = _context.Api;
+                var device = _context.Device;
+
+                // 1. Compile WGSL compute shader module.
+                nint sourcePtr = SilkMarshal.StringToPtr(GpuSpatialIndexShaderSource.Source);
+                nint labelPtr = SilkMarshal.StringToPtr("ProGPU.SpatialIndex");
+                ShaderModule* shader = null;
+                try
+                {
+                    var wgslDesc = new ShaderModuleWGSLDescriptor
+                    {
+                        Chain = new ChainedStruct { SType = SType.ShaderModuleWgslDescriptor },
+                        Code = (byte*)sourcePtr
+                    };
+                    var smDesc = new ShaderModuleDescriptor
+                    {
+                        NextInChain = (ChainedStruct*)&wgslDesc,
+                        Label = (byte*)labelPtr
+                    };
+                    shader = api.DeviceCreateShaderModule(device, &smDesc);
+                }
+                finally
+                {
+                    SilkMarshal.Free(sourcePtr);
+                    SilkMarshal.Free(labelPtr);
+                }
+                if (shader == null)
+                {
+                    ReleaseGpuPipelinesLocked();
+                    return;
+                }
+                _shaderModule = (nint)shader;
+
+                // 2. Group 0 layout: 1 uniform + 6 storage (binding 4 is read_write Storage).
+                var g0Entries = stackalloc BindGroupLayoutEntry[7];
+                g0Entries[0] = new BindGroupLayoutEntry
+                {
+                    Binding = 0,
+                    Visibility = ShaderStage.Compute,
+                    Buffer = new BufferBindingLayout
+                    {
+                        Type = BufferBindingType.Uniform,
+                        HasDynamicOffset = false,
+                        MinBindingSize = (ulong)Unsafe.SizeOf<GpuSpatialIndexParams>()
+                    }
+                };
+                for (uint i = 1; i <= 6; i++)
+                {
+                    g0Entries[i] = new BindGroupLayoutEntry
+                    {
+                        Binding = i,
+                        Visibility = ShaderStage.Compute,
+                        Buffer = new BufferBindingLayout
+                        {
+                            Type = i == 4 ? BufferBindingType.Storage : BufferBindingType.ReadOnlyStorage,
+                            HasDynamicOffset = false,
+                            MinBindingSize = 0
+                        }
+                    };
+                }
+                var g0Desc = new BindGroupLayoutDescriptor { EntryCount = 7, Entries = g0Entries };
+                var g0Layout = api.DeviceCreateBindGroupLayout(device, &g0Desc);
+                _group0Layout = (nint)g0Layout;
+
+                // Point G1: bindings 6 (read), 7 (read_write). Total storage = 6 + 2 = 8.
+                var ptEntries = stackalloc BindGroupLayoutEntry[2];
+                ptEntries[0] = new BindGroupLayoutEntry
+                {
+                    Binding = 6,
+                    Visibility = ShaderStage.Compute,
+                    Buffer = new BufferBindingLayout { Type = BufferBindingType.ReadOnlyStorage }
+                };
+                ptEntries[1] = new BindGroupLayoutEntry
+                {
+                    Binding = 7,
+                    Visibility = ShaderStage.Compute,
+                    Buffer = new BufferBindingLayout { Type = BufferBindingType.Storage }
+                };
+                var ptDesc = new BindGroupLayoutDescriptor { EntryCount = 2, Entries = ptEntries };
+                var ptG1 = api.DeviceCreateBindGroupLayout(device, &ptDesc);
+                _pointG1Layout = (nint)ptG1;
+
+                // Marquee G1: bindings 8 (uniform 64B), 9 (read_write). Total storage = 6 + 1 = 7.
+                var mqEntries = stackalloc BindGroupLayoutEntry[2];
+                mqEntries[0] = new BindGroupLayoutEntry
+                {
+                    Binding = 8,
+                    Visibility = ShaderStage.Compute,
+                    Buffer = new BufferBindingLayout
+                    {
+                        Type = BufferBindingType.Uniform,
+                        MinBindingSize = (ulong)Unsafe.SizeOf<GpuSpatialMarqueeQuery>()
+                    }
+                };
+                mqEntries[1] = new BindGroupLayoutEntry
+                {
+                    Binding = 9,
+                    Visibility = ShaderStage.Compute,
+                    Buffer = new BufferBindingLayout { Type = BufferBindingType.Storage }
+                };
+                var mqDesc = new BindGroupLayoutDescriptor { EntryCount = 2, Entries = mqEntries };
+                var mqG1 = api.DeviceCreateBindGroupLayout(device, &mqDesc);
+                _marqueeG1Layout = (nint)mqG1;
+
+                // Radius G1: bindings 10 (read), 11 (read_write). Total storage = 6 + 2 = 8.
+                var rdEntries = stackalloc BindGroupLayoutEntry[2];
+                rdEntries[0] = new BindGroupLayoutEntry
+                {
+                    Binding = 10,
+                    Visibility = ShaderStage.Compute,
+                    Buffer = new BufferBindingLayout { Type = BufferBindingType.ReadOnlyStorage }
+                };
+                rdEntries[1] = new BindGroupLayoutEntry
+                {
+                    Binding = 11,
+                    Visibility = ShaderStage.Compute,
+                    Buffer = new BufferBindingLayout { Type = BufferBindingType.Storage }
+                };
+                var rdDesc = new BindGroupLayoutDescriptor { EntryCount = 2, Entries = rdEntries };
+                var rdG1 = api.DeviceCreateBindGroupLayout(device, &rdDesc);
+                _radiusG1Layout = (nint)rdG1;
+
+                // Refit G1: binding 1 (read). Total storage = 6 + 1 = 7.
+                var rfEntry = new BindGroupLayoutEntry
+                {
+                    Binding = 1,
+                    Visibility = ShaderStage.Compute,
+                    Buffer = new BufferBindingLayout { Type = BufferBindingType.ReadOnlyStorage }
+                };
+                var rfDesc = new BindGroupLayoutDescriptor { EntryCount = 1, Entries = &rfEntry };
+                var rfG1 = api.DeviceCreateBindGroupLayout(device, &rfDesc);
+                _refitG1Layout = (nint)rfG1;
+
+                if (g0Layout == null || ptG1 == null || mqG1 == null || rdG1 == null || rfG1 == null)
+                {
+                    ReleaseGpuPipelinesLocked();
+                    return;
+                }
+
+                // 3. Pipeline layouts.
+                var ptPl = CreateTwoGroupPipelineLayout(api, device, g0Layout, ptG1);
+                var mqPl = CreateTwoGroupPipelineLayout(api, device, g0Layout, mqG1);
+                var rdPl = CreateTwoGroupPipelineLayout(api, device, g0Layout, rdG1);
+                var rfPl = CreateTwoGroupPipelineLayout(api, device, g0Layout, rfG1);
+                _pointPipelineLayout = (nint)ptPl;
+                _marqueePipelineLayout = (nint)mqPl;
+                _radiusPipelineLayout = (nint)rdPl;
+                _refitPipelineLayout = (nint)rfPl;
+                if (ptPl == null || mqPl == null || rdPl == null || rfPl == null)
+                {
+                    ReleaseGpuPipelinesLocked();
+                    return;
+                }
+
+                // 4. Compute pipelines.
+                var ptPipe = CreateComputePipeline(api, device, shader, ptPl, GpuSpatialIndexShaderSource.QueryPointBatchEntryPoint);
+                var ptGridPipe = CreateComputePipeline(api, device, shader, ptPl, GpuSpatialIndexShaderSource.QueryPointGridBatchEntryPoint);
+                var mqPipe = CreateComputePipeline(api, device, shader, mqPl, GpuSpatialIndexShaderSource.QueryMarqueeEntryPoint);
+                var rdPipe = CreateComputePipeline(api, device, shader, rdPl, GpuSpatialIndexShaderSource.QueryRadiusSnapEntryPoint);
+                var rfLeavesPipe = CreateComputePipeline(api, device, shader, rfPl, GpuSpatialIndexShaderSource.RefitBvhLeavesEntryPoint);
+                var rfLevelPipe = CreateComputePipeline(api, device, shader, rfPl, GpuSpatialIndexShaderSource.RefitBvhInternalLevelEntryPoint);
+
+                _pointPipeline = (nint)ptPipe;
+                _pointGridPipeline = (nint)ptGridPipe;
+                _marqueePipeline = (nint)mqPipe;
+                _radiusPipeline = (nint)rdPipe;
+                _refitLeavesPipeline = (nint)rfLeavesPipe;
+                _refitLevelPipeline = (nint)rfLevelPipe;
+
+                if (ptPipe == null || ptGridPipe == null || mqPipe == null ||
+                    rdPipe == null || rfLeavesPipe == null || rfLevelPipe == null)
+                {
+                    ReleaseGpuPipelinesLocked();
+                    return;
+                }
+
+                _gpuPipelinesReady = true;
+            }
+            catch
+            {
+                ReleaseGpuPipelinesLocked();
+            }
+        }
+    }
+
+    private static unsafe PipelineLayout* CreateTwoGroupPipelineLayout(
+        IWebGpuApi api,
+        Device* device,
+        BindGroupLayout* g0,
+        BindGroupLayout* g1)
+    {
+        var layouts = stackalloc BindGroupLayout*[2];
+        layouts[0] = g0;
+        layouts[1] = g1;
+        var desc = new PipelineLayoutDescriptor
+        {
+            BindGroupLayoutCount = 2,
+            BindGroupLayouts = layouts
+        };
+        return api.DeviceCreatePipelineLayout(device, &desc);
+    }
+
+    private static unsafe ComputePipeline* CreateComputePipeline(
+        IWebGpuApi api,
+        Device* device,
+        ShaderModule* shader,
+        PipelineLayout* layout,
+        string entryPoint)
+    {
+        nint entryPtr = SilkMarshal.StringToPtr(entryPoint);
+        nint labelPtr = SilkMarshal.StringToPtr($"ProGPU.SpatialIndex.{entryPoint}");
+        try
+        {
+            var desc = new ComputePipelineDescriptor
+            {
+                Label = (byte*)labelPtr,
+                Layout = layout,
+                Compute = new ProgrammableStageDescriptor
+                {
+                    Module = shader,
+                    EntryPoint = (byte*)entryPtr
+                }
+            };
+            return api.DeviceCreateComputePipeline(device, &desc);
+        }
+        finally
+        {
+            SilkMarshal.Free(entryPtr);
+            SilkMarshal.Free(labelPtr);
+        }
+    }
+
+    private void ReleaseGpuPipelines()
+    {
+        if (_context == null)
+        {
+            _gpuPipelinesReady = false;
+            return;
+        }
+        lock (_context.RenderLock)
+        {
+            ReleaseGpuPipelinesLocked();
+        }
+    }
+
+    private unsafe void ReleaseGpuPipelinesLocked()
+    {
+        _gpuPipelinesReady = false;
+        if (_context == null || _context.IsDisposed)
+        {
+            _pointPipeline = _pointGridPipeline = _marqueePipeline = _radiusPipeline = 0;
+            _refitLeavesPipeline = _refitLevelPipeline = 0;
+            _pointPipelineLayout = _marqueePipelineLayout = _radiusPipelineLayout = _refitPipelineLayout = 0;
+            _group0Layout = _pointG1Layout = _marqueeG1Layout = _radiusG1Layout = _refitG1Layout = 0;
+            _shaderModule = 0;
+            return;
+        }
+
+        var api = _context.Api;
+        if (_pointPipeline != 0) { api.ComputePipelineRelease((ComputePipeline*)_pointPipeline); _pointPipeline = 0; }
+        if (_pointGridPipeline != 0) { api.ComputePipelineRelease((ComputePipeline*)_pointGridPipeline); _pointGridPipeline = 0; }
+        if (_marqueePipeline != 0) { api.ComputePipelineRelease((ComputePipeline*)_marqueePipeline); _marqueePipeline = 0; }
+        if (_radiusPipeline != 0) { api.ComputePipelineRelease((ComputePipeline*)_radiusPipeline); _radiusPipeline = 0; }
+        if (_refitLeavesPipeline != 0) { api.ComputePipelineRelease((ComputePipeline*)_refitLeavesPipeline); _refitLeavesPipeline = 0; }
+        if (_refitLevelPipeline != 0) { api.ComputePipelineRelease((ComputePipeline*)_refitLevelPipeline); _refitLevelPipeline = 0; }
+        if (_pointPipelineLayout != 0) { api.PipelineLayoutRelease((PipelineLayout*)_pointPipelineLayout); _pointPipelineLayout = 0; }
+        if (_marqueePipelineLayout != 0) { api.PipelineLayoutRelease((PipelineLayout*)_marqueePipelineLayout); _marqueePipelineLayout = 0; }
+        if (_radiusPipelineLayout != 0) { api.PipelineLayoutRelease((PipelineLayout*)_radiusPipelineLayout); _radiusPipelineLayout = 0; }
+        if (_refitPipelineLayout != 0) { api.PipelineLayoutRelease((PipelineLayout*)_refitPipelineLayout); _refitPipelineLayout = 0; }
+        if (_group0Layout != 0) { api.BindGroupLayoutRelease((BindGroupLayout*)_group0Layout); _group0Layout = 0; }
+        if (_pointG1Layout != 0) { api.BindGroupLayoutRelease((BindGroupLayout*)_pointG1Layout); _pointG1Layout = 0; }
+        if (_marqueeG1Layout != 0) { api.BindGroupLayoutRelease((BindGroupLayout*)_marqueeG1Layout); _marqueeG1Layout = 0; }
+        if (_radiusG1Layout != 0) { api.BindGroupLayoutRelease((BindGroupLayout*)_radiusG1Layout); _radiusG1Layout = 0; }
+        if (_refitG1Layout != 0) { api.BindGroupLayoutRelease((BindGroupLayout*)_refitG1Layout); _refitG1Layout = 0; }
+        if (_shaderModule != 0) { api.ShaderModuleRelease((ShaderModule*)_shaderModule); _shaderModule = 0; }
     }
 
     private void ReleaseGpuBuffers()
@@ -977,22 +1685,68 @@ public sealed class GpuSpatialIndex : IDisposable
         _groupsBuffer?.Dispose(); _groupsBuffer = null;
         _gridOffsetsBuffer?.Dispose(); _gridOffsetsBuffer = null;
         _gridEntriesBuffer?.Dispose(); _gridEntriesBuffer = null;
+        _packedIndicesBuffer?.Dispose(); _packedIndicesBuffer = null;
+        _paramsBuffer?.Dispose(); _paramsBuffer = null;
+        _refitLevelNodesBuffer?.Dispose(); _refitLevelNodesBuffer = null;
+        _pointQueriesBuffer?.Dispose(); _pointQueriesBuffer = null;
+        _pointResultsBuffer?.Dispose(); _pointResultsBuffer = null;
+        _marqueeQueryBuffer?.Dispose(); _marqueeQueryBuffer = null;
+        _marqueeOutputBuffer?.Dispose(); _marqueeOutputBuffer = null;
+        _radiusQueriesBuffer?.Dispose(); _radiusQueriesBuffer = null;
+        _radiusResultsBuffer?.Dispose(); _radiusResultsBuffer = null;
     }
 
     private void SyncAllGpuBuffers()
     {
         if (_context == null || _context.IsDisposed) return;
-        UploadOrReplaceBuffer(ref _entitiesBuffer, _entities, "ProGPU SpatialIndex Entities");
-        UploadOrReplaceBuffer(ref _spansBuffer, _spans, "ProGPU SpatialIndex Spans");
-        UploadOrReplaceBuffer(ref _segmentsBuffer, _segments, "ProGPU SpatialIndex Segments");
-        UploadOrReplaceBuffer(ref _bvhNodesBuffer, _bvhNodes, "ProGPU SpatialIndex BVH Nodes");
-        UploadOrReplaceBuffer(ref _sortedIndicesBuffer, _sortedEntityIndices, "ProGPU SpatialIndex Sorted Indices");
-        UploadOrReplaceBuffer(ref _gridOffsetsBuffer, _gridCellOffsets, "ProGPU SpatialIndex Grid Offsets");
-        UploadOrReplaceBuffer(ref _gridEntriesBuffer, _gridCellEntries, "ProGPU SpatialIndex Grid Entries");
-        SyncGroupGpuBuffer();
+        lock (_context.RenderLock)
+        {
+            if (_context.IsDisposed) return;
+            UploadOrReplaceBuffer(ref _entitiesBuffer, _entities, BufferUsage.Storage | BufferUsage.CopyDst, "ProGPU SpatialIndex Entities");
+            UploadOrReplaceBuffer(ref _spansBuffer, _spans, BufferUsage.Storage | BufferUsage.CopyDst, "ProGPU SpatialIndex Spans");
+            UploadOrReplaceBuffer(ref _segmentsBuffer, _segments, BufferUsage.Storage | BufferUsage.CopyDst, "ProGPU SpatialIndex Segments");
+            UploadOrReplaceBuffer(ref _bvhNodesBuffer, _bvhNodes, BufferUsage.Storage | BufferUsage.CopyDst | BufferUsage.CopySrc, "ProGPU SpatialIndex BVH Nodes");
+            UploadOrReplaceBuffer(ref _sortedIndicesBuffer, _sortedEntityIndices, BufferUsage.Storage | BufferUsage.CopyDst, "ProGPU SpatialIndex Sorted Indices");
+            UploadOrReplaceBuffer(ref _gridOffsetsBuffer, _gridCellOffsets, BufferUsage.Storage | BufferUsage.CopyDst, "ProGPU SpatialIndex Grid Offsets");
+            UploadOrReplaceBuffer(ref _gridEntriesBuffer, _gridCellEntries, BufferUsage.Storage | BufferUsage.CopyDst, "ProGPU SpatialIndex Grid Entries");
+            SyncPackedIndicesGpuBufferLocked();
+            SyncGroupGpuBufferLocked();
+        }
+    }
+
+    private void SyncPackedIndicesGpuBufferLocked()
+    {
+        if (_context == null || _context.IsDisposed) return;
+        int totalLen = _sortedEntityIndices.Length + _gridCellOffsets.Length + _gridCellEntries.Length;
+        uint requiredBytes = Math.Max(16u, (uint)Math.Max(1, totalLen) * sizeof(uint));
+        EnsureBuffer(ref _packedIndicesBuffer, requiredBytes, BufferUsage.Storage | BufferUsage.CopyDst, "ProGPU SpatialIndex Packed Indices");
+        uint offsetBytes = 0;
+        if (_sortedEntityIndices.Length > 0)
+        {
+            _packedIndicesBuffer!.Write(_sortedEntityIndices.AsSpan(), offsetBytes);
+            offsetBytes += (uint)_sortedEntityIndices.Length * sizeof(uint);
+        }
+        if (_gridCellOffsets.Length > 0)
+        {
+            _packedIndicesBuffer!.Write(_gridCellOffsets.AsSpan(), offsetBytes);
+            offsetBytes += (uint)_gridCellOffsets.Length * sizeof(uint);
+        }
+        if (_gridCellEntries.Length > 0)
+        {
+            _packedIndicesBuffer!.Write(_gridCellEntries.AsSpan(), offsetBytes);
+        }
     }
 
     private void SyncGroupGpuBuffer()
+    {
+        if (_context == null || _context.IsDisposed) return;
+        lock (_context.RenderLock)
+        {
+            SyncGroupGpuBufferLocked();
+        }
+    }
+
+    private void SyncGroupGpuBufferLocked()
     {
         if (_context == null || _context.IsDisposed) return;
         var instances = new SpatialGroupInstance[_groups.Count];
@@ -1000,22 +1754,566 @@ public sealed class GpuSpatialIndex : IDisposable
         {
             instances[i] = _groups[i].Instance;
         }
-        UploadOrReplaceBuffer(ref _groupsBuffer, instances, "ProGPU SpatialIndex Group TLAS");
+        UploadOrReplaceBuffer(ref _groupsBuffer, instances, BufferUsage.Storage | BufferUsage.CopyDst, "ProGPU SpatialIndex Group TLAS");
     }
 
-    private void UploadOrReplaceBuffer<T>(ref GpuBuffer? buffer, T[] data, string label) where T : unmanaged
+    private void EnsureBuffer(ref GpuBuffer? buffer, uint requiredBytes, BufferUsage usage, string label)
+    {
+        uint aligned = Math.Max(16u, (requiredBytes + 15u) & ~15u);
+        if (buffer == null || buffer.Size < aligned)
+        {
+            buffer?.Dispose();
+            buffer = new GpuBuffer(_context!, aligned, usage, label);
+        }
+    }
+
+    private void UploadOrReplaceBuffer<T>(ref GpuBuffer? buffer, T[] data, BufferUsage usage, string label) where T : unmanaged
     {
         if (_context == null || _context.IsDisposed) return;
         uint stride = (uint)Unsafe.SizeOf<T>();
         uint requiredBytes = Math.Max(16u, (uint)Math.Max(1, data.Length) * stride);
-        if (buffer == null || buffer.Size < requiredBytes)
-        {
-            buffer?.Dispose();
-            buffer = new GpuBuffer(_context, requiredBytes, BufferUsage.Storage | BufferUsage.CopyDst, label);
-        }
+        EnsureBuffer(ref buffer, requiredBytes, usage, label);
         if (data.Length > 0)
         {
-            buffer.Write(data.AsSpan());
+            buffer!.Write(data.AsSpan());
+        }
+    }
+
+    private GpuSpatialIndexParams BuildGpuParams(
+        Vector2 sceneBoundsMin,
+        Vector2 sceneBoundsMax,
+        uint pointQueryCount,
+        uint radiusQueryCount,
+        Matrix3x2? inverseCamera,
+        uint refitStart = 0,
+        uint refitCount = 0,
+        uint refitUseMap = 0)
+    {
+        var inv = inverseCamera ?? Matrix3x2.Identity;
+        uint sortedLen = (uint)_sortedEntityIndices.Length;
+        uint offsetsLen = (uint)_gridCellOffsets.Length;
+        uint entriesLen = (uint)_gridCellEntries.Length;
+        return new GpuSpatialIndexParams
+        {
+            SceneMinX = sceneBoundsMin.X,
+            SceneMinY = sceneBoundsMin.Y,
+            SceneMaxX = sceneBoundsMax.X,
+            SceneMaxY = sceneBoundsMax.Y,
+            EntityCount = (uint)_entities.Length,
+            BvhNodeCount = (uint)_bvhNodes.Length,
+            GroupCount = (uint)_groups.Count,
+            SegmentCount = (uint)_segments.Length,
+            GridWidth = (uint)_gridWidth,
+            GridHeight = (uint)_gridHeight,
+            MaxCellsPerEntity = (uint)_maxCellsPerEntity,
+            RootBvhNode = _worldBlasRoot,
+            PointQueryCount = pointQueryCount,
+            RadiusQueryCount = radiusQueryCount,
+            EntitySpanCount = (uint)_spans.Length,
+            Flags = 0,
+            InvCamRow0X = inv.M11,
+            InvCamRow0Y = inv.M21,
+            InvCamRow0Z = inv.M31,
+            InvCamRow0W = inverseCamera.HasValue ? 1f : 0f,
+            InvCamRow1X = inv.M12,
+            InvCamRow1Y = inv.M22,
+            InvCamRow1Z = inv.M32,
+            InvCamRow1W = 0f,
+            GridOffsetsBase = sortedLen,
+            GridEntriesBase = sortedLen + offsetsLen,
+            GridOffsetsLen = offsetsLen,
+            GridEntriesLen = entriesLen,
+            RefitStart = refitStart,
+            RefitCount = refitCount,
+            RefitUseMap = refitUseMap,
+            RefitPad = 0
+        };
+    }
+
+    private unsafe BindGroup* CreateGroup0BindGroupLocked()
+    {
+        if (_paramsBuffer == null || _entitiesBuffer == null || _spansBuffer == null ||
+            _segmentsBuffer == null || _bvhNodesBuffer == null || _packedIndicesBuffer == null ||
+            _groupsBuffer == null || _group0Layout == 0)
+        {
+            return null;
+        }
+        var entries = stackalloc BindGroupEntry[7];
+        entries[0] = new BindGroupEntry { Binding = 0, Buffer = _paramsBuffer.BufferPtr, Offset = 0, Size = (ulong)Unsafe.SizeOf<GpuSpatialIndexParams>() };
+        entries[1] = new BindGroupEntry { Binding = 1, Buffer = _entitiesBuffer.BufferPtr, Offset = 0, Size = _entitiesBuffer.Size };
+        entries[2] = new BindGroupEntry { Binding = 2, Buffer = _spansBuffer.BufferPtr, Offset = 0, Size = _spansBuffer.Size };
+        entries[3] = new BindGroupEntry { Binding = 3, Buffer = _segmentsBuffer.BufferPtr, Offset = 0, Size = _segmentsBuffer.Size };
+        entries[4] = new BindGroupEntry { Binding = 4, Buffer = _bvhNodesBuffer.BufferPtr, Offset = 0, Size = _bvhNodesBuffer.Size };
+        entries[5] = new BindGroupEntry { Binding = 5, Buffer = _packedIndicesBuffer.BufferPtr, Offset = 0, Size = _packedIndicesBuffer.Size };
+        entries[6] = new BindGroupEntry { Binding = 6, Buffer = _groupsBuffer.BufferPtr, Offset = 0, Size = _groupsBuffer.Size };
+        var desc = new BindGroupDescriptor
+        {
+            Layout = (BindGroupLayout*)_group0Layout,
+            EntryCount = 7,
+            Entries = entries
+        };
+        return _context!.Api.DeviceCreateBindGroup(_context.Device, &desc);
+    }
+
+    private unsafe bool SubmitSingleComputePassLocked(
+        ComputePipeline* pipeline,
+        BindGroup* group0,
+        BindGroup* group1,
+        uint workgroupsX,
+        string label)
+    {
+        var api = _context!.Api;
+        var device = _context.Device;
+        CommandEncoder* encoder = null;
+        CommandBuffer* cmdBuf = null;
+        try
+        {
+            nint encLabel = SilkMarshal.StringToPtr(label);
+            var encDesc = new CommandEncoderDescriptor { Label = (byte*)encLabel };
+            encoder = api.DeviceCreateCommandEncoder(device, &encDesc);
+            SilkMarshal.Free(encLabel);
+            if (encoder == null) return false;
+
+            var passDesc = new ComputePassDescriptor();
+            var pass = api.CommandEncoderBeginComputePass(encoder, &passDesc);
+            api.ComputePassEncoderSetPipeline(pass, pipeline);
+            api.ComputePassEncoderSetBindGroup(pass, 0, group0, 0, null);
+            api.ComputePassEncoderSetBindGroup(pass, 1, group1, 0, null);
+            api.ComputePassEncoderDispatchWorkgroups(pass, workgroupsX, 1, 1);
+            api.ComputePassEncoderEnd(pass);
+            api.ComputePassEncoderRelease(pass);
+
+            nint cbLabel = SilkMarshal.StringToPtr($"{label}.Submit");
+            var cbDesc = new CommandBufferDescriptor { Label = (byte*)cbLabel };
+            cmdBuf = api.CommandEncoderFinish(encoder, &cbDesc);
+            SilkMarshal.Free(cbLabel);
+            if (cmdBuf == null) return false;
+
+            _context.Submit(1, &cmdBuf);
+            return true;
+        }
+        finally
+        {
+            if (cmdBuf != null) api.CommandBufferRelease(cmdBuf);
+            if (encoder != null) api.CommandEncoderRelease(encoder);
+        }
+    }
+
+    private unsafe bool TryDispatchGpuPointBatchLocked(
+        ReadOnlySpan<Vector2> queryPoints,
+        float pickTolerance,
+        uint filterMask,
+        Matrix3x2? inverseCamera,
+        Span<SpatialHitResult> outHits)
+    {
+        if (_context == null || _context.IsDisposed || !_gpuPipelinesReady || queryPoints.Length == 0)
+        {
+            return false;
+        }
+
+        lock (_context.RenderLock)
+        {
+            if (_context.IsDisposed || !_gpuPipelinesReady) return false;
+            if (_entitiesBuffer == null || _bvhNodesBuffer == null || _packedIndicesBuffer == null || _groupsBuffer == null)
+            {
+                return false;
+            }
+
+            BindGroup* g0 = null;
+            BindGroup* g1 = null;
+            try
+            {
+                int n = queryPoints.Length;
+                var gpuQueries = new GpuSpatialPointQuery[n];
+                for (int i = 0; i < n; i++)
+                {
+                    var p = queryPoints[i];
+                    bool finite = float.IsFinite(p.X) && float.IsFinite(p.Y);
+                    gpuQueries[i] = new GpuSpatialPointQuery
+                    {
+                        X = finite ? p.X : 0f,
+                        Y = finite ? p.Y : 0f,
+                        PickTolerance = pickTolerance,
+                        FilterMask = filterMask
+                    };
+                }
+
+                bool useGrid = _gridWidth > 0 && _gridHeight > 0 && _gridCellOffsets.Length > 0;
+                var sceneMin = useGrid ? _gridMin : _sceneMin;
+                var sceneMax = useGrid ? _gridMax : _sceneMax;
+
+                EnsureBuffer(ref _paramsBuffer, (uint)Unsafe.SizeOf<GpuSpatialIndexParams>(), BufferUsage.Uniform | BufferUsage.CopyDst, "ProGPU SpatialIndex Params");
+                _paramsBuffer!.WriteSingle(BuildGpuParams(sceneMin, sceneMax, (uint)n, 0, inverseCamera));
+
+                uint qBytes = (uint)n * (uint)Unsafe.SizeOf<GpuSpatialPointQuery>();
+                uint rBytes = (uint)n * (uint)Unsafe.SizeOf<SpatialHitResult>();
+                EnsureBuffer(ref _pointQueriesBuffer, qBytes, BufferUsage.Storage | BufferUsage.CopyDst, "ProGPU SpatialIndex Point Queries");
+                EnsureBuffer(ref _pointResultsBuffer, rBytes, BufferUsage.Storage | BufferUsage.CopyDst | BufferUsage.CopySrc, "ProGPU SpatialIndex Point Results");
+                _pointQueriesBuffer!.Write(gpuQueries.AsSpan());
+
+                g0 = CreateGroup0BindGroupLocked();
+                if (g0 == null) return false;
+
+                var g1Entries = stackalloc BindGroupEntry[2];
+                g1Entries[0] = new BindGroupEntry { Binding = 6, Buffer = _pointQueriesBuffer.BufferPtr, Offset = 0, Size = _pointQueriesBuffer.Size };
+                g1Entries[1] = new BindGroupEntry { Binding = 7, Buffer = _pointResultsBuffer!.BufferPtr, Offset = 0, Size = _pointResultsBuffer.Size };
+                var g1Desc = new BindGroupDescriptor
+                {
+                    Layout = (BindGroupLayout*)_pointG1Layout,
+                    EntryCount = 2,
+                    Entries = g1Entries
+                };
+                g1 = _context.Api.DeviceCreateBindGroup(_context.Device, &g1Desc);
+                if (g1 == null) return false;
+
+                var pipeline = (ComputePipeline*)(useGrid ? _pointGridPipeline : _pointPipeline);
+                uint groups = ((uint)n + 63u) / 64u;
+                if (!SubmitSingleComputePassLocked(pipeline, g0, g1, groups, "ProGPU.SpatialIndex.Point"))
+                {
+                    return false;
+                }
+
+                _pointResultsBuffer.ReadBytes(MemoryMarshal.AsBytes(outHits[..n]));
+                for (int i = 0; i < n; i++)
+                {
+                    var p = queryPoints[i];
+                    if (!float.IsFinite(p.X) || !float.IsFinite(p.Y))
+                    {
+                        outHits[i] = SpatialHitResult.Miss;
+                    }
+                }
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+            finally
+            {
+                if (g1 != null) _context.Api.BindGroupRelease(g1);
+                if (g0 != null) _context.Api.BindGroupRelease(g0);
+            }
+        }
+    }
+
+    private unsafe bool TryDispatchGpuMarqueeLocked(
+        Vector2 qmin,
+        Vector2 qmax,
+        SpatialMarqueeMode mode,
+        SpatialMarqueeShape shape,
+        uint filterMask,
+        Matrix3x2? inverseCamera,
+        List<SpatialHitResult> results,
+        int maxResults,
+        out int totalCount)
+    {
+        totalCount = 0;
+        if (_context == null || _context.IsDisposed || !_gpuPipelinesReady || _entities.Length == 0)
+        {
+            return false;
+        }
+
+        lock (_context.RenderLock)
+        {
+            if (_context.IsDisposed || !_gpuPipelinesReady) return false;
+            if (_entitiesBuffer == null || _bvhNodesBuffer == null || _packedIndicesBuffer == null || _groupsBuffer == null)
+            {
+                return false;
+            }
+
+            BindGroup* g0 = null;
+            BindGroup* g1 = null;
+            try
+            {
+                int cap = Math.Max(1, _entities.Length);
+                uint headerBytes = (uint)Unsafe.SizeOf<GpuMarqueeOutputHeader>();
+                uint hitBytes = (uint)Unsafe.SizeOf<SpatialHitResult>();
+                uint outBytes = headerBytes + (uint)cap * hitBytes;
+
+                EnsureBuffer(ref _paramsBuffer, (uint)Unsafe.SizeOf<GpuSpatialIndexParams>(), BufferUsage.Uniform | BufferUsage.CopyDst, "ProGPU SpatialIndex Params");
+                EnsureBuffer(ref _marqueeQueryBuffer, (uint)Unsafe.SizeOf<GpuSpatialMarqueeQuery>(), BufferUsage.Uniform | BufferUsage.CopyDst, "ProGPU SpatialIndex Marquee Query");
+                EnsureBuffer(ref _marqueeOutputBuffer, outBytes, BufferUsage.Storage | BufferUsage.CopyDst | BufferUsage.CopySrc, "ProGPU SpatialIndex Marquee Output");
+
+                var inv = inverseCamera ?? Matrix3x2.Identity;
+                _paramsBuffer!.WriteSingle(BuildGpuParams(_sceneMin, _sceneMax, 0, 0, inverseCamera));
+                _marqueeQueryBuffer!.WriteSingle(new GpuSpatialMarqueeQuery
+                {
+                    MinX = qmin.X,
+                    MinY = qmin.Y,
+                    MaxX = qmax.X,
+                    MaxY = qmax.Y,
+                    Mode = (uint)mode,
+                    Shape = (uint)shape,
+                    FilterMask = filterMask,
+                    Reserved = 0,
+                    InvCamRow0X = inv.M11,
+                    InvCamRow0Y = inv.M21,
+                    InvCamRow0Z = inv.M31,
+                    InvCamRow0W = inverseCamera.HasValue ? 1f : 0f,
+                    InvCamRow1X = inv.M12,
+                    InvCamRow1Y = inv.M22,
+                    InvCamRow1Z = inv.M32,
+                    InvCamRow1W = 0f
+                });
+                _marqueeOutputBuffer!.WriteSingle(new GpuMarqueeOutputHeader
+                {
+                    TotalMatches = 0,
+                    OverflowCount = 0,
+                    Capacity = (uint)cap,
+                    Reserved = 0
+                });
+
+                g0 = CreateGroup0BindGroupLocked();
+                if (g0 == null) return false;
+
+                var g1Entries = stackalloc BindGroupEntry[2];
+                g1Entries[0] = new BindGroupEntry { Binding = 8, Buffer = _marqueeQueryBuffer.BufferPtr, Offset = 0, Size = (ulong)Unsafe.SizeOf<GpuSpatialMarqueeQuery>() };
+                g1Entries[1] = new BindGroupEntry { Binding = 9, Buffer = _marqueeOutputBuffer.BufferPtr, Offset = 0, Size = _marqueeOutputBuffer.Size };
+                var g1Desc = new BindGroupDescriptor
+                {
+                    Layout = (BindGroupLayout*)_marqueeG1Layout,
+                    EntryCount = 2,
+                    Entries = g1Entries
+                };
+                g1 = _context.Api.DeviceCreateBindGroup(_context.Device, &g1Desc);
+                if (g1 == null) return false;
+
+                uint groups = ((uint)_entities.Length + 63u) / 64u;
+                if (!SubmitSingleComputePassLocked((ComputePipeline*)_marqueePipeline, g0, g1, groups, "ProGPU.SpatialIndex.Marquee"))
+                {
+                    return false;
+                }
+
+                Span<byte> hdrBytes = stackalloc byte[(int)headerBytes];
+                _marqueeOutputBuffer.ReadBytes(hdrBytes, 0);
+                var header = MemoryMarshal.Read<GpuMarqueeOutputHeader>(hdrBytes);
+                totalCount = (int)header.TotalMatches;
+                int written = (int)Math.Min(header.TotalMatches, (uint)cap);
+                if (written > 0 && maxResults > 0)
+                {
+                    var allHits = new SpatialHitResult[written];
+                    _marqueeOutputBuffer.ReadBytes(MemoryMarshal.AsBytes(allHits.AsSpan()), headerBytes);
+                    Array.Sort(allHits, CompareHitsDescending);
+                    int writeCount = Math.Min(written, maxResults);
+                    if (results.Capacity < writeCount)
+                    {
+                        results.Capacity = writeCount;
+                    }
+                    for (int i = 0; i < writeCount; i++)
+                    {
+                        results.Add(allHits[i]);
+                    }
+                }
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+            finally
+            {
+                if (g1 != null) _context.Api.BindGroupRelease(g1);
+                if (g0 != null) _context.Api.BindGroupRelease(g0);
+            }
+        }
+    }
+
+    private unsafe bool TryDispatchGpuRadiusSnapLocked(
+        Vector2 queryPoint,
+        float radius,
+        uint filterMask,
+        Matrix3x2? inverseCamera,
+        out SpatialHitResult nearestHit)
+    {
+        nearestHit = SpatialHitResult.Miss;
+        if (_context == null || _context.IsDisposed || !_gpuPipelinesReady) return false;
+
+        lock (_context.RenderLock)
+        {
+            if (_context.IsDisposed || !_gpuPipelinesReady) return false;
+            if (_entitiesBuffer == null || _bvhNodesBuffer == null || _packedIndicesBuffer == null || _groupsBuffer == null)
+            {
+                return false;
+            }
+
+            BindGroup* g0 = null;
+            BindGroup* g1 = null;
+            try
+            {
+                EnsureBuffer(ref _paramsBuffer, (uint)Unsafe.SizeOf<GpuSpatialIndexParams>(), BufferUsage.Uniform | BufferUsage.CopyDst, "ProGPU SpatialIndex Params");
+                EnsureBuffer(ref _radiusQueriesBuffer, (uint)Unsafe.SizeOf<GpuSpatialRadiusQuery>(), BufferUsage.Storage | BufferUsage.CopyDst, "ProGPU SpatialIndex Radius Queries");
+                EnsureBuffer(ref _radiusResultsBuffer, (uint)Unsafe.SizeOf<SpatialHitResult>(), BufferUsage.Storage | BufferUsage.CopyDst | BufferUsage.CopySrc, "ProGPU SpatialIndex Radius Results");
+
+                _paramsBuffer!.WriteSingle(BuildGpuParams(_sceneMin, _sceneMax, 0, 1, inverseCamera));
+                _radiusQueriesBuffer!.WriteSingle(new GpuSpatialRadiusQuery
+                {
+                    X = queryPoint.X,
+                    Y = queryPoint.Y,
+                    Radius = radius,
+                    FilterMask = filterMask
+                });
+
+                g0 = CreateGroup0BindGroupLocked();
+                if (g0 == null) return false;
+
+                var g1Entries = stackalloc BindGroupEntry[2];
+                g1Entries[0] = new BindGroupEntry { Binding = 10, Buffer = _radiusQueriesBuffer.BufferPtr, Offset = 0, Size = _radiusQueriesBuffer.Size };
+                g1Entries[1] = new BindGroupEntry { Binding = 11, Buffer = _radiusResultsBuffer!.BufferPtr, Offset = 0, Size = _radiusResultsBuffer.Size };
+                var g1Desc = new BindGroupDescriptor
+                {
+                    Layout = (BindGroupLayout*)_radiusG1Layout,
+                    EntryCount = 2,
+                    Entries = g1Entries
+                };
+                g1 = _context.Api.DeviceCreateBindGroup(_context.Device, &g1Desc);
+                if (g1 == null) return false;
+
+                if (!SubmitSingleComputePassLocked((ComputePipeline*)_radiusPipeline, g0, g1, 1, "ProGPU.SpatialIndex.Radius"))
+                {
+                    return false;
+                }
+
+                Span<SpatialHitResult> res = stackalloc SpatialHitResult[1];
+                _radiusResultsBuffer.ReadBytes(MemoryMarshal.AsBytes(res));
+                nearestHit = res[0].IsHit ? res[0] : SpatialHitResult.Miss;
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+            finally
+            {
+                if (g1 != null) _context.Api.BindGroupRelease(g1);
+                if (g0 != null) _context.Api.BindGroupRelease(g0);
+            }
+        }
+    }
+
+    private unsafe bool TryDispatchGpuRefitBvhLocked()
+    {
+        if (_context == null || _context.IsDisposed || !_gpuPipelinesReady || _bvhNodes.Length == 0)
+        {
+            return false;
+        }
+
+        int totalNodes = _bvhNodes.Length;
+        var depths = new int[totalNodes];
+        var leafNodes = new List<uint>(totalNodes / 2 + 1);
+        int maxInternalDepth = -1;
+
+        for (int i = 0; i < totalNodes; i++)
+        {
+            int d = 0;
+            uint curr = _bvhNodes[i].Parent;
+            while (curr != InvalidIndex && curr < (uint)totalNodes && d < totalNodes)
+            {
+                d++;
+                curr = _bvhNodes[curr].Parent;
+            }
+            depths[i] = d;
+            if ((_bvhNodes[i].Flags & SpatialBvhNode.FlagLeaf) != 0)
+            {
+                leafNodes.Add((uint)i);
+            }
+            else if (d > maxInternalDepth)
+            {
+                maxInternalDepth = d;
+            }
+        }
+
+        if (leafNodes.Count == 0) return false;
+
+        var levelBuckets = maxInternalDepth >= 0 ? new List<uint>[maxInternalDepth + 1] : Array.Empty<List<uint>>();
+        for (int d = 0; d < levelBuckets.Length; d++)
+        {
+            levelBuckets[d] = new List<uint>();
+        }
+        for (int i = 0; i < totalNodes; i++)
+        {
+            if ((_bvhNodes[i].Flags & SpatialBvhNode.FlagLeaf) == 0 && depths[i] < levelBuckets.Length)
+            {
+                levelBuckets[depths[i]].Add((uint)i);
+            }
+        }
+
+        var levelNodes = new List<uint>(totalNodes);
+        uint leafStart = 0;
+        uint leafCount = (uint)leafNodes.Count;
+        levelNodes.AddRange(leafNodes);
+
+        var levelRanges = new List<(uint Start, uint Count)>(levelBuckets.Length);
+        for (int d = levelBuckets.Length - 1; d >= 0; d--)
+        {
+            if (levelBuckets[d].Count > 0)
+            {
+                levelRanges.Add(((uint)levelNodes.Count, (uint)levelBuckets[d].Count));
+                levelNodes.AddRange(levelBuckets[d]);
+            }
+        }
+
+        lock (_context.RenderLock)
+        {
+            if (_context.IsDisposed || !_gpuPipelinesReady) return false;
+            BindGroup* g0 = null;
+            BindGroup* g1 = null;
+            try
+            {
+                UploadOrReplaceBuffer(ref _entitiesBuffer, _entities, BufferUsage.Storage | BufferUsage.CopyDst, "ProGPU SpatialIndex Entities");
+                UploadOrReplaceBuffer(ref _spansBuffer, _spans, BufferUsage.Storage | BufferUsage.CopyDst, "ProGPU SpatialIndex Spans");
+                UploadOrReplaceBuffer(ref _segmentsBuffer, _segments, BufferUsage.Storage | BufferUsage.CopyDst, "ProGPU SpatialIndex Segments");
+                UploadOrReplaceBuffer(ref _bvhNodesBuffer, _bvhNodes, BufferUsage.Storage | BufferUsage.CopyDst | BufferUsage.CopySrc, "ProGPU SpatialIndex BVH Nodes");
+                SyncPackedIndicesGpuBufferLocked();
+                SyncGroupGpuBufferLocked();
+
+                EnsureBuffer(ref _paramsBuffer, (uint)Unsafe.SizeOf<GpuSpatialIndexParams>(), BufferUsage.Uniform | BufferUsage.CopyDst, "ProGPU SpatialIndex Params");
+                var levelArr = levelNodes.ToArray();
+                UploadOrReplaceBuffer(ref _refitLevelNodesBuffer, levelArr, BufferUsage.Storage | BufferUsage.CopyDst, "ProGPU SpatialIndex Refit Nodes");
+
+                g0 = CreateGroup0BindGroupLocked();
+                if (g0 == null) return false;
+
+                var g1Entry = new BindGroupEntry { Binding = 1, Buffer = _refitLevelNodesBuffer!.BufferPtr, Offset = 0, Size = _refitLevelNodesBuffer.Size };
+                var g1Desc = new BindGroupDescriptor
+                {
+                    Layout = (BindGroupLayout*)_refitG1Layout,
+                    EntryCount = 1,
+                    Entries = &g1Entry
+                };
+                g1 = _context.Api.DeviceCreateBindGroup(_context.Device, &g1Desc);
+                if (g1 == null) return false;
+
+                // 1. Refit all leaf AABBs across world + group BLAS trees.
+                _paramsBuffer!.WriteSingle(BuildGpuParams(_sceneMin, _sceneMax, 0, 0, null, leafStart, leafCount, refitUseMap: 1));
+                if (!SubmitSingleComputePassLocked((ComputePipeline*)_refitLeavesPipeline, g0, g1, (leafCount + 63u) / 64u, "ProGPU.SpatialIndex.RefitLeaves"))
+                {
+                    return false;
+                }
+
+                // 2. Refit internal nodes level-by-level bottom-up (zero cross-workgroup races).
+                for (int i = 0; i < levelRanges.Count; i++)
+                {
+                    var (start, count) = levelRanges[i];
+                    _paramsBuffer.WriteSingle(BuildGpuParams(_sceneMin, _sceneMax, 0, 0, null, start, count, refitUseMap: 1));
+                    if (!SubmitSingleComputePassLocked((ComputePipeline*)_refitLevelPipeline, g0, g1, (count + 63u) / 64u, "ProGPU.SpatialIndex.RefitLevel"))
+                    {
+                        return false;
+                    }
+                }
+
+                // 3. Read back refitted BVH nodes to keep CPU/GPU state synchronized.
+                _bvhNodesBuffer!.ReadBytes(MemoryMarshal.AsBytes(_bvhNodes.AsSpan()));
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+            finally
+            {
+                if (g1 != null) _context.Api.BindGroupRelease(g1);
+                if (g0 != null) _context.Api.BindGroupRelease(g0);
+            }
         }
     }
 
@@ -1292,6 +2590,8 @@ public sealed class GpuSpatialIndex : IDisposable
         _gridCellOffsets = Array.Empty<uint>();
         _gridCellEntries = Array.Empty<uint>();
         _gridOverflowCount = 0;
+        _gridMin = Vector2.Zero;
+        _gridMax = Vector2.Zero;
     }
 
     private void BuildTiledCsrGrid()
@@ -1303,9 +2603,25 @@ public sealed class GpuSpatialIndex : IDisposable
             return;
         }
 
+        // Grid owns its own world-BLAS bounds independently of TLAS group transforms.
+        Vector2 gmin, gmax;
+        if (_worldBlasRoot != InvalidIndex && _worldBlasRoot < (uint)_bvhNodes.Length)
+        {
+            ref readonly var rn = ref _bvhNodes[_worldBlasRoot];
+            gmin = new Vector2(rn.MinX, rn.MinY);
+            gmax = new Vector2(rn.MaxX, rn.MaxY);
+        }
+        else
+        {
+            gmin = _sceneMin;
+            gmax = _sceneMax;
+        }
+        _gridMin = gmin;
+        _gridMax = gmax;
+
         float maxDim = _maxGridDimension;
-        float extX = MathF.Max(_sceneMax.X - _sceneMin.X, 1e-6f);
-        float extY = MathF.Max(_sceneMax.Y - _sceneMin.Y, 1e-6f);
+        float extX = MathF.Max(gmax.X - gmin.X, 1e-6f);
+        float extY = MathF.Max(gmax.Y - gmin.Y, 1e-6f);
         float targetCells = Math.Clamp(n / 4f, 1f, maxDim * maxDim);
         float aspect = Math.Clamp(extX / extY, 0.125f, 8f);
         int gw = (int)Math.Clamp(MathF.Round(MathF.Sqrt(targetCells * aspect)), 1f, maxDim);
@@ -1325,10 +2641,10 @@ public sealed class GpuSpatialIndex : IDisposable
             uint eidx = _worldEntityIndices[i];
             ref readonly var e = ref _entities[eidx];
             if ((e.KindFlags & excluded) != 0) continue;
-            int cx0 = ClampCell((e.MinX - _sceneMin.X) * invX, gw);
-            int cy0 = ClampCell((e.MinY - _sceneMin.Y) * invY, gh);
-            int cx1 = ClampCell((e.MaxX - _sceneMin.X) * invX, gw);
-            int cy1 = ClampCell((e.MaxY - _sceneMin.Y) * invY, gh);
+            int cx0 = ClampCell((e.MinX - gmin.X) * invX, gw);
+            int cy0 = ClampCell((e.MinY - gmin.Y) * invY, gh);
+            int cx1 = ClampCell((e.MaxX - gmin.X) * invX, gw);
+            int cy1 = ClampCell((e.MaxY - gmin.Y) * invY, gh);
             long spanCells = (long)(cx1 - cx0 + 1) * (cy1 - cy0 + 1);
             if (spanCells > _maxCellsPerEntity)
             {
@@ -1366,10 +2682,10 @@ public sealed class GpuSpatialIndex : IDisposable
             uint eidx = _worldEntityIndices[i];
             ref readonly var e = ref _entities[eidx];
             if ((e.KindFlags & excluded) != 0) continue;
-            int cx0 = ClampCell((e.MinX - _sceneMin.X) * invX, gw);
-            int cy0 = ClampCell((e.MinY - _sceneMin.Y) * invY, gh);
-            int cx1 = ClampCell((e.MaxX - _sceneMin.X) * invX, gw);
-            int cy1 = ClampCell((e.MaxY - _sceneMin.Y) * invY, gh);
+            int cx0 = ClampCell((e.MinX - gmin.X) * invX, gw);
+            int cy0 = ClampCell((e.MinY - gmin.Y) * invY, gh);
+            int cx1 = ClampCell((e.MaxX - gmin.X) * invX, gw);
+            int cy1 = ClampCell((e.MaxY - gmin.Y) * invY, gh);
             long spanCells = (long)(cx1 - cx0 + 1) * (cy1 - cy0 + 1);
             if (spanCells > _maxCellsPerEntity)
             {
@@ -1404,7 +2720,7 @@ public sealed class GpuSpatialIndex : IDisposable
         }
         else if (_worldBlasRoot != InvalidIndex)
         {
-            TraverseBvhPoint(_worldBlasRoot, worldPt, worldTol, filterMask, false, Matrix3x2.Identity, 0, ref best, null);
+            TraverseBvhPoint(_worldBlasRoot, worldPt, worldPt, worldTol, worldTol, filterMask, false, Matrix3x2.Identity, 0, ref best, null);
         }
 
         QueryGroupsPoint(worldPt, worldTol, filterMask, ref best, null);
@@ -1413,31 +2729,30 @@ public sealed class GpuSpatialIndex : IDisposable
 
     private void QueryPointTiledGrid(Vector2 worldPt, float worldTol, uint filterMask, ref SpatialHitResult best)
     {
-        if (worldPt.X + worldTol < _sceneMin.X || worldPt.X - worldTol > _sceneMax.X ||
-            worldPt.Y + worldTol < _sceneMin.Y || worldPt.Y - worldTol > _sceneMax.Y)
+        if (worldPt.X + worldTol >= _gridMin.X && worldPt.X - worldTol <= _gridMax.X &&
+            worldPt.Y + worldTol >= _gridMin.Y && worldPt.Y - worldTol <= _gridMax.Y)
         {
-            return;
-        }
-        float extX = MathF.Max(_sceneMax.X - _sceneMin.X, 1e-6f);
-        float extY = MathF.Max(_sceneMax.Y - _sceneMin.Y, 1e-6f);
-        float invX = _gridWidth / extX;
-        float invY = _gridHeight / extY;
-        int cx0 = ClampCell((worldPt.X - worldTol - _sceneMin.X) * invX, _gridWidth);
-        int cy0 = ClampCell((worldPt.Y - worldTol - _sceneMin.Y) * invY, _gridHeight);
-        int cx1 = ClampCell((worldPt.X + worldTol - _sceneMin.X) * invX, _gridWidth);
-        int cy1 = ClampCell((worldPt.Y + worldTol - _sceneMin.Y) * invY, _gridHeight);
+            float extX = MathF.Max(_gridMax.X - _gridMin.X, 1e-6f);
+            float extY = MathF.Max(_gridMax.Y - _gridMin.Y, 1e-6f);
+            float invX = _gridWidth / extX;
+            float invY = _gridHeight / extY;
+            int cx0 = ClampCell((worldPt.X - worldTol - _gridMin.X) * invX, _gridWidth);
+            int cy0 = ClampCell((worldPt.Y - worldTol - _gridMin.Y) * invY, _gridHeight);
+            int cx1 = ClampCell((worldPt.X + worldTol - _gridMin.X) * invX, _gridWidth);
+            int cy1 = ClampCell((worldPt.Y + worldTol - _gridMin.Y) * invY, _gridHeight);
 
-        for (int cy = cy0; cy <= cy1; cy++)
-        {
-            int row = cy * _gridWidth;
-            for (int cx = cx0; cx <= cx1; cx++)
+            for (int cy = cy0; cy <= cy1; cy++)
             {
-                int cell = row + cx;
-                uint start = _gridCellOffsets[cell];
-                uint end = _gridCellOffsets[cell + 1];
-                for (uint c = start; c < end; c++)
+                int row = cy * _gridWidth;
+                for (int cx = cx0; cx <= cx1; cx++)
                 {
-                    TestPointEntity(_gridCellEntries[c], worldPt, worldTol, filterMask, false, Matrix3x2.Identity, 0, ref best, null);
+                    int cell = row + cx;
+                    uint start = _gridCellOffsets[cell];
+                    uint end = _gridCellOffsets[cell + 1];
+                    for (uint c = start; c < end; c++)
+                    {
+                        TestPointEntity(_gridCellEntries[c], worldPt, worldPt, worldTol, worldTol, filterMask, false, Matrix3x2.Identity, 0, ref best, null);
+                    }
                 }
             }
         }
@@ -1446,7 +2761,7 @@ public sealed class GpuSpatialIndex : IDisposable
         uint ovEnd = _gridCellOffsets[overflowBucket + 1];
         for (uint c = ovStart; c < ovEnd; c++)
         {
-            TestPointEntity(_gridCellEntries[c], worldPt, worldTol, filterMask, false, Matrix3x2.Identity, 0, ref best, null);
+            TestPointEntity(_gridCellEntries[c], worldPt, worldPt, worldTol, worldTol, filterMask, false, Matrix3x2.Identity, 0, ref best, null);
         }
     }
 
@@ -1475,14 +2790,16 @@ public sealed class GpuSpatialIndex : IDisposable
             }
             var localPt = Vector2.Transform(worldPt, grp.InvTransform);
             float localTol = worldTol * AffineMaxScale(grp.InvTransform);
-            TraverseBvhPoint(grp.Instance.BlasRoot, localPt, localTol, filterMask, true, grp.WorldTransform, grp.Instance.ZOrder, ref best, allHits);
+            TraverseBvhPoint(grp.Instance.BlasRoot, localPt, worldPt, localTol, worldTol, filterMask, true, grp.WorldTransform, grp.Instance.ZOrder, ref best, allHits);
         }
     }
 
     private void TraverseBvhPoint(
         uint root,
         Vector2 localPt,
+        Vector2 worldPt,
         float localTol,
+        float worldTol,
         uint filterMask,
         bool hasGroup,
         Matrix3x2 toWorld,
@@ -1513,7 +2830,7 @@ public sealed class GpuSpatialIndex : IDisposable
                 int end = Math.Min(first + (int)node.RightOrCount, _sortedEntityIndices.Length);
                 for (int slot = first; slot < end; slot++)
                 {
-                    TestPointEntity(_sortedEntityIndices[slot], localPt, localTol, filterMask, hasGroup, toWorld, groupZ, ref best, allHits);
+                    TestPointEntity(_sortedEntityIndices[slot], localPt, worldPt, localTol, worldTol, filterMask, hasGroup, toWorld, groupZ, ref best, allHits);
                 }
             }
             else
@@ -1526,10 +2843,30 @@ public sealed class GpuSpatialIndex : IDisposable
         }
     }
 
+    private static bool WorldToleranceAccepts(
+        Vector2 worldPt,
+        float worldTol,
+        bool hasGroup,
+        Matrix3x2 toWorld,
+        in ClosestPointInfo info)
+    {
+        if (!info.Inside) return false;
+        if (!hasGroup || info.InsideStrict) return true;
+        var worldHit = Vector2.Transform(info.Point, toWorld);
+        float worldDist = Vector2.Distance(worldPt, worldHit);
+        float localDist = MathF.Sqrt(info.DistSq);
+        float boundaryScale = info.StrokeHalfWidth > 0f
+            ? MathF.Max(0f, 1f - info.StrokeHalfWidth / MathF.Max(localDist, 1e-12f))
+            : 1f;
+        return (worldDist * boundaryScale) <= worldTol;
+    }
+
     private void TestPointEntity(
         uint eidx,
         Vector2 localPt,
+        Vector2 worldPt,
         float localTol,
+        float worldTol,
         uint filterMask,
         bool hasGroup,
         Matrix3x2 toWorld,
@@ -1545,8 +2882,8 @@ public sealed class GpuSpatialIndex : IDisposable
         {
             return;
         }
-        var info = EvalEntityClosest(localPt, eidx, in entity, localTol);
-        if (!info.Inside) return;
+        var info = EvalEntityClosest(localPt, eidx, in entity, localTol, preferInside: true, worldPt, worldTol, hasGroup, toWorld);
+        if (!WorldToleranceAccepts(worldPt, worldTol, hasGroup, toWorld, in info)) return;
 
         Vector2 worldHit = info.Point;
         float dist = MathF.Sqrt(info.DistSq);
@@ -1554,8 +2891,7 @@ public sealed class GpuSpatialIndex : IDisposable
         if (hasGroup)
         {
             worldHit = Vector2.Transform(info.Point, toWorld);
-            var worldQ = Vector2.Transform(localPt, toWorld);
-            dist = Vector2.Distance(worldQ, worldHit);
+            dist = Vector2.Distance(worldPt, worldHit);
             effZ = Math.Max(entity.ZOrder, groupZ);
         }
 
@@ -1577,14 +2913,94 @@ public sealed class GpuSpatialIndex : IDisposable
         }
     }
 
+    private readonly struct MarqueeQueryContext
+    {
+        public readonly Vector2 QueryMin;
+        public readonly Vector2 QueryMax;
+        public readonly Vector2 WorldAabbMin;
+        public readonly Vector2 WorldAabbMax;
+        public readonly Vector2 Q0;
+        public readonly Vector2 Q1;
+        public readonly Vector2 Q2;
+        public readonly Vector2 Q3;
+        public readonly bool UseInvCam;
+        public readonly bool RotatedCam;
+        public readonly Matrix3x2 FwdCam;
+        public readonly SpatialMarqueeMode Mode;
+        public readonly SpatialMarqueeShape Shape;
+
+        public MarqueeQueryContext(
+            Vector2 queryMin,
+            Vector2 queryMax,
+            Vector2 worldAabbMin,
+            Vector2 worldAabbMax,
+            Vector2 q0,
+            Vector2 q1,
+            Vector2 q2,
+            Vector2 q3,
+            bool useInvCam,
+            bool rotatedCam,
+            Matrix3x2 fwdCam,
+            SpatialMarqueeMode mode,
+            SpatialMarqueeShape shape)
+        {
+            QueryMin = queryMin;
+            QueryMax = queryMax;
+            WorldAabbMin = worldAabbMin;
+            WorldAabbMax = worldAabbMax;
+            Q0 = q0;
+            Q1 = q1;
+            Q2 = q2;
+            Q3 = q3;
+            UseInvCam = useInvCam;
+            RotatedCam = rotatedCam;
+            FwdCam = fwdCam;
+            Mode = mode;
+            Shape = shape;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool PointInsideRegion(Vector2 worldPt)
+        {
+            if (RotatedCam)
+            {
+                var camPt = Vector2.Transform(worldPt, FwdCam);
+                return Shape == SpatialMarqueeShape.Ellipse
+                    ? PointInEllipse(camPt, QueryMin, QueryMax)
+                    : PointInRect(camPt, QueryMin, QueryMax);
+            }
+            return Shape == SpatialMarqueeShape.Ellipse
+                ? PointInEllipse(worldPt, WorldAabbMin, WorldAabbMax)
+                : PointInRect(worldPt, WorldAabbMin, WorldAabbMax);
+        }
+
+        public bool SegmentCrossesRegion(Vector2 p0, Vector2 p1, float worldHw)
+        {
+            if (RotatedCam)
+            {
+                if (Shape == SpatialMarqueeShape.Ellipse)
+                {
+                    float camPad = worldHw * AffineMaxScale(FwdCam);
+                    return SegmentIntersectsEllipse(
+                        Vector2.Transform(p0, FwdCam),
+                        Vector2.Transform(p1, FwdCam),
+                        QueryMin,
+                        QueryMax,
+                        camPad);
+                }
+                return SegmentDistSqToQuad(p0, p1, Q0, Q1, Q2, Q3, FwdCam, QueryMin, QueryMax) <= worldHw * worldHw;
+            }
+            return Shape == SpatialMarqueeShape.Ellipse
+                ? SegmentIntersectsEllipse(p0, p1, WorldAabbMin, WorldAabbMax, worldHw)
+                : (SegmentDistSqToRect(p0, p1, WorldAabbMin, WorldAabbMax) <= worldHw * worldHw);
+        }
+    }
+
     private void TraverseBvhMarquee(
         uint root,
         Vector2 localMin,
         Vector2 localMax,
-        Vector2 worldMin,
-        Vector2 worldMax,
-        SpatialMarqueeMode mode,
-        SpatialMarqueeShape shape,
+        in MarqueeQueryContext mq,
         uint filterMask,
         bool hasGroup,
         Matrix3x2 toWorld,
@@ -1615,17 +3031,23 @@ public sealed class GpuSpatialIndex : IDisposable
                     ref readonly var entity = ref _entities[eidx];
                     if (!EntityPassesFilter(in entity, filterMask)) continue;
 
-                    var emin = new Vector2(entity.MinX, entity.MinY);
-                    var emax = new Vector2(entity.MaxX, entity.MaxY);
+                    var localEmin = new Vector2(entity.MinX, entity.MinY);
+                    var localEmax = new Vector2(entity.MaxX, entity.MaxY);
+                    Vector2 emin, emax;
                     uint effZ = entity.ZOrder;
                     if (hasGroup)
                     {
-                        TransformBounds(toWorld, emin, emax, out emin, out emax);
+                        TransformBounds(toWorld, localEmin, localEmax, out emin, out emax);
                         effZ = Math.Max(entity.ZOrder, groupZ);
                     }
-                    if (!RectIntersectsRect(worldMin, worldMax, emin, emax)) continue;
+                    else
+                    {
+                        emin = localEmin;
+                        emax = localEmax;
+                    }
+                    if (!RectIntersectsRect(mq.WorldAabbMin, mq.WorldAabbMax, emin, emax)) continue;
 
-                    if (EntityMatchesMarquee(eidx, in entity, emin, emax, hasGroup, toWorld, worldMin, worldMax, mode, shape))
+                    if (EntityMatchesMarquee(eidx, in entity, localEmin, localEmax, emin, emax, hasGroup, toWorld, in mq))
                     {
                         var center = (emin + emax) * 0.5f;
                         matches.Add(new SpatialHitResult
@@ -1658,6 +3080,7 @@ public sealed class GpuSpatialIndex : IDisposable
         uint filterMask,
         bool hasGroup,
         Matrix3x2 toWorld,
+        uint groupZ,
         ref SpatialHitResult best)
     {
         if (root == InvalidIndex || root >= (uint)_bvhNodes.Length) return;
@@ -1689,22 +3112,19 @@ public sealed class GpuSpatialIndex : IDisposable
                     {
                         continue;
                     }
-                    var info = EvalEntityClosest(localPt, eidx, in entity, 0f);
+                    var info = EvalEntityClosest(localPt, eidx, in entity, 0f, preferInside: false, worldPt, 0f, hasGroup, toWorld);
                     Vector2 wh = info.Point;
                     float dist = MathF.Sqrt(info.DistSq);
+                    uint effZ = entity.ZOrder;
                     if (hasGroup)
                     {
                         wh = Vector2.Transform(info.Point, toWorld);
                         dist = Vector2.Distance(worldPt, wh);
+                        effZ = Math.Max(entity.ZOrder, groupZ);
                     }
                     if (dist <= best.Distance)
                     {
-                        bool better = !best.IsHit ||
-                                      dist < best.Distance - 1e-5f ||
-                                      (MathF.Abs(dist - best.Distance) <= 1e-5f &&
-                                       (entity.ZOrder > best.ZOrder ||
-                                        (entity.ZOrder == best.ZOrder && entity.EntityId > best.EntityId)));
-                        if (better)
+                        if (IsBetterRadiusHit(dist, effZ, entity.EntityId, eidx, in best))
                         {
                             best = new SpatialHitResult
                             {
@@ -1712,7 +3132,7 @@ public sealed class GpuSpatialIndex : IDisposable
                                 EntityId = entity.EntityId,
                                 OwnerId = entity.OwnerId,
                                 EntityIndex = eidx,
-                                ZOrder = entity.ZOrder,
+                                ZOrder = effZ,
                                 Distance = dist,
                                 HitX = wh.X,
                                 HitY = wh.Y
@@ -1745,9 +3165,18 @@ public sealed class GpuSpatialIndex : IDisposable
         }
     }
 
-    private readonly record struct ClosestPointInfo(Vector2 Point, float DistSq, bool Inside);
+    private readonly record struct ClosestPointInfo(Vector2 Point, float DistSq, bool Inside, bool InsideStrict, float StrokeHalfWidth);
 
-    private ClosestPointInfo EvalEntityClosest(Vector2 pt, uint entityIdx, in SpatialEntity entity, float pickTolerance)
+    private ClosestPointInfo EvalEntityClosest(
+        Vector2 pt,
+        uint entityIdx,
+        in SpatialEntity entity,
+        float pickTolerance,
+        bool preferInside,
+        Vector2 worldPt,
+        float worldTol,
+        bool hasGroup,
+        Matrix3x2 toWorld)
     {
         var bmin = new Vector2(entity.MinX, entity.MinY);
         var bmax = new Vector2(entity.MaxX, entity.MaxY);
@@ -1759,15 +3188,50 @@ public sealed class GpuSpatialIndex : IDisposable
             int end = Math.Min(first + (int)span.SegmentCount, _segments.Length);
             if (first < end)
             {
-                var best = new ClosestPointInfo(pt, float.MaxValue, false);
+                var best = new ClosestPointInfo(pt, float.MaxValue, false, false, 0f);
+                float bestMetricD2 = float.MaxValue;
                 for (int s = first; s < end; s++)
                 {
                     ref readonly var seg = ref _segments[s];
-                    var info = ClosestPointOnSegment(pt, in seg);
-                    float hw = MathF.Max(span.StrokeHalfWidth, seg.HalfWidth) + pickTolerance;
-                    if (info.DistSq < best.DistSq)
+                    var raw = ClosestPointOnSegment(pt, in seg);
+                    float strokeHw = MathF.Max(span.StrokeHalfWidth, seg.HalfWidth);
+                    float totalHw = strokeHw + pickTolerance;
+                    bool strict = raw.DistSq <= strokeHw * strokeHw;
+                    bool localIn = strict || (raw.DistSq <= totalHw * totalHw);
+                    var info = new ClosestPointInfo(raw.Point, raw.DistSq, localIn, strict, strokeHw);
+                    bool acceptedIn = (preferInside && hasGroup)
+                        ? WorldToleranceAccepts(worldPt, worldTol, true, toWorld, in info)
+                        : localIn;
+                    info = new ClosestPointInfo(raw.Point, raw.DistSq, acceptedIn, strict, strokeHw);
+                    float metricD2 = hasGroup
+                        ? Vector2.DistanceSquared(worldPt, Vector2.Transform(raw.Point, toWorld))
+                        : raw.DistSq;
+
+                    bool isBetter;
+                    if (preferInside)
                     {
-                        best = new ClosestPointInfo(info.Point, info.DistSq, info.DistSq <= hw * hw);
+                        if (strict != best.InsideStrict)
+                        {
+                            isBetter = strict;
+                        }
+                        else if (acceptedIn != best.Inside)
+                        {
+                            isBetter = acceptedIn;
+                        }
+                        else
+                        {
+                            isBetter = metricD2 < bestMetricD2;
+                        }
+                    }
+                    else
+                    {
+                        isBetter = metricD2 < bestMetricD2;
+                    }
+
+                    if (isBetter)
+                    {
+                        best = info;
+                        bestMetricD2 = metricD2;
                     }
                 }
                 return best;
@@ -1777,43 +3241,37 @@ public sealed class GpuSpatialIndex : IDisposable
         var kind = entity.Kind;
         if (kind == SpatialEntityKind.Ellipse)
         {
-            var center = (bmin + bmax) * 0.5f;
-            var radii = Vector2.Max((bmax - bmin) * 0.5f, new Vector2(1e-6f));
-            var norm = (pt - center) / radii;
-            float normLen = norm.Length();
-            if (normLen <= 1f)
-            {
-                return new ClosestPointInfo(pt, 0f, true);
-            }
-            var boundary = center + (norm / normLen) * radii;
-            float d2 = Vector2.DistanceSquared(pt, boundary);
-            return new ClosestPointInfo(boundary, d2, d2 <= pickTolerance * pickTolerance);
+            var info = ClosestPointOnEllipse(pt, bmin, bmax);
+            bool inside = info.InsideStrict || (info.DistSq <= pickTolerance * pickTolerance);
+            return new ClosestPointInfo(info.Point, info.DistSq, inside, info.InsideStrict, 0f);
         }
 
         if (kind == SpatialEntityKind.Point)
         {
             var center = (bmin + bmax) * 0.5f;
             float d2 = Vector2.DistanceSquared(pt, center);
-            float r = MathF.Max(0.5f * MathF.Max(bmax.X - bmin.X, bmax.Y - bmin.Y), pickTolerance);
-            return new ClosestPointInfo(center, d2, d2 <= r * r);
+            float baseR = 0.5f * MathF.Max(bmax.X - bmin.X, bmax.Y - bmin.Y);
+            bool strict = d2 <= baseR * baseR;
+            float r = baseR + pickTolerance;
+            return new ClosestPointInfo(center, d2, strict || (d2 <= r * r), strict, baseR);
         }
 
         var clamped = Vector2.Clamp(pt, bmin, bmax);
         float distSq = Vector2.DistanceSquared(pt, clamped);
-        return new ClosestPointInfo(clamped, distSq, distSq <= pickTolerance * pickTolerance);
+        bool rectStrict = distSq == 0f;
+        return new ClosestPointInfo(clamped, distSq, rectStrict || (distSq <= pickTolerance * pickTolerance), rectStrict, 0f);
     }
 
     private bool EntityMatchesMarquee(
         uint entityIdx,
         in SpatialEntity entity,
+        Vector2 localEmin,
+        Vector2 localEmax,
         Vector2 emin,
         Vector2 emax,
         bool hasToWorld,
         Matrix3x2 toWorld,
-        Vector2 rmin,
-        Vector2 rmax,
-        SpatialMarqueeMode mode,
-        SpatialMarqueeShape shape)
+        in MarqueeQueryContext mq)
     {
         if ((entity.KindFlags & (uint)SpatialEntityFlags.HasSegments) != 0 && entityIdx < (uint)_spans.Length)
         {
@@ -1822,13 +3280,14 @@ public sealed class GpuSpatialIndex : IDisposable
             int end = Math.Min(first + (int)span.SegmentCount, _segments.Length);
             if (first < end)
             {
-                if (mode == SpatialMarqueeMode.Window)
+                float worldScale = hasToWorld ? AffineMaxScale(toWorld) : 1f;
+                if (mq.Mode == SpatialMarqueeMode.Window)
                 {
                     for (int s = first; s < end; s++)
                     {
                         ref readonly var seg = ref _segments[s];
-                        float hw = MathF.Max(span.StrokeHalfWidth, seg.HalfWidth);
-                        if (!SegmentMatchesMarquee(in seg, hw, hasToWorld, toWorld, rmin, rmax, mode, shape))
+                        float hw = MathF.Max(span.StrokeHalfWidth, seg.HalfWidth) * worldScale;
+                        if (!SegmentMatchesMarquee(in seg, hw, hasToWorld, toWorld, in mq))
                         {
                             return false;
                         }
@@ -1838,8 +3297,8 @@ public sealed class GpuSpatialIndex : IDisposable
                 for (int s = first; s < end; s++)
                 {
                     ref readonly var seg = ref _segments[s];
-                    float hw = MathF.Max(span.StrokeHalfWidth, seg.HalfWidth);
-                    if (SegmentMatchesMarquee(in seg, hw, hasToWorld, toWorld, rmin, rmax, mode, shape))
+                    float hw = MathF.Max(span.StrokeHalfWidth, seg.HalfWidth) * worldScale;
+                    if (SegmentMatchesMarquee(in seg, hw, hasToWorld, toWorld, in mq))
                     {
                         return true;
                     }
@@ -1848,38 +3307,70 @@ public sealed class GpuSpatialIndex : IDisposable
             }
         }
 
-        if (mode == SpatialMarqueeMode.Window)
+        Vector2 c0, c1, c2, c3;
+        if (hasToWorld)
         {
-            if (shape == SpatialMarqueeShape.Ellipse)
-            {
-                return PointInEllipse(emin, rmin, rmax) &&
-                       PointInEllipse(new Vector2(emax.X, emin.Y), rmin, rmax) &&
-                       PointInEllipse(emax, rmin, rmax) &&
-                       PointInEllipse(new Vector2(emin.X, emax.Y), rmin, rmax);
-            }
-            return RectContainsRect(rmin, rmax, emin, emax);
+            c0 = Vector2.Transform(localEmin, toWorld);
+            c1 = Vector2.Transform(new Vector2(localEmax.X, localEmin.Y), toWorld);
+            c2 = Vector2.Transform(localEmax, toWorld);
+            c3 = Vector2.Transform(new Vector2(localEmin.X, localEmax.Y), toWorld);
+        }
+        else
+        {
+            c0 = emin;
+            c1 = new Vector2(emax.X, emin.Y);
+            c2 = emax;
+            c3 = new Vector2(emin.X, emax.Y);
         }
 
-        if (shape == SpatialMarqueeShape.Ellipse)
+        if (mq.Mode == SpatialMarqueeMode.Window)
         {
-            return RectIntersectsEllipse(emin, emax, rmin, rmax);
+            if (mq.RotatedCam || mq.Shape == SpatialMarqueeShape.Ellipse || hasToWorld)
+            {
+                return mq.PointInsideRegion(c0) &&
+                       mq.PointInsideRegion(c1) &&
+                       mq.PointInsideRegion(c2) &&
+                       mq.PointInsideRegion(c3);
+            }
+            return RectContainsRect(mq.WorldAabbMin, mq.WorldAabbMax, emin, emax);
         }
-        if (entity.Kind == SpatialEntityKind.Ellipse && !hasToWorld)
+
+        if (mq.RotatedCam)
         {
-            return RectIntersectsEllipse(rmin, rmax, emin, emax);
+            var cc0 = Vector2.Transform(c0, mq.FwdCam);
+            var cc1 = Vector2.Transform(c1, mq.FwdCam);
+            var cc2 = Vector2.Transform(c2, mq.FwdCam);
+            var cc3 = Vector2.Transform(c3, mq.FwdCam);
+            if (mq.Shape == SpatialMarqueeShape.Ellipse)
+            {
+                return QuadIntersectsEllipse(cc0, cc1, cc2, cc3, mq.QueryMin, mq.QueryMax);
+            }
+            return QuadIntersectsRect(cc0, cc1, cc2, cc3, mq.QueryMin, mq.QueryMax);
+        }
+
+        if (mq.Shape == SpatialMarqueeShape.Ellipse)
+        {
+            return hasToWorld
+                ? QuadIntersectsEllipse(c0, c1, c2, c3, mq.WorldAabbMin, mq.WorldAabbMax)
+                : RectIntersectsEllipse(emin, emax, mq.WorldAabbMin, mq.WorldAabbMax);
+        }
+        if (hasToWorld)
+        {
+            return QuadIntersectsRect(c0, c1, c2, c3, mq.WorldAabbMin, mq.WorldAabbMax);
+        }
+        if (entity.Kind == SpatialEntityKind.Ellipse)
+        {
+            return RectIntersectsEllipse(mq.WorldAabbMin, mq.WorldAabbMax, emin, emax);
         }
         return true;
     }
 
     private static bool SegmentMatchesMarquee(
         in SpatialSegment seg,
-        float hw,
+        float worldHw,
         bool hasToWorld,
         Matrix3x2 toWorld,
-        Vector2 rmin,
-        Vector2 rmax,
-        SpatialMarqueeMode mode,
-        SpatialMarqueeShape shape)
+        in MarqueeQueryContext mq)
     {
         Vector2 Xform(Vector2 p) => hasToWorld ? Vector2.Transform(p, toWorld) : p;
         var p0L = new Vector2(seg.P0X, seg.P0Y);
@@ -1889,27 +3380,53 @@ public sealed class GpuSpatialIndex : IDisposable
         {
             var p0 = Xform(p0L);
             var p1 = Xform(p1L);
-            if (mode == SpatialMarqueeMode.Window)
+            if (mq.Mode == SpatialMarqueeMode.Window)
             {
-                return shape == SpatialMarqueeShape.Ellipse
-                    ? (PointInEllipse(p0, rmin, rmax) && PointInEllipse(p1, rmin, rmax))
-                    : (PointInRect(p0, rmin, rmax) && PointInRect(p1, rmin, rmax));
+                return mq.PointInsideRegion(p0) && mq.PointInsideRegion(p1);
             }
-            return shape == SpatialMarqueeShape.Ellipse
-                ? SegmentIntersectsEllipse(p0, p1, rmin, rmax, hw)
-                : (SegmentDistSqToRect(p0, p1, rmin, rmax) <= hw * hw);
+            return mq.SegmentCrossesRegion(p0, p1, worldHw);
+        }
+
+        if (seg.SegmentKind == (uint)SpatialSegmentKind.QuadraticBezier &&
+            mq.Mode == SpatialMarqueeMode.Window &&
+            mq.Shape == SpatialMarqueeShape.Rect)
+        {
+            var p0 = Xform(p0L);
+            var p1 = Xform(p1L);
+            var p2 = Xform(new Vector2(seg.P2X, seg.P2Y));
+            if (mq.RotatedCam)
+            {
+                QuadraticExactBounds(
+                    Vector2.Transform(p0, mq.FwdCam),
+                    Vector2.Transform(p1, mq.FwdCam),
+                    Vector2.Transform(p2, mq.FwdCam),
+                    out var cmin, out var cmax);
+                return RectContainsRect(mq.QueryMin, mq.QueryMax, cmin, cmax);
+            }
+            QuadraticExactBounds(p0, p1, p2, out var qmin, out var qmax);
+            return RectContainsRect(mq.WorldAabbMin, mq.WorldAabbMax, qmin, qmax);
         }
 
         if (seg.SegmentKind == (uint)SpatialSegmentKind.CubicBezier &&
-            mode == SpatialMarqueeMode.Window &&
-            shape == SpatialMarqueeShape.Rect)
+            mq.Mode == SpatialMarqueeMode.Window &&
+            mq.Shape == SpatialMarqueeShape.Rect)
         {
             var p0 = Xform(p0L);
             var p1 = Xform(p1L);
             var p2 = Xform(new Vector2(seg.P2X, seg.P2Y));
             var p3 = Xform(new Vector2(seg.P3X, seg.P3Y));
-            CubicExactBounds(p0, p1, p2, p3, out var cmin, out var cmax);
-            return RectContainsRect(rmin, rmax, cmin, cmax);
+            if (mq.RotatedCam)
+            {
+                CubicExactBounds(
+                    Vector2.Transform(p0, mq.FwdCam),
+                    Vector2.Transform(p1, mq.FwdCam),
+                    Vector2.Transform(p2, mq.FwdCam),
+                    Vector2.Transform(p3, mq.FwdCam),
+                    out var cmin, out var cmax);
+                return RectContainsRect(mq.QueryMin, mq.QueryMax, cmin, cmax);
+            }
+            CubicExactBounds(p0, p1, p2, p3, out var bmin, out var bmax);
+            return RectContainsRect(mq.WorldAabbMin, mq.WorldAabbMax, bmin, bmax);
         }
 
         var p2L = new Vector2(seg.P2X, seg.P2Y);
@@ -1924,15 +3441,13 @@ public sealed class GpuSpatialIndex : IDisposable
         }
 
         var prev = Xform(EvalSegmentLocal(in seg, p0L, p1L, p2L, p3L, 0f));
-        if (mode == SpatialMarqueeMode.Window)
+        if (mq.Mode == SpatialMarqueeMode.Window)
         {
-            bool ok0 = shape == SpatialMarqueeShape.Ellipse ? PointInEllipse(prev, rmin, rmax) : PointInRect(prev, rmin, rmax);
-            if (!ok0) return false;
+            if (!mq.PointInsideRegion(prev)) return false;
             for (int i = 1; i <= BezierSubdivisions; i++)
             {
                 var curr = Xform(EvalSegmentLocal(in seg, p0L, p1L, p2L, p3L, i / (float)BezierSubdivisions));
-                bool ok = shape == SpatialMarqueeShape.Ellipse ? PointInEllipse(curr, rmin, rmax) : PointInRect(curr, rmin, rmax);
-                if (!ok) return false;
+                if (!mq.PointInsideRegion(curr)) return false;
             }
             return true;
         }
@@ -1940,10 +3455,7 @@ public sealed class GpuSpatialIndex : IDisposable
         for (int i = 1; i <= BezierSubdivisions; i++)
         {
             var curr = Xform(EvalSegmentLocal(in seg, p0L, p1L, p2L, p3L, i / (float)BezierSubdivisions));
-            bool hits = shape == SpatialMarqueeShape.Ellipse
-                ? SegmentIntersectsEllipse(prev, curr, rmin, rmax, hw)
-                : (SegmentDistSqToRect(prev, curr, rmin, rmax) <= hw * hw);
-            if (hits) return true;
+            if (mq.SegmentCrossesRegion(prev, curr, worldHw)) return true;
             prev = curr;
         }
         return false;
@@ -1961,7 +3473,7 @@ public sealed class GpuSpatialIndex : IDisposable
         {
             var p2 = new Vector2(seg.P2X, seg.P2Y);
             var prev = p0;
-            var best = new ClosestPointInfo(p0, Vector2.DistanceSquared(pt, p0), false);
+            var best = new ClosestPointInfo(p0, Vector2.DistanceSquared(pt, p0), false, false, 0f);
             for (int i = 1; i <= QuadraticSubdivisions; i++)
             {
                 var curr = EvalQuadratic(p0, p1, p2, i / (float)QuadraticSubdivisions);
@@ -1977,7 +3489,7 @@ public sealed class GpuSpatialIndex : IDisposable
         }
 
         var arcPrev = EvalArc(in seg, 0f);
-        var arcBest = new ClosestPointInfo(arcPrev, Vector2.DistanceSquared(pt, arcPrev), false);
+        var arcBest = new ClosestPointInfo(arcPrev, Vector2.DistanceSquared(pt, arcPrev), false, false, 0f);
         for (int i = 1; i <= ArcSubdivisions; i++)
         {
             var curr = EvalArc(in seg, i / (float)ArcSubdivisions);
@@ -1994,7 +3506,78 @@ public sealed class GpuSpatialIndex : IDisposable
         float lenSq = ab.LengthSquared();
         float t = lenSq > 1e-12f ? Math.Clamp(Vector2.Dot(pt - p0, ab) / lenSq, 0f, 1f) : 0f;
         var proj = p0 + ab * t;
-        return new ClosestPointInfo(proj, Vector2.DistanceSquared(pt, proj), false);
+        return new ClosestPointInfo(proj, Vector2.DistanceSquared(pt, proj), false, false, 0f);
+    }
+
+    // Iterative safeguarded Newton-bisection (Eberly) closest point on an axis-aligned ellipse.
+    private static ClosestPointInfo ClosestPointOnEllipse(Vector2 pt, Vector2 bmin, Vector2 bmax)
+    {
+        var center = (bmin + bmax) * 0.5f;
+        var radii = Vector2.Max((bmax - bmin) * 0.5f, Vector2.Zero);
+        if (radii.X <= 1e-6f || radii.Y <= 1e-6f)
+        {
+            var clamped = Vector2.Clamp(pt, bmin, bmax);
+            float d2 = Vector2.DistanceSquared(pt, clamped);
+            return new ClosestPointInfo(clamped, d2, d2 == 0f, d2 == 0f, 0f);
+        }
+        var delta = pt - center;
+        var norm = delta / radii;
+        if (norm.LengthSquared() <= 1f)
+        {
+            return new ClosestPointInfo(pt, 0f, true, true, 0f);
+        }
+
+        float sx = delta.X >= 0f ? 1f : -1f;
+        float sy = delta.Y >= 0f ? 1f : -1f;
+        bool swapped = radii.Y > radii.X;
+        float e0 = swapped ? radii.Y : radii.X;
+        float e1 = swapped ? radii.X : radii.Y;
+        float y0 = swapped ? MathF.Abs(delta.Y) : MathF.Abs(delta.X);
+        float y1 = swapped ? MathF.Abs(delta.X) : MathF.Abs(delta.Y);
+
+        float x0 = e0;
+        float x1 = 0f;
+        float ratio = e1 / e0;
+        if (ratio < 1e-5f)
+        {
+            x0 = MathF.Min(y0, e0);
+            x1 = 0f;
+        }
+        else if (y1 > 0f)
+        {
+            if (y0 > 0f)
+            {
+                float z0 = y0 / e0;
+                float z1 = y1 / e1;
+                float r = ratio * ratio;
+                float lo = MathF.Max(0f, MathF.Max(z0 - 1f, r * (z1 - 1f)));
+                float hi = MathF.Max(lo, MathF.Sqrt(z0 * z0 + z1 * z1) - 1f);
+                float s = 0.5f * (lo + hi);
+                for (int iter = 0; iter < 12; iter++)
+                {
+                    float a = z0 / (s + 1f);
+                    float b = (r * z1) / (s + r);
+                    float g = a * a + b * b - 1f;
+                    if (MathF.Abs(g) <= 1e-6f) break;
+                    if (g > 0f) lo = s;
+                    else hi = s;
+                    float dg = -2f * ((a * a) / (s + 1f) + (b * b) / (s + r));
+                    float sNewton = s - g / MathF.Min(dg, -1e-12f);
+                    s = (sNewton > lo && sNewton < hi) ? sNewton : 0.5f * (lo + hi);
+                }
+                x0 = (e0 * z0) / (s + 1f);
+                x1 = (e1 * r * z1) / (s + r);
+            }
+            else
+            {
+                x0 = 0f;
+                x1 = e1;
+            }
+        }
+
+        var localClosest = new Vector2((swapped ? x1 : x0) * sx, (swapped ? x0 : x1) * sy);
+        var boundary = center + localClosest;
+        return new ClosestPointInfo(boundary, Vector2.DistanceSquared(pt, boundary), false, false, 0f);
     }
 
     private static ClosestPointInfo ClosestPointOnCubic(Vector2 pt, Vector2 p0, Vector2 p1, Vector2 p2, Vector2 p3)
@@ -2043,7 +3626,7 @@ public sealed class GpuSpatialIndex : IDisposable
                 break;
             }
         }
-        return new ClosestPointInfo(bestPt, bestD2, false);
+        return new ClosestPointInfo(bestPt, bestD2, false, false, 0f);
     }
 
     private static Vector2 EvalQuadratic(Vector2 p0, Vector2 p1, Vector2 p2, float t)
@@ -2076,6 +3659,34 @@ public sealed class GpuSpatialIndex : IDisposable
         return new Vector2(seg.P0X + lx * cr - ly * sr, seg.P0Y + lx * sr + ly * cr);
     }
 
+    private static void QuadraticExactBounds(Vector2 p0, Vector2 p1, Vector2 p2, out Vector2 bmin, out Vector2 bmax)
+    {
+        bmin = Vector2.Min(p0, p2);
+        bmax = Vector2.Max(p0, p2);
+        float dx = p0.X - 2f * p1.X + p2.X;
+        if (MathF.Abs(dx) > 1e-9f)
+        {
+            float tx = (p0.X - p1.X) / dx;
+            if (tx > 0f && tx < 1f)
+            {
+                var pt = EvalQuadratic(p0, p1, p2, tx);
+                bmin = Vector2.Min(bmin, pt);
+                bmax = Vector2.Max(bmax, pt);
+            }
+        }
+        float dy = p0.Y - 2f * p1.Y + p2.Y;
+        if (MathF.Abs(dy) > 1e-9f)
+        {
+            float ty = (p0.Y - p1.Y) / dy;
+            if (ty > 0f && ty < 1f)
+            {
+                var pt = EvalQuadratic(p0, p1, p2, ty);
+                bmin = Vector2.Min(bmin, pt);
+                bmax = Vector2.Max(bmax, pt);
+            }
+        }
+    }
+
     private static void CubicExactBounds(Vector2 p0, Vector2 p1, Vector2 p2, Vector2 p3, out Vector2 bmin, out Vector2 bmax)
     {
         bmin = Vector2.Min(p0, p3);
@@ -2090,17 +3701,14 @@ public sealed class GpuSpatialIndex : IDisposable
         ref Vector2 bmin, ref Vector2 bmax)
     {
         float a = -c0 + 3f * c1 - 3f * c2 + c3;
-        float b = 3f * c0 - 6f * c1 + 3f * c2;
-        float c = -3f * c0 + 3f * c1;
-        float qa = 3f * a;
-        float qb = 2f * b;
-        float qc = c;
+        float b = 2f * (c0 - 2f * c1 + c2);
+        float c = c1 - c0;
 
-        if (MathF.Abs(qa) < 1e-10f)
+        if (MathF.Abs(a) < 1e-9f)
         {
-            if (MathF.Abs(qb) > 1e-10f)
+            if (MathF.Abs(b) > 1e-9f)
             {
-                float t = -qc / qb;
+                float t = -c / b;
                 if (t > 0f && t < 1f)
                 {
                     var pt = EvalCubic(p0, p1, p2, p3, t);
@@ -2111,11 +3719,12 @@ public sealed class GpuSpatialIndex : IDisposable
             return;
         }
 
-        float disc = qb * qb - 4f * qa * qc;
+        float disc = b * b - 4f * a * c;
         if (disc < 0f) return;
         float s = MathF.Sqrt(disc);
-        float t0 = (-qb - s) / (2f * qa);
-        float t1 = (-qb + s) / (2f * qa);
+        float inv = 0.5f / a;
+        float t0 = (-b - s) * inv;
+        float t1 = (-b + s) * inv;
         if (t0 > 0f && t0 < 1f)
         {
             var pt = EvalCubic(p0, p1, p2, p3, t0);
@@ -2128,6 +3737,88 @@ public sealed class GpuSpatialIndex : IDisposable
             bmin = Vector2.Min(bmin, pt);
             bmax = Vector2.Max(bmax, pt);
         }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static float Cross2(Vector2 a, Vector2 b) => a.X * b.Y - a.Y * b.X;
+
+    private static bool PointInTriangle(Vector2 p, Vector2 a, Vector2 b, Vector2 c)
+    {
+        float d0 = Cross2(b - a, p - a);
+        float d1 = Cross2(c - b, p - b);
+        float d2 = Cross2(a - c, p - c);
+        bool hasNeg = d0 < 0f || d1 < 0f || d2 < 0f;
+        bool hasPos = d0 > 0f || d1 > 0f || d2 > 0f;
+        return !(hasNeg && hasPos);
+    }
+
+    private static bool PointInQuad(Vector2 p, Vector2 q0, Vector2 q1, Vector2 q2, Vector2 q3) =>
+        PointInTriangle(p, q0, q1, q2) || PointInTriangle(p, q0, q2, q3);
+
+    private static bool QuadIntersectsRect(Vector2 q0, Vector2 q1, Vector2 q2, Vector2 q3, Vector2 rmin, Vector2 rmax)
+    {
+        if (PointInRect(q0, rmin, rmax) || PointInRect(q1, rmin, rmax) ||
+            PointInRect(q2, rmin, rmax) || PointInRect(q3, rmin, rmax))
+        {
+            return true;
+        }
+        if (PointInQuad(rmin, q0, q1, q2, q3) ||
+            PointInQuad(new Vector2(rmax.X, rmin.Y), q0, q1, q2, q3) ||
+            PointInQuad(rmax, q0, q1, q2, q3) ||
+            PointInQuad(new Vector2(rmin.X, rmax.Y), q0, q1, q2, q3))
+        {
+            return true;
+        }
+        return SegmentIntersectsRect(q0, q1, rmin, rmax) ||
+               SegmentIntersectsRect(q1, q2, rmin, rmax) ||
+               SegmentIntersectsRect(q2, q3, rmin, rmax) ||
+               SegmentIntersectsRect(q3, q0, rmin, rmax);
+    }
+
+    private static bool QuadIntersectsEllipse(Vector2 q0, Vector2 q1, Vector2 q2, Vector2 q3, Vector2 emin, Vector2 emax)
+    {
+        var radii = (emax - emin) * 0.5f;
+        if (radii.X <= 1e-8f || radii.Y <= 1e-8f)
+        {
+            return QuadIntersectsRect(q0, q1, q2, q3, emin, emax);
+        }
+        var center = (emin + emax) * 0.5f;
+        var u0 = (q0 - center) / radii;
+        var u1 = (q1 - center) / radii;
+        var u2 = (q2 - center) / radii;
+        var u3 = (q3 - center) / radii;
+        if (PointInQuad(Vector2.Zero, u0, u1, u2, u3))
+        {
+            return true;
+        }
+        return ClosestPointOnLine(Vector2.Zero, u0, u1).DistSq <= 1f ||
+               ClosestPointOnLine(Vector2.Zero, u1, u2).DistSq <= 1f ||
+               ClosestPointOnLine(Vector2.Zero, u2, u3).DistSq <= 1f ||
+               ClosestPointOnLine(Vector2.Zero, u3, u0).DistSq <= 1f;
+    }
+
+    private static float SegmentDistSqToQuad(
+        Vector2 p0, Vector2 p1,
+        Vector2 q0, Vector2 q1, Vector2 q2, Vector2 q3,
+        Matrix3x2 fwdCam, Vector2 qmin, Vector2 qmax)
+    {
+        if (SegmentIntersectsRect(Vector2.Transform(p0, fwdCam), Vector2.Transform(p1, fwdCam), qmin, qmax))
+        {
+            return 0f;
+        }
+        float best = ClosestPointOnLine(p0, q0, q1).DistSq;
+        best = MathF.Min(best, ClosestPointOnLine(p0, q1, q2).DistSq);
+        best = MathF.Min(best, ClosestPointOnLine(p0, q2, q3).DistSq);
+        best = MathF.Min(best, ClosestPointOnLine(p0, q3, q0).DistSq);
+        best = MathF.Min(best, ClosestPointOnLine(p1, q0, q1).DistSq);
+        best = MathF.Min(best, ClosestPointOnLine(p1, q1, q2).DistSq);
+        best = MathF.Min(best, ClosestPointOnLine(p1, q2, q3).DistSq);
+        best = MathF.Min(best, ClosestPointOnLine(p1, q3, q0).DistSq);
+        best = MathF.Min(best, ClosestPointOnLine(q0, p0, p1).DistSq);
+        best = MathF.Min(best, ClosestPointOnLine(q1, p0, p1).DistSq);
+        best = MathF.Min(best, ClosestPointOnLine(q2, p0, p1).DistSq);
+        best = MathF.Min(best, ClosestPointOnLine(q3, p0, p1).DistSq);
+        return best;
     }
 
     private static bool SegmentIntersectsRect(Vector2 p0, Vector2 p1, Vector2 rmin, Vector2 rmax)
@@ -2190,13 +3881,25 @@ public sealed class GpuSpatialIndex : IDisposable
         return true;
     }
 
+    // Strict total-order comparator matching CompareHitsDescending and WGSL/C++/Rust (no non-transitive epsilon).
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool IsBetterPointHit(in SpatialHitResult cand, in SpatialHitResult best)
     {
         if (!best.IsHit) return true;
         if (cand.ZOrder != best.ZOrder) return cand.ZOrder > best.ZOrder;
-        if (MathF.Abs(cand.Distance - best.Distance) > 1e-5f) return cand.Distance < best.Distance;
-        return cand.EntityId > best.EntityId;
+        if (cand.Distance != best.Distance) return cand.Distance < best.Distance;
+        if (cand.EntityId != best.EntityId) return cand.EntityId > best.EntityId;
+        return cand.EntityIndex > best.EntityIndex;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool IsBetterRadiusHit(float dist, uint zOrder, uint entityId, uint entityIdx, in SpatialHitResult best)
+    {
+        if (!best.IsHit) return true;
+        if (dist != best.Distance) return dist < best.Distance;
+        if (zOrder != best.ZOrder) return zOrder > best.ZOrder;
+        if (entityId != best.EntityId) return entityId > best.EntityId;
+        return entityIdx > best.EntityIndex;
     }
 
     private static int CompareHitsDescending(SpatialHitResult a, SpatialHitResult b)
@@ -2205,7 +3908,9 @@ public sealed class GpuSpatialIndex : IDisposable
         if (z != 0) return z;
         int d = a.Distance.CompareTo(b.Distance);
         if (d != 0) return d;
-        return b.EntityId.CompareTo(a.EntityId);
+        int id = b.EntityId.CompareTo(a.EntityId);
+        if (id != 0) return id;
+        return b.EntityIndex.CompareTo(a.EntityIndex);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -2236,6 +3941,10 @@ public sealed class GpuSpatialIndex : IDisposable
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool IsValidOptionalInverseCamera(Matrix3x2? inverseCamera) =>
+        inverseCamera is not { } inv || IsFiniteAffine(inv);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static void ResolveQueryPoint(
         Vector2 queryPoint,
         float radiusOrTol,
@@ -2263,11 +3972,17 @@ public sealed class GpuSpatialIndex : IDisposable
         float.IsFinite(m.M31) && float.IsFinite(m.M32);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static float AffineDeterminant(Matrix3x2 m) =>
+        m.M11 * m.M22 - m.M12 * m.M21;
+
+    // Exact largest singular value (spectral norm) of the 2x2 linear part of `m`.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static float AffineMaxScale(Matrix3x2 m)
     {
-        float sx = MathF.Sqrt(m.M11 * m.M11 + m.M12 * m.M12);
-        float sy = MathF.Sqrt(m.M21 * m.M21 + m.M22 * m.M22);
-        return MathF.Max(MathF.Max(sx, sy), 1e-6f);
+        float frob2 = m.M11 * m.M11 + m.M12 * m.M12 + m.M21 * m.M21 + m.M22 * m.M22;
+        float det = AffineDeterminant(m);
+        float disc = MathF.Max(0f, frob2 * frob2 - 4f * det * det);
+        return MathF.Max(MathF.Sqrt(MathF.Max(0f, 0.5f * (frob2 + MathF.Sqrt(disc)))), 1e-6f);
     }
 
     private static void TransformBounds(Matrix3x2 m, Vector2 min, Vector2 max, out Vector2 outMin, out Vector2 outMax)

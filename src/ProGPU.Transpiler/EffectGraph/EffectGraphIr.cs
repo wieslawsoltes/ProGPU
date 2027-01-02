@@ -68,7 +68,8 @@ public enum EffectBlendMode
     LighterColor = 22,
     Subtract = 23,
     Division = 24,
-    Dissolve = 25
+    Dissolve = 25,
+    LinearDodge = 26
 }
 
 public enum EffectYuvColorSpace

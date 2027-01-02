@@ -4,6 +4,7 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using netDxf;
 using netDxf.Entities;
+using ProGPU.Backend;
 using ProGPU.Compute;
 using ProGPU.Scene;
 using ProGPU.Vector;
@@ -560,8 +561,20 @@ public static class DxfDocumentRenderer
             var combined = GetOcsMatrix(arc.Normal) * transform;
             var center = new Vector2((float)arc.Center.X, (float)arc.Center.Y);
             float r = (float)arc.Radius;
-            UpdateBounds(center + new Vector2(-r, -r), combined, ref min, ref max, ref hasData);
-            UpdateBounds(center + new Vector2(r, r), combined, ref min, ref max, ref hasData);
+            float startRad = (float)(arc.StartAngle * Math.PI / 180.0);
+            float endRad = (float)(arc.EndAngle * Math.PI / 180.0);
+            float sweepRad = endRad - startRad;
+            if (sweepRad <= 0f) sweepRad += MathF.Tau;
+            AccumulateExactArcBounds(
+                center,
+                new Vector2(r, r),
+                startRad,
+                sweepRad,
+                0f,
+                p => Project2DPoint(p, combined),
+                ref min,
+                ref max,
+                ref hasData);
         }
         else if (entity is Ellipse ellipse)
         {
@@ -569,9 +582,21 @@ public static class DxfDocumentRenderer
             var center = new Vector2((float)ellipse.Center.X, (float)ellipse.Center.Y);
             float rx = (float)ellipse.MajorAxis;
             float ry = (float)ellipse.MinorAxis;
-            float r = Math.Max(rx, ry);
-            UpdateBounds(center + new Vector2(-r, -r), combined, ref min, ref max, ref hasData);
-            UpdateBounds(center + new Vector2(r, r), combined, ref min, ref max, ref hasData);
+            float rotRad = (float)(ellipse.Rotation * Math.PI / 180.0);
+            float startRad = (float)(ellipse.StartAngle * Math.PI / 180.0);
+            float endRad = (float)(ellipse.EndAngle * Math.PI / 180.0);
+            float sweepRad = endRad - startRad;
+            if (sweepRad <= 0f) sweepRad += MathF.Tau;
+            AccumulateExactArcBounds(
+                center,
+                new Vector2(rx, ry),
+                startRad,
+                sweepRad,
+                rotRad,
+                p => Project2DPoint(p, combined),
+                ref min,
+                ref max,
+                ref hasData);
         }
         else if (entity is LwPolyline lwPolyline)
         {
@@ -762,16 +787,17 @@ public static class DxfDocumentRenderer
     /// </summary>
     public static GpuSpatialIndex BuildSpatialIndex(
         DxfDocument doc,
-        DxfRenderContext? context = null,
+        DxfRenderContext? renderContext = null,
         HashSet<string>? activeLayers = null,
         bool projectToContextScreenSpace = false,
-        float defaultStrokeHalfWidth = 0.5f)
+        float defaultStrokeHalfWidth = 0.5f,
+        WgpuContext? context = null)
     {
         ArgumentNullException.ThrowIfNull(doc);
         var state = new SpatialIndexBuilderState(
-            context,
+            renderContext,
             activeLayers,
-            projectToContextScreenSpace && context != null,
+            projectToContextScreenSpace && renderContext != null,
             MathF.Max(0f, defaultStrokeHalfWidth));
 
         bool indexedFromLayout = false;
@@ -796,10 +822,10 @@ public static class DxfDocumentRenderer
             AccumulateFlatCollectionsSpatial(doc, state);
         }
 
-        if (context != null &&
+        if (renderContext != null &&
             (string.IsNullOrEmpty(doc.ActiveLayout) || string.Equals(doc.ActiveLayout, "Model", StringComparison.OrdinalIgnoreCase)))
         {
-            foreach (var solid in context.Cached3dSolids)
+            foreach (var solid in renderContext.Cached3dSolids)
             {
                 if (activeLayers != null && !activeLayers.Contains(solid.Layer)) continue;
                 uint ownerId = state.ResolveLayerId(solid.Layer);
@@ -810,8 +836,8 @@ public static class DxfDocumentRenderer
                 var bmax = new Vector2(float.MinValue, float.MinValue);
                 foreach (var edge in solid.Edges)
                 {
-                    var p1 = state.Project3D(edge.StartPoint, context.CurrentTransform);
-                    var p2 = state.Project3D(edge.EndPoint, context.CurrentTransform);
+                    var p1 = state.Project3D(edge.StartPoint, renderContext.CurrentTransform);
+                    var p2 = state.Project3D(edge.EndPoint, renderContext.CurrentTransform);
                     state.Segments.Add(SpatialSegment.CreateLine(p1, p2, eidx, state.StrokeHalfWidth));
                     bmin = Vector2.Min(bmin, Vector2.Min(p1, p2));
                     bmax = Vector2.Max(bmax, Vector2.Max(p1, p2));
@@ -823,7 +849,7 @@ public static class DxfDocumentRenderer
                 }
             }
 
-            foreach (var mleader in context.CachedMLeaders)
+            foreach (var mleader in renderContext.CachedMLeaders)
             {
                 if (activeLayers != null && !activeLayers.Contains(mleader.Layer)) continue;
                 uint ownerId = state.ResolveLayerId(mleader.Layer);
@@ -836,8 +862,8 @@ public static class DxfDocumentRenderer
                 {
                     for (int i = 0; i < line.Count - 1; i++)
                     {
-                        var p1 = state.Project3D(line[i], context.CurrentTransform);
-                        var p2 = state.Project3D(line[i + 1], context.CurrentTransform);
+                        var p1 = state.Project3D(line[i], renderContext.CurrentTransform);
+                        var p2 = state.Project3D(line[i + 1], renderContext.CurrentTransform);
                         state.Segments.Add(SpatialSegment.CreateLine(p1, p2, eidx, state.StrokeHalfWidth));
                         bmin = Vector2.Min(bmin, Vector2.Min(p1, p2));
                         bmax = Vector2.Max(bmax, Vector2.Max(p1, p2));
@@ -851,7 +877,7 @@ public static class DxfDocumentRenderer
             }
         }
 
-        var index = new GpuSpatialIndex();
+        var index = new GpuSpatialIndex(context);
         index.UploadEntities(
             CollectionsMarshal.AsSpan(state.Entities),
             CollectionsMarshal.AsSpan(state.Spans),
@@ -868,13 +894,14 @@ public static class DxfDocumentRenderer
     public static GpuSpatialIndex AttachSpatialIndex(
         DxfDocument doc,
         DxfStaticBuffer staticBuffer,
-        DxfRenderContext? context = null,
+        DxfRenderContext? renderContext = null,
         HashSet<string>? activeLayers = null,
         bool projectToContextScreenSpace = false,
-        float defaultStrokeHalfWidth = 0.5f)
+        float defaultStrokeHalfWidth = 0.5f,
+        WgpuContext? context = null)
     {
         ArgumentNullException.ThrowIfNull(staticBuffer);
-        var index = BuildSpatialIndex(doc, context, activeLayers, projectToContextScreenSpace, defaultStrokeHalfWidth);
+        var index = BuildSpatialIndex(doc, renderContext, activeLayers, projectToContextScreenSpace, defaultStrokeHalfWidth, context);
         staticBuffer.SetSpatialIndex(index, takeOwnership: true);
         return index;
     }
@@ -885,11 +912,12 @@ public static class DxfDocumentRenderer
     /// </summary>
     public static DxfStaticBuffer BuildStaticSpatialBuffer(
         DxfDocument doc,
-        DxfRenderContext? context = null,
+        DxfRenderContext? renderContext = null,
         HashSet<string>? activeLayers = null,
-        float defaultStrokeHalfWidth = 0.5f)
+        float defaultStrokeHalfWidth = 0.5f,
+        WgpuContext? context = null)
     {
-        var index = BuildSpatialIndex(doc, context, activeLayers, projectToContextScreenSpace: false, defaultStrokeHalfWidth);
+        var index = BuildSpatialIndex(doc, renderContext, activeLayers, projectToContextScreenSpace: false, defaultStrokeHalfWidth, context);
         return DxfStaticBuffer.CreateWithSpatialIndex(index, takeOwnership: true);
     }
 
@@ -1136,37 +1164,59 @@ public static class DxfDocumentRenderer
             uint entityId = state.NextEntityId();
             uint eidx = (uint)state.Entities.Count;
             uint firstSeg = (uint)state.Segments.Count;
-            var bmin = new Vector2(float.MaxValue, float.MaxValue);
-            var bmax = new Vector2(float.MinValue, float.MinValue);
 
-            if (spline.Degree == 3 && count == 4 && !spline.IsClosed)
+            bool hasNonUnitWeights = false;
+            for (int i = 0; i < count; i++)
+            {
+                if (Math.Abs(spline.ControlPoints[i].Weight - 1.0) > 1e-5)
+                {
+                    hasNonUnitWeights = true;
+                    break;
+                }
+            }
+
+            bool isSingleSpanCubicBezier =
+                spline.Degree == 3 &&
+                count == 4 &&
+                !spline.IsClosed &&
+                !hasNonUnitWeights &&
+                IsOpenClampedSingleSpanBezierKnots(spline.Knots, count, spline.Degree);
+
+            if (isSingleSpanCubicBezier)
             {
                 var p0 = state.Project2D(new Vector2((float)spline.ControlPoints[0].Position.X, (float)spline.ControlPoints[0].Position.Y), transform);
                 var p1 = state.Project2D(new Vector2((float)spline.ControlPoints[1].Position.X, (float)spline.ControlPoints[1].Position.Y), transform);
                 var p2 = state.Project2D(new Vector2((float)spline.ControlPoints[2].Position.X, (float)spline.ControlPoints[2].Position.Y), transform);
                 var p3 = state.Project2D(new Vector2((float)spline.ControlPoints[3].Position.X, (float)spline.ControlPoints[3].Position.Y), transform);
                 state.Segments.Add(SpatialSegment.CreateCubicBezier(p0, p1, p2, p3, eidx, state.StrokeHalfWidth));
-                bmin = Vector2.Min(Vector2.Min(p0, p1), Vector2.Min(p2, p3));
-                bmax = Vector2.Max(Vector2.Max(p0, p1), Vector2.Max(p2, p3));
+                var bmin = Vector2.Min(Vector2.Min(p0, p1), Vector2.Min(p2, p3));
+                var bmax = Vector2.Max(Vector2.Max(p0, p1), Vector2.Max(p2, p3));
                 state.AddSegmentEntity(bmin, bmax, entityId, ownerId, SpatialEntityKind.CubicBezier, firstSeg, 1);
             }
             else
             {
-                int segLoop = spline.IsClosed ? count : count - 1;
-                for (int i = 0; i < segLoop; i++)
+                var curvePoints = EvaluateSplineCurvePoints(spline, transform, state);
+                if (curvePoints.Count >= 2)
                 {
-                    var c0 = spline.ControlPoints[i];
-                    var c1 = spline.ControlPoints[(i + 1) % count];
-                    var p0 = state.Project2D(new Vector2((float)c0.Position.X, (float)c0.Position.Y), transform);
-                    var p1 = state.Project2D(new Vector2((float)c1.Position.X, (float)c1.Position.Y), transform);
-                    state.Segments.Add(SpatialSegment.CreateLine(p0, p1, eidx, state.StrokeHalfWidth));
-                    bmin = Vector2.Min(bmin, Vector2.Min(p0, p1));
-                    bmax = Vector2.Max(bmax, Vector2.Max(p0, p1));
-                }
-                uint segCount = (uint)state.Segments.Count - firstSeg;
-                if (segCount > 0)
-                {
-                    state.AddSegmentEntity(bmin, bmax, entityId, ownerId, SpatialEntityKind.Polyline, firstSeg, segCount);
+                    var bmin = curvePoints[0];
+                    var bmax = curvePoints[0];
+                    for (int i = 0; i < curvePoints.Count - 1; i++)
+                    {
+                        var p0 = curvePoints[i];
+                        var p1 = curvePoints[i + 1];
+                        state.Segments.Add(SpatialSegment.CreateLine(p0, p1, eidx, state.StrokeHalfWidth));
+                        bmin = Vector2.Min(bmin, p1);
+                        bmax = Vector2.Max(bmax, p1);
+                    }
+                    if (spline.IsClosed && Vector2.DistanceSquared(curvePoints[^1], curvePoints[0]) > 1e-8f)
+                    {
+                        state.Segments.Add(SpatialSegment.CreateLine(curvePoints[^1], curvePoints[0], eidx, state.StrokeHalfWidth));
+                    }
+                    uint segCount = (uint)state.Segments.Count - firstSeg;
+                    if (segCount > 0)
+                    {
+                        state.AddSegmentEntity(bmin, bmax, entityId, ownerId, SpatialEntityKind.Polyline, firstSeg, segCount);
+                    }
                 }
             }
         }
@@ -1185,6 +1235,10 @@ public static class DxfDocumentRenderer
             foreach (var childEntity in insert.Block.Entities)
             {
                 AccumulateSpatialEntity(childEntity, combinedMat, state);
+            }
+            foreach (var attr in insert.Attributes)
+            {
+                AccumulateSpatialAttribute(attr, transform, state);
             }
         }
         else if (entity is Dimension dimension)
@@ -1312,6 +1366,308 @@ public static class DxfDocumentRenderer
         }
     }
 
+    private static void AccumulateSpatialAttribute(
+        netDxf.Entities.Attribute attr,
+        Matrix4x4 transform,
+        SpatialIndexBuilderState state)
+    {
+        if (state.ActiveLayers != null && !state.ActiveLayers.Contains(attr.Layer.Name)) return;
+        if (attr.Flags.HasFlag(netDxf.Entities.AttributeFlags.Hidden)) return;
+
+        string? valStr = attr.Value?.ToString();
+        int charCount = Math.Max(1, string.IsNullOrEmpty(valStr) ? (attr.Tag?.Length ?? 1) : valStr.Length);
+        uint ownerId = state.ResolveLayerId(attr.Layer.Name);
+        uint entityId = state.NextEntityId();
+
+        var origin = new Vector2((float)attr.Position.X, (float)attr.Position.Y);
+        float h = MathF.Max(1f, (float)attr.Height);
+        float w = MathF.Max(h, h * 0.6f * charCount);
+        float rotRad = (float)(attr.Rotation * Math.PI / 180.0);
+        var u = new Vector2(MathF.Cos(rotRad), MathF.Sin(rotRad));
+        var v = new Vector2(-u.Y, u.X);
+
+        var c0 = state.Project2D(origin, transform);
+        var c1 = state.Project2D(origin + u * w, transform);
+        var c2 = state.Project2D(origin + u * w + v * h, transform);
+        var c3 = state.Project2D(origin + v * h, transform);
+        var bmin = Vector2.Min(Vector2.Min(c0, c1), Vector2.Min(c2, c3));
+        var bmax = Vector2.Max(Vector2.Max(c0, c1), Vector2.Max(c2, c3));
+        state.AddBoundsEntity(bmin, bmax, entityId, ownerId, SpatialEntityKind.Rect);
+    }
+
+    private static bool IsOpenClampedSingleSpanBezierKnots(IReadOnlyList<double> knots, int controlPointCount, int degree)
+    {
+        if (knots == null || knots.Count == 0) return true;
+        if (knots.Count != controlPointCount + degree + 1) return false;
+        double start = knots[0];
+        double end = knots[^1];
+        if (!double.IsFinite(start) || !double.IsFinite(end) || end <= start) return false;
+        for (int i = 0; i <= degree; i++)
+        {
+            if (Math.Abs(knots[i] - start) > 1e-6) return false;
+            if (Math.Abs(knots[knots.Count - 1 - i] - end) > 1e-6) return false;
+        }
+        return true;
+    }
+
+    private static List<Vector2> EvaluateSplineCurvePoints(
+        Spline spline,
+        Matrix4x4 transform,
+        SpatialIndexBuilderState state)
+    {
+        int rawCount = spline.ControlPoints.Count;
+        int degree = Math.Clamp(spline.Degree, 1, Math.Max(1, rawCount - 1));
+
+        bool hasValidKnots = spline.Knots != null &&
+                             spline.Knots.Count >= rawCount + degree + 1 &&
+                             double.IsFinite(spline.Knots[degree]) &&
+                             double.IsFinite(spline.Knots[spline.Knots.Count - degree - 1]) &&
+                             spline.Knots[spline.Knots.Count - degree - 1] > spline.Knots[degree];
+
+        Vector2[] ctrlPts;
+        double[] weights;
+        double[] knots;
+
+        if (hasValidKnots)
+        {
+            ctrlPts = new Vector2[rawCount];
+            weights = new double[rawCount];
+            for (int i = 0; i < rawCount; i++)
+            {
+                var cp = spline.ControlPoints[i];
+                ctrlPts[i] = new Vector2((float)cp.Position.X, (float)cp.Position.Y);
+                weights[i] = double.IsFinite(cp.Weight) && cp.Weight > 0.0 ? cp.Weight : 1.0;
+            }
+            knots = new double[spline.Knots!.Count];
+            for (int i = 0; i < knots.Length; i++)
+            {
+                knots[i] = spline.Knots[i];
+            }
+        }
+        else if (spline.IsClosed && rawCount > degree)
+        {
+            // Synthesize periodic wrapped control points + uniform knots for knotless closed B-splines.
+            int wrappedCount = rawCount + degree;
+            ctrlPts = new Vector2[wrappedCount];
+            weights = new double[wrappedCount];
+            for (int i = 0; i < wrappedCount; i++)
+            {
+                var cp = spline.ControlPoints[i % rawCount];
+                ctrlPts[i] = new Vector2((float)cp.Position.X, (float)cp.Position.Y);
+                weights[i] = double.IsFinite(cp.Weight) && cp.Weight > 0.0 ? cp.Weight : 1.0;
+            }
+            knots = new double[wrappedCount + degree + 1];
+            for (int i = 0; i < knots.Length; i++)
+            {
+                knots[i] = i;
+            }
+        }
+        else
+        {
+            // Synthesize standard open clamped uniform knot vector.
+            ctrlPts = new Vector2[rawCount];
+            weights = new double[rawCount];
+            for (int i = 0; i < rawCount; i++)
+            {
+                var cp = spline.ControlPoints[i];
+                ctrlPts[i] = new Vector2((float)cp.Position.X, (float)cp.Position.Y);
+                weights[i] = double.IsFinite(cp.Weight) && cp.Weight > 0.0 ? cp.Weight : 1.0;
+            }
+            int knotCount = rawCount + degree + 1;
+            knots = new double[knotCount];
+            int interiorSpans = Math.Max(1, rawCount - degree);
+            for (int i = 0; i < knotCount; i++)
+            {
+                if (i <= degree) knots[i] = 0.0;
+                else if (i >= rawCount) knots[i] = interiorSpans;
+                else knots[i] = i - degree;
+            }
+        }
+
+        double startKnot = knots[degree];
+        double endKnot = knots[knots.Length - degree - 1];
+        if (!double.IsFinite(startKnot) || !double.IsFinite(endKnot) || endKnot <= startKnot)
+        {
+            var fallback = new List<Vector2>(rawCount);
+            for (int i = 0; i < rawCount; i++)
+            {
+                var cp = spline.ControlPoints[i];
+                fallback.Add(state.Project2D(new Vector2((float)cp.Position.X, (float)cp.Position.Y), transform));
+            }
+            return fallback;
+        }
+
+        int spans = Math.Max(1, ctrlPts.Length - degree);
+        int sampleSteps = Math.Clamp(spans * 12, 16, 256);
+        var result = new List<Vector2>(sampleSteps + 1);
+        double delta = (endKnot - startKnot) / sampleSteps;
+        for (int i = 0; i <= sampleSteps; i++)
+        {
+            double u = i == sampleSteps ? endKnot : startKnot + i * delta;
+            var localPt = EvaluateRationalBSplinePoint(degree, ctrlPts, knots, weights, u);
+            result.Add(state.Project2D(localPt, transform));
+        }
+        return result;
+    }
+
+    private static Vector2 EvaluateRationalBSplinePoint(
+        int degree,
+        ReadOnlySpan<Vector2> controlPoints,
+        ReadOnlySpan<double> knots,
+        ReadOnlySpan<double> weights,
+        double u)
+    {
+        int endKnotIndex = knots.Length - degree - 1;
+        if (u < knots[degree]) u = knots[degree];
+        if (u > knots[endKnotIndex]) u = knots[endKnotIndex];
+
+        int k = -1;
+        for (int i = degree; i < endKnotIndex; i++)
+        {
+            if (u >= knots[i] && u < knots[i + 1])
+            {
+                k = i;
+                break;
+            }
+        }
+        if (k == -1)
+        {
+            k = endKnotIndex - 1;
+        }
+
+        int count = degree + 1;
+        Span<Vector3> d = count <= 64 ? stackalloc Vector3[count] : new Vector3[count];
+        for (int j = 0; j <= degree; j++)
+        {
+            int idx = k - degree + j;
+            if ((uint)idx < (uint)controlPoints.Length)
+            {
+                float w = (uint)idx < (uint)weights.Length ? (float)weights[idx] : 1f;
+                d[j] = new Vector3(controlPoints[idx].X * w, controlPoints[idx].Y * w, w);
+            }
+            else
+            {
+                d[j] = Vector3.Zero;
+            }
+        }
+
+        for (int r = 1; r <= degree; r++)
+        {
+            for (int j = degree; j >= r; j--)
+            {
+                int i = k - degree + j;
+                double denom = knots[i + degree + 1 - r] - knots[i];
+                float alpha = denom > 1e-9 ? (float)((u - knots[i]) / denom) : 0f;
+                d[j] = (1f - alpha) * d[j - 1] + alpha * d[j];
+            }
+        }
+
+        Vector3 h = d[degree];
+        return MathF.Abs(h.Z) > 1e-9f ? new Vector2(h.X / h.Z, h.Y / h.Z) : new Vector2(h.X, h.Y);
+    }
+
+    private static Vector2 Project2DPoint(Vector2 localPoint, Matrix4x4 transform)
+    {
+        var v3 = Vector3.Transform(new Vector3(localPoint.X, localPoint.Y, 0f), transform);
+        return new Vector2(v3.X, v3.Y);
+    }
+
+    /// <summary>
+    /// Computes the exact 2D AABB of a circular or elliptical arc under an arbitrary 2D affine projection
+    /// by evaluating the start/end endpoints and all interior extrema angles (reducing to the cardinal
+    /// angles 0, pi/2, pi, 3*pi/2 for unrotated arcs).
+    /// </summary>
+    private static void AccumulateExactArcBounds(
+        Vector2 centerLocal,
+        Vector2 radii,
+        float startRad,
+        float sweepRad,
+        float rotationRad,
+        Func<Vector2, Vector2> project,
+        ref Vector2 min,
+        ref Vector2 max,
+        ref bool hasData)
+    {
+        if (radii.X < 0f || radii.Y < 0f) return;
+
+        float cosR = MathF.Cos(rotationRad);
+        float sinR = MathF.Sin(rotationRad);
+
+        Vector2 EvalAngle(float angle)
+        {
+            float lx = MathF.Cos(angle) * radii.X;
+            float ly = MathF.Sin(angle) * radii.Y;
+            var ptLocal = centerLocal + new Vector2(lx * cosR - ly * sinR, lx * sinR + ly * cosR);
+            return project(ptLocal);
+        }
+
+        static void Include(Vector2 pt, ref Vector2 bmin, ref Vector2 bmax, ref bool any)
+        {
+            if (!float.IsFinite(pt.X) || !float.IsFinite(pt.Y)) return;
+            if (!any)
+            {
+                bmin = pt;
+                bmax = pt;
+                any = true;
+            }
+            else
+            {
+                bmin = Vector2.Min(bmin, pt);
+                bmax = Vector2.Max(bmax, pt);
+            }
+        }
+
+        Include(EvalAngle(startRad), ref min, ref max, ref hasData);
+        Include(EvalAngle(startRad + sweepRad), ref min, ref max, ref hasData);
+
+        // Affine parameterization P(t) = O + U*cos(t) + V*sin(t) has exact X/Y extrema at
+        // atan2(Vx, Ux) (+ pi) and atan2(Vy, Uy) (+ pi), which reduce to {0, pi/2, pi, 3*pi/2}
+        // for unrotated circular/axis-aligned arcs.
+        var o = project(centerLocal);
+        var uAxis = project(centerLocal + new Vector2(radii.X * cosR, radii.X * sinR)) - o;
+        var vAxis = project(centerLocal + new Vector2(-radii.Y * sinR, radii.Y * cosR)) - o;
+
+        float absSweep = MathF.Abs(sweepRad);
+        bool fullCircle = absSweep >= MathF.Tau - 1e-5f;
+
+        bool AngleInsideSweep(float candidate)
+        {
+            if (fullCircle) return true;
+            float delta = sweepRad >= 0f ? (candidate - startRad) : (startRad - candidate);
+            delta %= MathF.Tau;
+            if (delta < 0f) delta += MathF.Tau;
+            return delta > 0f && delta < absSweep;
+        }
+
+        Span<float> candidateAngles = stackalloc float[8];
+        int candCount = 0;
+        // Always check the 4 canonical cardinal angles (0, pi/2, pi, 3*pi/2) plus exact affine extrema.
+        candidateAngles[candCount++] = 0f;
+        candidateAngles[candCount++] = MathF.PI * 0.5f;
+        candidateAngles[candCount++] = MathF.PI;
+        candidateAngles[candCount++] = MathF.PI * 1.5f;
+        if (MathF.Abs(uAxis.X) > 1e-9f || MathF.Abs(vAxis.X) > 1e-9f)
+        {
+            float tx = MathF.Atan2(vAxis.X, uAxis.X);
+            candidateAngles[candCount++] = tx;
+            candidateAngles[candCount++] = tx + MathF.PI;
+        }
+        if (MathF.Abs(uAxis.Y) > 1e-9f || MathF.Abs(vAxis.Y) > 1e-9f)
+        {
+            float ty = MathF.Atan2(vAxis.Y, uAxis.Y);
+            candidateAngles[candCount++] = ty;
+            candidateAngles[candCount++] = ty + MathF.PI;
+        }
+
+        for (int i = 0; i < candCount; i++)
+        {
+            if (AngleInsideSweep(candidateAngles[i]))
+            {
+                Include(EvalAngle(candidateAngles[i]), ref min, ref max, ref hasData);
+            }
+        }
+    }
+
     private static void AddSampledArcOrCurveEntity(
         Vector2 centerLocal,
         Vector2 radii,
@@ -1338,10 +1694,30 @@ public static class DxfDocumentRenderer
 
         var bmin = new Vector2(float.MaxValue, float.MaxValue);
         var bmax = new Vector2(float.MinValue, float.MinValue);
+        bool hasArcBounds = false;
+        AccumulateExactArcBounds(
+            centerLocal,
+            radii,
+            startRad,
+            sweepRad,
+            rotationRad,
+            p => state.Project2D(p, transform),
+            ref bmin,
+            ref bmax,
+            ref hasArcBounds);
+        if (!hasArcBounds) return;
+
+        if (isSimpleTranslation)
+        {
+            var worldCenter = state.Project2D(centerLocal, transform);
+            state.Segments.Add(SpatialSegment.CreateArc(worldCenter, radii, startRad, sweepRad, rotationRad, eidx, state.StrokeHalfWidth));
+            state.AddSegmentEntity(bmin, bmax, entityId, ownerId, SpatialEntityKind.Arc, firstSeg, 1);
+            return;
+        }
+
         const int steps = 24;
         float cosR = MathF.Cos(rotationRad);
         float sinR = MathF.Sin(rotationRad);
-
         Vector2 EvalWorld(float t)
         {
             float angle = startRad + sweepRad * t;
@@ -1351,23 +1727,7 @@ public static class DxfDocumentRenderer
             return state.Project2D(ptLocal, transform);
         }
 
-        if (isSimpleTranslation)
-        {
-            var worldCenter = state.Project2D(centerLocal, transform);
-            state.Segments.Add(SpatialSegment.CreateArc(worldCenter, radii, startRad, sweepRad, rotationRad, eidx, state.StrokeHalfWidth));
-            for (int i = 0; i <= steps; i++)
-            {
-                var p = EvalWorld(i / (float)steps);
-                bmin = Vector2.Min(bmin, p);
-                bmax = Vector2.Max(bmax, p);
-            }
-            state.AddSegmentEntity(bmin, bmax, entityId, ownerId, SpatialEntityKind.Arc, firstSeg, 1);
-            return;
-        }
-
         var prev = EvalWorld(0f);
-        bmin = prev;
-        bmax = prev;
         for (int i = 1; i <= steps; i++)
         {
             var curr = EvalWorld(i / (float)steps);

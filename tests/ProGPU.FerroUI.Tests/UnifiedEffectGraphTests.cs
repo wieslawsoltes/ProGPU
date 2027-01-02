@@ -448,4 +448,225 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
             LiquidGlassBrush.BuildWinUiMicaEffectGraph(micaBackdrop));
         Assert.Equal(3, compiledMica.Passes.Count);
     }
+
+    [Fact]
+    public void AcrylicAndMica_PremultiplyLuminosityAndTintColors()
+    {
+        EffectGraphDefinition acrylic = MaterialEffectGraphs.CreateWinUiAcrylic(new WinUiAcrylicOptions
+        {
+            LuminosityColor = new Vector4(0.8f, 0.4f, 0.2f, 0.5f),
+            LuminosityOpacity = 0.5f,
+            TintColor = new Vector4(0.2f, 0.6f, 1.0f, 0.8f),
+            TintOpacity = 0.5f
+        });
+        var acrylicColors = new List<Vector4>();
+        foreach (EffectNode node in acrylic.Nodes)
+        {
+            if (node.Kind == EffectNodeKind.ColorSource)
+            {
+                acrylicColors.Add(node.Color);
+            }
+        }
+
+        Assert.True(acrylicColors.Count >= 2);
+        Assert.Equal(0.25f, acrylicColors[0].W, precision: 5);
+        Assert.Equal(0.20f, acrylicColors[0].X, precision: 5);
+        Assert.Equal(0.10f, acrylicColors[0].Y, precision: 5);
+        Assert.Equal(0.05f, acrylicColors[0].Z, precision: 5);
+        Assert.Equal(0.40f, acrylicColors[1].W, precision: 5);
+        Assert.Equal(0.08f, acrylicColors[1].X, precision: 5);
+        Assert.Equal(0.24f, acrylicColors[1].Y, precision: 5);
+        Assert.Equal(0.40f, acrylicColors[1].Z, precision: 5);
+
+        EffectGraphDefinition mica = MaterialEffectGraphs.CreateWinUiMica(new WinUiMicaOptions
+        {
+            LuminosityColorOverride = new Vector4(0.6f, 0.8f, 1.0f, 0.5f),
+            LuminosityOpacity = 0.5f,
+            TintColorOverride = new Vector4(1.0f, 0.5f, 0.25f, 0.4f),
+            TintOpacity = 0.5f
+        });
+        var micaColors = new List<Vector4>();
+        foreach (EffectNode node in mica.Nodes)
+        {
+            if (node.Kind == EffectNodeKind.ColorSource)
+            {
+                micaColors.Add(node.Color);
+            }
+        }
+
+        Assert.True(micaColors.Count >= 2);
+        Assert.Equal(0.25f, micaColors[0].W, precision: 5);
+        Assert.Equal(0.15f, micaColors[0].X, precision: 5);
+        Assert.Equal(0.20f, micaColors[0].Y, precision: 5);
+        Assert.Equal(0.25f, micaColors[0].Z, precision: 5);
+        Assert.Equal(0.20f, micaColors[1].W, precision: 5);
+        Assert.Equal(0.20f, micaColors[1].X, precision: 5);
+        Assert.Equal(0.10f, micaColors[1].Y, precision: 5);
+        Assert.Equal(0.05f, micaColors[1].Z, precision: 5);
+    }
+
+    [Fact]
+    public void LiquidGlass_ZeroOpacity_PreservedInUniformsWgslAndBrush()
+    {
+        var brush = new LiquidGlassBrush { Opacity = 0f };
+        CompiledEffectGraph compiled = brush.CompileMaterialEffectGraph();
+        CompiledEffectPass glassPass = compiled.Passes[compiled.Passes.Count - 1];
+
+        Assert.Equal(0f, glassPass.InitialUniformData[41]);
+        Assert.Contains("u_pass.p[9].y >= 0.0", glassPass.WgslSource, StringComparison.Ordinal);
+        Assert.DoesNotContain("u_pass.p[9].y > 0.0", glassPass.WgslSource, StringComparison.Ordinal);
+        Assert.Equal(compiled.PipelineCacheKey, brush.GetStructuralCacheKey());
+    }
+
+    [Fact]
+    public void MediaVideoEffectGraphCache_SkipsCompileOnCacheHit_AndPopulateUniformBuffersUpdatesValues()
+    {
+        var colorFactory = new MediaVideoColorEffectFactory("test.video.color");
+        using IMediaEffect frame1Effect = colorFactory.Create(new MediaEffectDescriptor(
+            colorFactory.ActivatableClassId,
+            MediaEffectKind.Video,
+            new Dictionary<string, object?> { ["Brightness"] = 0.05f, ["Contrast"] = 1.1f }));
+        using IMediaEffect frame2Effect = colorFactory.Create(new MediaEffectDescriptor(
+            colorFactory.ActivatableClassId,
+            MediaEffectKind.Video,
+            new Dictionary<string, object?> { ["Brightness"] = 0.25f, ["Contrast"] = 1.5f }));
+        var frameDesc = new MediaGpuFrameDescriptor(
+            1,
+            TimeSpan.Zero,
+            TimeSpan.FromMilliseconds(16.6),
+            1280,
+            720,
+            MediaVideoPixelFormat.Nv12,
+            MediaTransferMode.NativeZeroCopy,
+            new MediaColorInfo(MediaColorPrimaries.Bt709, MediaTransferFunction.Bt709, MediaMatrixCoefficients.Bt709, false));
+
+        EffectGraphDefinition graph1 = MediaVideoEffectGraphBridge.ToEffectGraphDefinition([frame1Effect], frameDesc);
+        EffectGraphDefinition graph2 = MediaVideoEffectGraphBridge.ToEffectGraphDefinition([frame2Effect], frameDesc);
+
+        var cache = new MediaVideoEffectGraphCache(8);
+        CompiledEffectGraph compiled1 = cache.GetOrCompile(graph1, out bool hit1);
+        CompiledEffectGraph compiled2 = cache.GetOrCompile(graph2, out bool hit2);
+
+        Assert.False(hit1);
+        Assert.True(hit2);
+        Assert.Same(compiled1, compiled2);
+        Assert.Equal(1, cache.CompilationCount);
+        Assert.Equal(1, cache.MissCount);
+        Assert.Equal(1, cache.HitCount);
+        Assert.Equal(compiled1.PipelineCacheKey, EffectGraphCompiler.ComputeStructuralCacheKey(graph2));
+
+        float[][] buffers = compiled2.CreateMutableUniformBuffers();
+        float[] frame1Copy = (float[])buffers[0].Clone();
+        EffectGraphCompiler.PopulateUniformBuffers(graph2, compiled2, buffers);
+        Assert.NotEqual(frame1Copy, buffers[0]);
+    }
+
+    [Fact]
+    public void DropShadow_TryUpdateNodeUniforms_PreservesBlurDirections()
+    {
+        var builder = new EffectGraphBuilder("DropShadowUniforms");
+        int content = builder.Add(id => EffectNode.Content(id));
+        int ds = builder.Add(id => EffectNode.DropShadow(
+            id,
+            content,
+            blurSigma: 4f,
+            offset: new Vector2(3f, 6f),
+            shadowColor: new Vector4(0.1f, 0.2f, 0.3f, 0.5f),
+            shadowOnly: false));
+
+        CompiledEffectGraph compiled = EffectGraphCompiler.Compile(builder.Build(ds));
+        Assert.Equal(3, compiled.Passes.Count);
+
+        float[][] buffers = compiled.CreateMutableUniformBuffers();
+        float[] fullUpdate =
+        [
+            7.5f, 0f, 0f, 0f,
+            0.9f, 0.1f, 0.2f, 0.8f,
+            10f, -5f, 1f, 0f
+        ];
+        Assert.True(compiled.TryUpdateNodeUniforms(buffers, ds, fullUpdate, floatOffsetWithinNode: 0));
+        Assert.Equal(7.5f, buffers[0][4]);
+        Assert.Equal(1f, buffers[0][5]);
+        Assert.Equal(0f, buffers[0][6]);
+        Assert.Equal(7.5f, buffers[1][4]);
+        Assert.Equal(0f, buffers[1][5]);
+        Assert.Equal(1f, buffers[1][6]);
+        Assert.Equal(new[] { 0.9f, 0.1f, 0.2f, 0.8f }, buffers[2][8..12]);
+        Assert.Equal(new[] { 10f, -5f, 1f, 0f }, buffers[2][12..16]);
+
+        Assert.True(compiled.TryUpdateNodeUniforms(buffers, ds, [0.2f, 0.4f, 0.6f, 0.9f], floatOffsetWithinNode: 4));
+        Assert.Equal(new[] { 0.2f, 0.4f, 0.6f, 0.9f }, buffers[2][8..12]);
+        Assert.Equal(1f, buffers[0][5]);
+        Assert.Equal(1f, buffers[1][6]);
+
+        Assert.False(compiled.TryUpdateNodeUniforms(buffers, ds, [12f, float.NaN], floatOffsetWithinNode: 0));
+        Assert.Equal(7.5f, buffers[0][4]);
+    }
+
+    [Fact]
+    public void P010Yuv_LinearDodge_PremultipliedPointwise_AndWpfAdapter_EmitExpectedWgsl()
+    {
+        var builder = new EffectGraphBuilder("P010Pointwise", EffectPixelFormat.Rgba16Float);
+        int yuv = builder.Add(id => EffectNode.PlanarYuv(
+            id,
+            EffectYuvColorSpace.Bt2020,
+            EffectTransferFunction.Pq,
+            fullRange: false,
+            hdrMaxNits: 1000f,
+            paperWhiteNits: 200f,
+            isP010: true));
+        int rgb = builder.Add(id => EffectNode.YuvToRgb(id, yuv, EffectYuvColorSpace.Bt2020, fullRange: false));
+        int pq = builder.Add(id => EffectNode.PqTonemap(id, rgb, 200f, 1000f, outputScRgb: false));
+        int sat = builder.Add(id => EffectNode.Saturation(id, pq, 1.1f));
+        int sep = builder.Add(id => EffectNode.Sepia(id, sat, 0.2f));
+        int bc = builder.Add(id => EffectNode.BrightnessContrast(id, sep, 0.05f, 1.1f));
+        int inv = builder.Add(id => EffectNode.Invert(id, bc, 0.5f));
+        int lt = builder.Add(id => EffectNode.LinearTransfer(id, inv, Vector4.One, Vector4.Zero));
+        int srcColor = builder.Add(id => EffectNode.ColorSource(id, new Vector4(0.1f, 0.2f, 0.3f, 1f)));
+        int dodge = builder.Add(id => EffectNode.Blend(id, lt, srcColor, EffectBlendMode.LinearDodge, 1f));
+
+        CompiledEffectGraph compiled = EffectGraphCompiler.Compile(builder.Build(dodge));
+        Assert.Single(compiled.Passes);
+
+        string wgsl = compiled.Passes[0].WgslSource;
+        Assert.Contains("4096.0 / 65535.0", wgsl, StringComparison.Ordinal);
+        Assert.Contains("65535.0 / 56064.0", wgsl, StringComparison.Ordinal);
+        Assert.Contains("32768.0 / 65535.0", wgsl, StringComparison.Ordinal);
+        Assert.Contains("65535.0 / 57344.0", wgsl, StringComparison.Ordinal);
+        Assert.Contains("case 26u { return min(b + s, 1.0); }", wgsl, StringComparison.Ordinal);
+        Assert.Contains("fn eg_invert(", wgsl, StringComparison.Ordinal);
+        Assert.Contains("vec3<f32>(a) - c.rgb", wgsl, StringComparison.Ordinal);
+        Assert.Contains("fn eg_saturation(", wgsl, StringComparison.Ordinal);
+        Assert.Contains("fn eg_sepia(", wgsl, StringComparison.Ordinal);
+        Assert.Contains("fn eg_brightness_contrast(", wgsl, StringComparison.Ordinal);
+        Assert.Contains("fn eg_linear_transfer(", wgsl, StringComparison.Ordinal);
+
+        EffectUniformBinding? yuvBinding = null;
+        foreach (EffectUniformBinding b in compiled.Passes[0].UniformBindings)
+        {
+            if (b.NodeId == rgb)
+            {
+                yuvBinding = b;
+                break;
+            }
+        }
+
+        Assert.NotNull(yuvBinding);
+        Assert.Equal(1f, compiled.Passes[0].InitialUniformData[yuvBinding!.FloatOffset + 2]);
+
+        string wpfSource = EffectGraphCompiler.BuildWpfShaderEffectSource(compiled.Passes[0]);
+        Assert.Contains("fn wpf_effect_main(", wpfSource, StringComparison.Ordinal);
+        Assert.Contains("sourceTexture0", wpfSource, StringComparison.Ordinal);
+        Assert.Contains("sourceTexture1", wpfSource, StringComparison.Ordinal);
+        Assert.Contains("effect.constants[0]", wpfSource, StringComparison.Ordinal);
+        Assert.Contains("effect.constants[1 + (", wpfSource, StringComparison.Ordinal);
+        Assert.DoesNotContain("@fragment", wpfSource, StringComparison.Ordinal);
+        Assert.DoesNotContain("u_pass.", wpfSource, StringComparison.Ordinal);
+        Assert.DoesNotContain("u_tex0", wpfSource, StringComparison.Ordinal);
+
+        string presentSource = EffectGraphCompiler.BuildWpfRegisterSampleSource(1);
+        Assert.Contains("fn wpf_effect_main(", presentSource, StringComparison.Ordinal);
+        Assert.Contains("wpf_sample_register(1u, uv_in)", presentSource, StringComparison.Ordinal);
+    }
 }
+

@@ -4,10 +4,11 @@ use progpu_native_sys::effect_graph::{
     self, progpu_native_effect_graph, progpu_native_effect_graph_acrylic_desc,
     progpu_native_effect_graph_desc, progpu_native_effect_graph_execute_params,
     progpu_native_effect_graph_liquid_glass_desc, progpu_native_effect_graph_mica_desc,
-    progpu_native_effect_graph_transition_desc,
+    progpu_native_effect_graph_transition_desc, PROGPU_NATIVE_EFFECT_GRAPH_INPUT_PLANAR_CHROMA,
+    PROGPU_NATIVE_EFFECT_GRAPH_INPUT_PLANAR_LUMA,
 };
 use progpu_native_sys::progpu::{
-    PROGPU_NATIVE_STATUS_SUCCESS, progpu_native_engine, progpu_native_status,
+    progpu_native_engine, progpu_native_status, PROGPU_NATIVE_STATUS_SUCCESS,
 };
 
 /// Owned compiled multi-pass WGSL effect graph handle (single-command-encoder execution).
@@ -26,10 +27,21 @@ impl Drop for NativeEffectGraph {
 }
 
 impl NativeEffectGraph {
+    /// Input binding source kind for the planar Y (luma) video plane (`NV12` / `P010`).
+    pub const INPUT_PLANAR_LUMA: u32 = PROGPU_NATIVE_EFFECT_GRAPH_INPUT_PLANAR_LUMA;
+    /// Input binding source kind for the interleaved planar UV (chroma) video plane (`NV12` / `P010`).
+    pub const INPUT_PLANAR_CHROMA: u32 = PROGPU_NATIVE_EFFECT_GRAPH_INPUT_PLANAR_CHROMA;
+
     /// Validates a compiled WGSL effect graph descriptor on CPU without needing a GPU device.
-    pub fn validate_desc(desc: &progpu_native_effect_graph_desc) -> Result<(), progpu_native_status> {
+    pub fn validate_desc(
+        desc: &progpu_native_effect_graph_desc,
+    ) -> Result<(), progpu_native_status> {
         let status = unsafe { effect_graph::progpu_native_effect_graph_validate_desc(desc) };
-        if status == PROGPU_NATIVE_STATUS_SUCCESS { Ok(()) } else { Err(status) }
+        if status == PROGPU_NATIVE_STATUS_SUCCESS {
+            Ok(())
+        } else {
+            Err(status)
+        }
     }
 
     /// Creates a custom multi-pass WGSL effect graph on `engine`.
@@ -41,7 +53,8 @@ impl NativeEffectGraph {
         desc: &progpu_native_effect_graph_desc,
     ) -> Result<Self, progpu_native_status> {
         let mut raw = core::ptr::null_mut();
-        let status = unsafe { effect_graph::progpu_native_effect_graph_create(engine, desc, &mut raw) };
+        let status =
+            unsafe { effect_graph::progpu_native_effect_graph_create(engine, desc, &mut raw) };
         if status == PROGPU_NATIVE_STATUS_SUCCESS && !raw.is_null() {
             Ok(Self { raw })
         } else {
@@ -145,7 +158,11 @@ impl NativeEffectGraph {
                 uniform_bytes.len(),
             )
         };
-        if status == PROGPU_NATIVE_STATUS_SUCCESS { Ok(()) } else { Err(status) }
+        if status == PROGPU_NATIVE_STATUS_SUCCESS {
+            Ok(())
+        } else {
+            Err(status)
+        }
     }
 
     /// Executes all compiled passes in a single `WGPUCommandEncoder` submission.
@@ -159,7 +176,39 @@ impl NativeEffectGraph {
         params.struct_size =
             core::mem::size_of::<progpu_native_effect_graph_execute_params>() as u32;
         let status = unsafe { effect_graph::progpu_native_effect_graph_execute(self.raw, &params) };
-        if status == PROGPU_NATIVE_STATUS_SUCCESS { Ok(()) } else { Err(status) }
+        if status == PROGPU_NATIVE_STATUS_SUCCESS {
+            Ok(())
+        } else {
+            Err(status)
+        }
+    }
+
+    /// Executes all compiled passes with explicit planar luma/chroma views in a single
+    /// `WGPUCommandEncoder` submission.
+    ///
+    /// # Safety
+    /// All texture view handles must be valid same-device `WGPUTextureView` handles.
+    pub unsafe fn execute_planar(
+        &mut self,
+        width: u32,
+        height: u32,
+        planar_luma_view: usize,
+        planar_chroma_view: usize,
+        output_view: usize,
+    ) -> Result<(), progpu_native_status> {
+        let params = progpu_native_effect_graph_execute_params {
+            struct_size: core::mem::size_of::<progpu_native_effect_graph_execute_params>() as u32,
+            width,
+            height,
+            child_view_count: 0,
+            content_view: planar_luma_view,
+            backdrop_view: 0,
+            output_view,
+            child_views: core::ptr::null(),
+            planar_luma_view,
+            planar_chroma_view,
+        };
+        unsafe { self.execute(params) }
     }
 
     /// Number of compiled render passes in this effect graph.

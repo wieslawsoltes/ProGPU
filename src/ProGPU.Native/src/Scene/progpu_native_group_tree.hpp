@@ -118,7 +118,6 @@ inline bool fragment_supported(std::span<const std::byte> fragment) noexcept {
             case PROGPU_NATIVE_SCENE_RESOURCE_BRUSH_TABLE:
             case PROGPU_NATIVE_SCENE_RESOURCE_TEXT_STYLE_TABLE:
             case PROGPU_NATIVE_SCENE_RESOURCE_STROKE_BATCH:
-            case PROGPU_NATIVE_SCENE_RESOURCE_HIT_TEST_INDEX:
                 break;
             case PROGPU_NATIVE_SCENE_RESOURCE_STATE: {
                 const auto state = read_at<progpu_native_scene_state>(fragment, resource.payload_offset);
@@ -1101,9 +1100,10 @@ inline std::vector<std::byte> flatten(const tree& groups, std::uint64_t scene_id
 //   against an atlas texture since replaced, is compiled again before it is
 //   drawn (docs/native/retained-groups.md). Color glyphs, painted glyph runs
 //   and RGB glyph runs wait: their atlas and paint bindings are per scene.
-// - Retained hit-test index resources (`PROGPU_NATIVE_SCENE_RESOURCE_HIT_TEST_INDEX`)
-//   carry local-space hit-test metadata without affecting root-pass rendering.
-// - Images, strokes, layers and masks wait for their own steps.
+// - Images, strokes, layers, masks and retained hit-test index resources
+//   (`PROGPU_NATIVE_SCENE_RESOURCE_HIT_TEST_INDEX`, which store untransformed
+//   scene-wide BVH coordinates and require uniqueness across the scene) are not
+//   admitted in group fragments.
 // A tree with any other content keeps the flattened path of stage 1.
 inline bool compiled_alone(std::span<const std::byte> fragment) noexcept {
     const auto header = read_at<progpu_native_scene_header>(fragment, 0U);
@@ -1115,7 +1115,6 @@ inline bool compiled_alone(std::span<const std::byte> fragment) noexcept {
             case PROGPU_NATIVE_SCENE_RESOURCE_PATH_BATCH:
             case PROGPU_NATIVE_SCENE_RESOURCE_BRUSH_TABLE:
             case PROGPU_NATIVE_SCENE_RESOURCE_TEXT_STYLE_TABLE:
-            case PROGPU_NATIVE_SCENE_RESOURCE_HIT_TEST_INDEX:
                 break;
             case PROGPU_NATIVE_SCENE_RESOURCE_GLYPH_RUN:
                 if ((resource.flags & PROGPU_NATIVE_SCENE_COLOR_GLYPH_BITMAPS) != 0U) {

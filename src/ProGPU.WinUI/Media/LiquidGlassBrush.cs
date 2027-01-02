@@ -80,9 +80,17 @@ public class LiquidGlassBrush : BackdropMaterialBrush
         CornerRadius = new Vector4(r, r, r, r);
     }
 
+    public LiquidGlassOptions ToLiquidGlassOptions(
+        EffectPixelFormat outputFormat = EffectPixelFormat.Rgba8Unorm) =>
+        CreateLiquidGlassOptions(this, outputFormat);
+
     public EffectGraphDefinition BuildMaterialEffectGraph(
         EffectPixelFormat outputFormat = EffectPixelFormat.Rgba8Unorm) =>
         BuildLiquidGlassEffectGraph(this, outputFormat);
+
+    public string GetStructuralCacheKey(
+        EffectPixelFormat outputFormat = EffectPixelFormat.Rgba8Unorm) =>
+        EffectGraphCompiler.ComputeStructuralCacheKey(BuildMaterialEffectGraph(outputFormat));
 
     public CompiledEffectGraph CompileMaterialEffectGraph(
         EffectPixelFormat outputFormat = EffectPixelFormat.Rgba8Unorm) =>
@@ -93,7 +101,12 @@ public class LiquidGlassBrush : BackdropMaterialBrush
     /// </summary>
     public static EffectGraphDefinition BuildLiquidGlassEffectGraph(
         LiquidGlassBrush brush,
-        EffectPixelFormat outputFormat = EffectPixelFormat.Rgba8Unorm)
+        EffectPixelFormat outputFormat = EffectPixelFormat.Rgba8Unorm) =>
+        MaterialEffectGraphs.CreateMacOs26LiquidGlass(CreateLiquidGlassOptions(brush, outputFormat));
+
+    private static LiquidGlassOptions CreateLiquidGlassOptions(
+        LiquidGlassBrush brush,
+        EffectPixelFormat outputFormat)
     {
         ArgumentNullException.ThrowIfNull(brush);
         var shapeKind = brush.Shape switch
@@ -109,7 +122,7 @@ public class LiquidGlassBrush : BackdropMaterialBrush
             brush.TintColor.Z,
             Math.Clamp(brush.TintColor.W * brush.TintOpacity, 0f, 1f));
 
-        return MaterialEffectGraphs.CreateMacOs26LiquidGlass(new LiquidGlassOptions
+        return new LiquidGlassOptions
         {
             TintColor = tint,
             FallbackColor = brush.FallbackColor,
@@ -128,12 +141,12 @@ public class LiquidGlassBrush : BackdropMaterialBrush
             SecondaryCornerRadius = brush.SecondaryCornerRadius,
             RimThickness = brush.RimThickness,
             IndexOfRefraction = brush.IndexOfRefraction,
-            Opacity = Math.Clamp(brush.MaterialOpacity, 0f, 1f),
+            Opacity = Math.Clamp(brush.MaterialOpacity * brush.Opacity, 0f, 1f),
             DarkMode = brush.DarkMode,
             ReduceTransparency = brush.ReduceTransparency || brush.UseFallback,
             IncreaseContrast = brush.IncreaseContrast,
             OutputFormat = outputFormat
-        });
+        };
     }
 
     /// <summary>
@@ -155,7 +168,7 @@ public class LiquidGlassBrush : BackdropMaterialBrush
             NoiseColor = brush.NoiseColor,
             TintOpacity = brush.TintOpacity,
             LuminosityOpacity = brush.LuminosityOpacity,
-            MaterialOpacity = brush.MaterialOpacity,
+            MaterialOpacity = Math.Clamp(brush.MaterialOpacity * brush.Opacity, 0f, 1f),
             NoiseOpacity = brush.NoiseOpacity,
             BlurRadius = MathF.Max(brush.BlurRadius, 0f),
             BlurIterations = Math.Clamp(blurIterations, 1, EffectGraphLimits.MaxDualKawaseIterations),

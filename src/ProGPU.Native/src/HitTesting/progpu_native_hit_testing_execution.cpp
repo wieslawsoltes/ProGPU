@@ -114,6 +114,7 @@ constexpr std::uint64_t browser_readback_buffer_size =
 #endif
 constexpr std::uint32_t allowed_query_flags =
     static_cast<std::uint32_t>(PROGPU_NATIVE_HIT_TEST_RESULT_CAPACITY_MASK) |
+    static_cast<std::uint32_t>(PROGPU_NATIVE_HIT_TEST_QUERY_FLAG_WINDOW_CONTAINMENT) |
     static_cast<std::uint32_t>(PROGPU_NATIVE_HIT_TEST_ELLIPSE_REGION) |
     static_cast<std::uint32_t>(PROGPU_NATIVE_HIT_TEST_BOUNDS_REGION);
 
@@ -688,6 +689,8 @@ bool valid_query(const progpu_native_hit_test_query& query) noexcept {
         (query.flags & ~allowed_query_flags) == 0U &&
         capacity <= PROGPU_NATIVE_HIT_TEST_MAX_RESULT_COUNT &&
         ((query.flags & PROGPU_NATIVE_HIT_TEST_ELLIPSE_REGION) == 0U ||
+            (query.flags & PROGPU_NATIVE_HIT_TEST_BOUNDS_REGION) != 0U) &&
+        ((query.flags & PROGPU_NATIVE_HIT_TEST_QUERY_FLAG_WINDOW_CONTAINMENT) == 0U ||
             (query.flags & PROGPU_NATIVE_HIT_TEST_BOUNDS_REGION) != 0U);
 }
 
@@ -811,30 +814,65 @@ progpu_native_status begin_hit_test(
     const std::size_t query_kind =
         (query->flags & PROGPU_NATIVE_HIT_TEST_BOUNDS_REGION) == 0U ? 0U :
         (query->flags & PROGPU_NATIVE_HIT_TEST_ELLIPSE_REGION) == 0U ? 1U : 2U;
-    auto& query_pipeline = engine->semantic_hit_test_pipelines[query_kind];
+    const bool window_bounds_only =
+        query_kind == 1U &&
+        (query->flags & PROGPU_NATIVE_HIT_TEST_QUERY_FLAG_WINDOW_CONTAINMENT) != 0U;
+    WGPUComputePipeline active_query_pipeline = nullptr;
+    struct scoped_pipeline_release final {
+        WGPUComputePipeline handle = nullptr;
+        ~scoped_pipeline_release() {
+            if (handle != nullptr) {
+                wgpuComputePipelineRelease(handle);
+            }
+        }
+    } window_pipeline_guard{};
     const bool staged = ordered_queries(*engine);
     if (staged && !ensure_ordered_pipelines(*engine, query_kind)) {
         return engine->fail(PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
             "The ordered GPU hit-test pipelines could not be created.");
     }
-    if (!staged && query_pipeline == nullptr) {
-        constexpr std::array<const char*, 3U> entry_points{{
-            "cs_point", "cs_bounds", "cs_ellipse"}};
-        WGPUComputePipelineDescriptor descriptor{};
-        descriptor.label = webgpu::string_view(
-            "ProGPU retained specialized GPU hit-test pipeline");
-        descriptor.layout = engine->semantic_hit_test_pipeline_layout;
-        descriptor.compute.module = engine->semantic_hit_test_shader;
-        descriptor.compute.entryPoint = webgpu::string_view(entry_points[query_kind]);
-        query_pipeline = engine->pipelines.compute(
-            engine->device,
-            ::progpu::native::pipeline_family::hit_test,
-            descriptor,
-            0U,
-            static_cast<std::uint32_t>(query_kind));
-        if (query_pipeline == nullptr) {
-            return engine->fail(PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
-                "The retained GPU hit-test pipeline could not be created.");
+    if (!staged) {
+        if (window_bounds_only) {
+            WGPUComputePipelineDescriptor descriptor{};
+            descriptor.label = webgpu::string_view(
+                "ProGPU retained specialized GPU bounds-window hit-test pipeline");
+            descriptor.layout = engine->semantic_hit_test_pipeline_layout;
+            descriptor.compute.module = engine->semantic_hit_test_shader;
+            descriptor.compute.entryPoint = webgpu::string_view("cs_bounds_window");
+            window_pipeline_guard.handle = engine->pipelines.compute(
+                engine->device,
+                ::progpu::native::pipeline_family::hit_test,
+                descriptor,
+                0U,
+                3U);
+            if (window_pipeline_guard.handle == nullptr) {
+                return engine->fail(PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+                    "The retained GPU bounds-window hit-test pipeline could not be created.");
+            }
+            active_query_pipeline = window_pipeline_guard.handle;
+        } else {
+            auto& query_pipeline = engine->semantic_hit_test_pipelines[query_kind];
+            if (query_pipeline == nullptr) {
+                constexpr std::array<const char*, 3U> entry_points{{
+                    "cs_point", "cs_bounds", "cs_ellipse"}};
+                WGPUComputePipelineDescriptor descriptor{};
+                descriptor.label = webgpu::string_view(
+                    "ProGPU retained specialized GPU hit-test pipeline");
+                descriptor.layout = engine->semantic_hit_test_pipeline_layout;
+                descriptor.compute.module = engine->semantic_hit_test_shader;
+                descriptor.compute.entryPoint = webgpu::string_view(entry_points[query_kind]);
+                query_pipeline = engine->pipelines.compute(
+                    engine->device,
+                    ::progpu::native::pipeline_family::hit_test,
+                    descriptor,
+                    0U,
+                    static_cast<std::uint32_t>(query_kind));
+                if (query_pipeline == nullptr) {
+                    return engine->fail(PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+                        "The retained GPU hit-test pipeline could not be created.");
+                }
+            }
+            active_query_pipeline = query_pipeline;
         }
     }
 
@@ -906,14 +944,14 @@ progpu_native_status begin_hit_test(
     }
     wgpuComputePassEncoderSetPipeline(
         pass,
-        query_pipeline);
+        active_query_pipeline);
     wgpuComputePassEncoderSetBindGroup(
         pass,
         0U,
         engine->semantic_hit_test_bind_group,
         0U,
         nullptr);
-    engine->dispatch_compute(pass, query_pipeline, 1U, 1U, 1U);
+    engine->dispatch_compute(pass, active_query_pipeline, 1U, 1U, 1U);
     wgpuComputePassEncoderEnd(pass);
     wgpuComputePassEncoderRelease(pass);
     }
@@ -1248,11 +1286,11 @@ bool prewarm_hit_test(progpu_native_engine& engine, std::uint32_t recipe) noexce
         (void)recipe;
         return true;
     }
-    if (ordered_queries(engine) || recipe >= 3U || !ensure_hit_test_resources(engine)) {
+    if (ordered_queries(engine) || recipe >= 4U || !ensure_hit_test_resources(engine)) {
         return false;
     }
-    constexpr std::array<const char*, 3U> entry_points{{
-        "cs_point", "cs_bounds", "cs_ellipse"}};
+    constexpr std::array<const char*, 4U> entry_points{{
+        "cs_point", "cs_bounds", "cs_ellipse", "cs_bounds_window"}};
     WGPUComputePipelineDescriptor descriptor{};
     descriptor.label = webgpu::string_view(
         "ProGPU retained specialized GPU hit-test pipeline");

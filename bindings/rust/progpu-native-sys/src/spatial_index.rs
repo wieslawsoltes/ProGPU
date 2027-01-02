@@ -39,6 +39,7 @@ pub const PROGPU_NATIVE_SPATIAL_GROUP_FLAG_ACTIVE: u32 = 1 << 2;
 pub const PROGPU_NATIVE_SPATIAL_BUILD_FULL: u32 = 0;
 pub const PROGPU_NATIVE_SPATIAL_BUILD_REFIT_ONLY: u32 = 1 << 0;
 pub const PROGPU_NATIVE_SPATIAL_BUILD_ENABLE_TILED_GRID: u32 = 1 << 1;
+pub const PROGPU_NATIVE_SPATIAL_BUILD_DISABLE_TILED_GRID: u32 = 1 << 2;
 
 pub const PROGPU_NATIVE_SPATIAL_ENTITY_AABB: u32 = 0;
 pub const PROGPU_NATIVE_SPATIAL_ENTITY_RECT: u32 = 1;
@@ -326,6 +327,13 @@ unsafe extern "C" {
     pub fn progpu_native_spatial_index_upsert_group_tlas(
         index: *mut progpu_native_spatial_index,
         group_desc: *const progpu_native_spatial_group_tlas_desc,
+    ) -> progpu_native_status;
+    pub fn progpu_native_spatial_index_remove_group_tlas(
+        index: *mut progpu_native_spatial_index,
+        group_id: u32,
+    ) -> progpu_native_status;
+    pub fn progpu_native_spatial_index_clear_groups(
+        index: *mut progpu_native_spatial_index,
     ) -> progpu_native_status;
     pub fn progpu_native_spatial_index_build_or_refit(
         index: *mut progpu_native_spatial_index,

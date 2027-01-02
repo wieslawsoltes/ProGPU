@@ -2,9 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Globalization;
+using System.IO;
 using System.Numerics;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace ProGPU.Transpiler.EffectGraph;
 
@@ -131,15 +133,28 @@ public sealed class CompiledEffectGraph
         int floatOffsetWithinNode = 0)
     {
         ArgumentNullException.ThrowIfNull(passUniformBuffers);
-        if (passUniformBuffers.Length != Passes.Count || floatOffsetWithinNode < 0)
+        if (passUniformBuffers.Length != Passes.Count || floatOffsetWithinNode < 0 || values.IsEmpty)
         {
             return false;
+        }
+
+        for (int i = 0; i < values.Length; i++)
+        {
+            if (!float.IsFinite(values[i]))
+            {
+                return false;
+            }
         }
 
         bool updated = false;
         for (int p = 0; p < Passes.Count; p++)
         {
             var pass = Passes[p];
+            if (passUniformBuffers[p] is null)
+            {
+                return false;
+            }
+
             for (int b = 0; b < pass.UniformBindings.Count; b++)
             {
                 var binding = pass.UniformBindings[b];
@@ -148,21 +163,21 @@ public sealed class CompiledEffectGraph
                     continue;
                 }
 
-                int destOffset = binding.FloatOffset + floatOffsetWithinNode;
                 int available = binding.FloatCount - floatOffsetWithinNode;
-                if (available <= 0 || destOffset + values.Length > passUniformBuffers[p].Length)
+                if (available <= 0)
+                {
+                    continue;
+                }
+
+                int count = Math.Min(values.Length, available);
+                int destOffset = binding.FloatOffset + floatOffsetWithinNode;
+                if (destOffset < 0 || destOffset + count > passUniformBuffers[p].Length)
                 {
                     return false;
                 }
 
-                int count = Math.Min(values.Length, available);
                 for (int i = 0; i < count; i++)
                 {
-                    if (!float.IsFinite(values[i]))
-                    {
-                        return false;
-                    }
-
                     passUniformBuffers[p][destOffset + i] = values[i];
                 }
 
@@ -230,6 +245,253 @@ public static class EffectGraphCompiler
         return errors;
     }
 
+    /// <summary>
+    /// Computes the canonical structural pipeline cache key directly from an <see cref="EffectGraphDefinition"/>
+    /// without emitting WGSL or running ShaderToy transpilation, allowing callers to perform O(V+E) cache lookups.
+    /// </summary>
+    public static string ComputeStructuralCacheKey(EffectGraphDefinition graph) =>
+        ComputeStructuralKey(graph).PipelineCacheKey;
+
+    /// <summary>
+    /// Computes the canonical structural pipeline cache key and 64-bit structural hash directly from an
+    /// <see cref="EffectGraphDefinition"/> without compiling pass shaders.
+    /// </summary>
+    public static (string PipelineCacheKey, ulong StructuralHash) ComputeStructuralKey(EffectGraphDefinition graph)
+    {
+        var errors = Validate(graph);
+        if (errors.Count > 0)
+        {
+            throw new EffectGraphValidationException(errors);
+        }
+
+        var byId = new Dictionary<int, EffectNode>(graph.Nodes.Count);
+        foreach (var node in graph.Nodes)
+        {
+            byId[node.Id] = node;
+        }
+
+        var reachable = new HashSet<int>();
+        var topo = new List<int>();
+        CollectTopo(graph.OutputNodeId, byId, reachable, topo);
+        return ComputeStructuralKeyCore(graph, byId, topo);
+    }
+
+    /// <summary>
+    /// Populates mutable per-pass uniform buffers from <paramref name="graph"/>'s current node parameter values
+    /// without recompiling WGSL, ensuring structural cache hits reflect animated parameter changes.
+    /// </summary>
+    public static void PopulateUniformBuffers(
+        EffectGraphDefinition graph,
+        CompiledEffectGraph compiled,
+        float[][] passUniformBuffers)
+    {
+        ArgumentNullException.ThrowIfNull(graph);
+        ArgumentNullException.ThrowIfNull(compiled);
+        ArgumentNullException.ThrowIfNull(passUniformBuffers);
+
+        var byId = new Dictionary<int, EffectNode>(graph.Nodes.Count);
+        for (int i = 0; i < graph.Nodes.Count; i++)
+        {
+            var node = graph.Nodes[i];
+            byId[node.Id] = node;
+        }
+
+        var temp = new float[40];
+        for (int i = 0; i < compiled.TopologicalOrder.Count; i++)
+        {
+            int nodeId = compiled.TopologicalOrder[i];
+            if (!byId.TryGetValue(nodeId, out EffectNode? n))
+            {
+                continue;
+            }
+
+            int count = PackNodeDynamicUniforms(n, byId, ref temp);
+            if (count > 0)
+            {
+                compiled.TryUpdateNodeUniforms(passUniformBuffers, n.Id, temp.AsSpan(0, count));
+            }
+        }
+    }
+
+    private static int PackNodeDynamicUniforms(EffectNode n, Dictionary<int, EffectNode> byId, ref float[] buffer)
+    {
+        static void WriteVec4(float[] dst, int vecIndex, Vector4 v)
+        {
+            int o = vecIndex * 4;
+            dst[o + 0] = v.X;
+            dst[o + 1] = v.Y;
+            dst[o + 2] = v.Z;
+            dst[o + 3] = v.W;
+        }
+
+        var p = n.ParametersSpan;
+        switch (n.Kind)
+        {
+            case EffectNodeKind.PlanarYuv:
+                WriteVec4(buffer, 0, new Vector4((float)(int)n.YuvColorSpace, (float)(int)n.TransferFunction, n.YuvFullRange ? 1f : 0f, n.Flag0 ? 1f : 0f));
+                WriteVec4(buffer, 1, new Vector4(n.PaperWhiteNits, n.HdrMaxNits, 1f, 0f));
+                return 8;
+
+            case EffectNodeKind.ColorSource:
+                WriteVec4(buffer, 0, n.Color);
+                return 4;
+
+            case EffectNodeKind.ShaderToyGlsl:
+                WriteVec4(buffer, 0, new Vector4(
+                    p.Length > 0 ? p[0] : 0f,
+                    p.Length > 1 ? p[1] : (1f / 60f),
+                    p.Length > 2 ? p[2] : 0f,
+                    p.Length > 3 ? p[3] : 60f));
+                WriteVec4(buffer, 1, p.Length >= 8 ? new Vector4(p[4], p[5], p[6], p[7]) : Vector4.Zero);
+                return 8;
+
+            case EffectNodeKind.ColorMatrix:
+                if (p.Length < 20) return 0;
+                p[..20].CopyTo(buffer);
+                return 20;
+
+            case EffectNodeKind.Tint:
+                WriteVec4(buffer, 0, n.Color);
+                WriteVec4(buffer, 1, new Vector4(p.Length > 0 ? p[0] : 1f, 0f, 0f, 0f));
+                return 8;
+
+            case EffectNodeKind.Saturation:
+            case EffectNodeKind.Sepia:
+            case EffectNodeKind.Invert:
+            case EffectNodeKind.Opacity:
+            case EffectNodeKind.Blend:
+                WriteVec4(buffer, 0, new Vector4(p.Length > 0 ? p[0] : 1f, 0f, 0f, 0f));
+                return 4;
+
+            case EffectNodeKind.BrightnessContrast:
+                WriteVec4(buffer, 0, new Vector4(p.Length > 0 ? p[0] : 0f, p.Length > 1 ? p[1] : 1f, 0f, 0f));
+                return 4;
+
+            case EffectNodeKind.LinearTransfer:
+            case EffectNodeKind.CustomWgslExpr:
+                WriteVec4(buffer, 0, n.Color);
+                WriteVec4(buffer, 1, n.SecondaryColor);
+                return 8;
+
+            case EffectNodeKind.CrossFade:
+                WriteVec4(buffer, 0, new Vector4(p.Length > 0 ? p[0] : 0.5f, 0f, 0f, 0f));
+                return 4;
+
+            case EffectNodeKind.ArithmeticComposite:
+                WriteVec4(buffer, 0, new Vector4(
+                    p.Length > 0 ? p[0] : 0f,
+                    p.Length > 1 ? p[1] : 1f,
+                    p.Length > 2 ? p[2] : 1f,
+                    p.Length > 3 ? p[3] : 0f));
+                return 4;
+
+            case EffectNodeKind.MaterialNoise:
+                WriteVec4(buffer, 0, n.Color);
+                WriteVec4(buffer, 1, new Vector4(
+                    p.Length > 0 ? p[0] : 0.02f,
+                    p.Length > 1 ? p[1] : 0f,
+                    p.Length > 2 ? p[2] : 0f,
+                    0f));
+                return 8;
+
+            case EffectNodeKind.SceneLighting:
+                WriteVec4(buffer, 0, n.Color);
+                WriteVec4(buffer, 1, n.SecondaryColor);
+                WriteVec4(buffer, 2, new Vector4(
+                    p.Length > 0 ? p[0] : 0.25f,
+                    p.Length > 1 ? p[1] : 0.75f,
+                    p.Length > 2 ? p[2] : 0.35f,
+                    p.Length > 3 ? p[3] : 24f));
+                return 12;
+
+            case EffectNodeKind.YuvToRgb:
+            {
+                bool isP010 = n.Flag0 || (n.Inputs.Count == 1 && byId.TryGetValue(n.Inputs[0], out var src) && src.Kind == EffectNodeKind.PlanarYuv && src.Flag0);
+                WriteVec4(buffer, 0, new Vector4((float)(int)n.YuvColorSpace, n.YuvFullRange ? 1f : 0f, isP010 ? 1f : 0f, 0f));
+                return 4;
+            }
+
+            case EffectNodeKind.PqTonemap:
+                WriteVec4(buffer, 0, new Vector4(n.PaperWhiteNits, n.HdrMaxNits, n.Flag0 ? 1f : 0f, 0f));
+                return 4;
+
+            case EffectNodeKind.GaussianBlur:
+                buffer[0] = p.Length > 0 ? MathF.Max(p[0], 0f) : 3f;
+                return 1;
+
+            case EffectNodeKind.DualKawaseBlur:
+                buffer[0] = p.Length > 0 ? MathF.Max(p[0], 0.5f) : 2f;
+                return 1;
+
+            case EffectNodeKind.BoxBlur:
+                buffer[0] = p.Length > 0 ? MathF.Max(p[0], 0f) : 2f;
+                return 1;
+
+            case EffectNodeKind.DropShadow:
+                WriteVec4(buffer, 0, new Vector4(p.Length > 0 ? MathF.Max(p[0], 0f) : 4f, 0f, 0f, 0f));
+                WriteVec4(buffer, 1, n.Color);
+                WriteVec4(buffer, 2, new Vector4(p.Length > 1 ? p[1] : 0f, p.Length > 2 ? p[2] : 4f, n.Flag0 ? 1f : 0f, 0f));
+                return 12;
+
+            case EffectNodeKind.ConvolveMatrix:
+                if (p.Length < 25) return 0;
+                Array.Clear(buffer, 0, 28);
+                p[..25].CopyTo(buffer);
+                WriteVec4(buffer, 7, new Vector4(p.Length > 25 ? p[25] : 1f, p.Length > 26 ? p[26] : 0f, n.Flag0 ? 1f : 0f, 0f));
+                return 32;
+
+            case EffectNodeKind.DisplacementMap:
+                WriteVec4(buffer, 0, new Vector4(p.Length > 0 ? p[0] : 16f, p.Length > 1 ? p[1] : 16f, 0f, 0f));
+                return 4;
+
+            case EffectNodeKind.LiquidGlassRefraction:
+            {
+                static float P(ReadOnlySpan<float> span, int idx, float fallback) => idx < span.Length ? span[idx] : fallback;
+                WriteVec4(buffer, 0, n.Color);
+                WriteVec4(buffer, 1, n.SecondaryColor);
+                WriteVec4(buffer, 2, new Vector4(P(p, 0, 20f), P(p, 1, 20f), P(p, 2, 20f), P(p, 3, 20f)));
+                WriteVec4(buffer, 3, new Vector4(P(p, 4, 0.65f), P(p, 5, 0.22f), P(p, 6, 0.85f), P(p, 7, 0.9f)));
+                WriteVec4(buffer, 4, new Vector4(P(p, 8, -1.1f), P(p, 9, 1.25f), P(p, 10, 18f), P(p, 11, (float)(int)n.GlassShapeKind)));
+                WriteVec4(buffer, 5, new Vector4(P(p, 12, n.Flag0 ? 1f : 0f), P(p, 13, n.Flag1 ? 1f : 0f), P(p, 14, 0f), P(p, 15, 0f)));
+                WriteVec4(buffer, 6, new Vector4(P(p, 16, 0f), P(p, 17, 0f), P(p, 18, 0f), P(p, 19, 0f)));
+                WriteVec4(buffer, 7, new Vector4(P(p, 20, 0f), P(p, 21, 0f), P(p, 22, 0f), P(p, 23, 0f)));
+                WriteVec4(buffer, 8, new Vector4(P(p, 24, 0f), P(p, 25, 0f), P(p, 26, 0f), P(p, 27, 0f)));
+                WriteVec4(buffer, 9, new Vector4(P(p, 28, 14f), P(p, 29, 1f), P(p, 30, 18f), P(p, 31, 1.45f)));
+                return 40;
+            }
+
+            case EffectNodeKind.ShaderTransition:
+                WriteVec4(buffer, 0, new Vector4(
+                    (float)(int)n.TransitionKind,
+                    p.Length > 0 ? p[0] : 0f,
+                    p.Length > 1 ? p[1] : 0.08f,
+                    p.Length > 2 ? p[2] : 0f));
+                WriteVec4(buffer, 1, new Vector4(
+                    p.Length > 3 ? p[3] : 12f,
+                    p.Length > 4 ? p[4] : (n.Flag0 ? 1f : 0f),
+                    n.Inputs.Count >= 3 ? 1f : 0f,
+                    0f));
+                return 8;
+
+            case EffectNodeKind.CustomWgslPass:
+            {
+                int vecCount = Math.Max(1, (p.Length + 3) / 4);
+                int floatCount = vecCount * 4;
+                if (buffer.Length < floatCount)
+                {
+                    buffer = new float[floatCount];
+                }
+
+                Array.Clear(buffer, 0, floatCount);
+                p.CopyTo(buffer);
+                return floatCount;
+            }
+
+            default:
+                return 0;
+        }
+    }
+
     public static CompiledEffectGraph Compile(EffectGraphDefinition graph)
     {
         var errors = Validate(graph);
@@ -289,7 +551,7 @@ public static class EffectGraphCompiler
         int slotCount = AssignPooledIntermediateSlots(logicalPasses);
 
         // 6. Compute canonical structural hash independent of dynamic uniform float values.
-        (string cacheKey, ulong structuralHash) = ComputeStructuralCacheKey(graph, byId, topo, logicalPasses, slotCount);
+        (string cacheKey, ulong structuralHash) = ComputeStructuralKeyCore(graph, byId, topo);
 
         // 7. Build final immutable CompiledEffectPass list.
         var compiledPasses = new List<CompiledEffectPass>(logicalPasses.Count);
@@ -967,7 +1229,7 @@ public static class EffectGraphCompiler
                     else
                     {
                         helpersNeeded.Add("yuv");
-                        body.AppendLine($"    let rgb_{id}: vec3<f32> = eg_ycbcr_to_rgb(y_raw_{id}, uv_raw_{id}.x, uv_raw_{id}.y, u32(u_pass.p[{u}].x + 0.5), u32(u_pass.p[{u}].z + 0.5));");
+                        body.AppendLine($"    let rgb_{id}: vec3<f32> = eg_ycbcr_to_rgb(y_raw_{id}, uv_raw_{id}.x, uv_raw_{id}.y, u32(u_pass.p[{u}].x + 0.5), u32(u_pass.p[{u}].z + 0.5), u32(u_pass.p[{u}].w + 0.5));");
                         body.AppendLine($"    let v_{id}: vec4<f32> = vec4<f32>(rgb_{id}, 1.0);");
                     }
 
@@ -1045,9 +1307,8 @@ public static class EffectGraphCompiler
                     string src = ResolveInputExpr(n.Inputs[0]);
                     float sat = n.ParametersSpan.Length > 0 ? n.ParametersSpan[0] : 1f;
                     int u = AllocUniformVec4s(n, new[] { new Vector4(sat, 0f, 0f, 0f) });
-                    body.AppendLine($"    let sat_in_{id}: vec4<f32> = {src};");
-                    body.AppendLine($"    let sat_l_{id}: f32 = dot(sat_in_{id}.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));");
-                    body.AppendLine($"    let v_{id}: vec4<f32> = vec4<f32>(clamp(mix(vec3<f32>(sat_l_{id}), sat_in_{id}.rgb, max(u_pass.p[{u}].x, 0.0)), vec3<f32>(0.0), vec3<f32>(1.0)), sat_in_{id}.a);");
+                    helpersNeeded.Add("saturation");
+                    body.AppendLine($"    let v_{id}: vec4<f32> = eg_saturation({src}, u_pass.p[{u}].x);");
                     break;
                 }
 
@@ -1056,9 +1317,8 @@ public static class EffectGraphCompiler
                     string src = ResolveInputExpr(n.Inputs[0]);
                     float amt = n.ParametersSpan.Length > 0 ? n.ParametersSpan[0] : 1f;
                     int u = AllocUniformVec4s(n, new[] { new Vector4(amt, 0f, 0f, 0f) });
-                    body.AppendLine($"    let sep_in_{id}: vec4<f32> = {src};");
-                    body.AppendLine($"    let sep_c_{id}: vec3<f32> = vec3<f32>(dot(sep_in_{id}.rgb, vec3<f32>(0.393, 0.769, 0.189)), dot(sep_in_{id}.rgb, vec3<f32>(0.349, 0.686, 0.168)), dot(sep_in_{id}.rgb, vec3<f32>(0.272, 0.534, 0.131)));");
-                    body.AppendLine($"    let v_{id}: vec4<f32> = vec4<f32>(clamp(mix(sep_in_{id}.rgb, sep_c_{id}, clamp(u_pass.p[{u}].x, 0.0, 1.0)), vec3<f32>(0.0), vec3<f32>(1.0)), sep_in_{id}.a);");
+                    helpersNeeded.Add("sepia");
+                    body.AppendLine($"    let v_{id}: vec4<f32> = eg_sepia({src}, u_pass.p[{u}].x);");
                     break;
                 }
 
@@ -1068,9 +1328,8 @@ public static class EffectGraphCompiler
                     float br = n.ParametersSpan.Length > 0 ? n.ParametersSpan[0] : 0f;
                     float ct = n.ParametersSpan.Length > 1 ? n.ParametersSpan[1] : 1f;
                     int u = AllocUniformVec4s(n, new[] { new Vector4(br, ct, 0f, 0f) });
-                    body.AppendLine($"    let bc_in_{id}: vec4<f32> = {src};");
-                    body.AppendLine($"    let bc_rgb_{id}: vec3<f32> = clamp((bc_in_{id}.rgb + vec3<f32>(u_pass.p[{u}].x) - vec3<f32>(0.5)) * u_pass.p[{u}].y + vec3<f32>(0.5), vec3<f32>(0.0), vec3<f32>(1.0));");
-                    body.AppendLine($"    let v_{id}: vec4<f32> = vec4<f32>(bc_rgb_{id}, bc_in_{id}.a);");
+                    helpersNeeded.Add("brightness_contrast");
+                    body.AppendLine($"    let v_{id}: vec4<f32> = eg_brightness_contrast({src}, u_pass.p[{u}].x, u_pass.p[{u}].y);");
                     break;
                 }
 
@@ -1079,8 +1338,8 @@ public static class EffectGraphCompiler
                     string src = ResolveInputExpr(n.Inputs[0]);
                     float amt = n.ParametersSpan.Length > 0 ? n.ParametersSpan[0] : 1f;
                     int u = AllocUniformVec4s(n, new[] { new Vector4(amt, 0f, 0f, 0f) });
-                    body.AppendLine($"    let inv_in_{id}: vec4<f32> = {src};");
-                    body.AppendLine($"    let v_{id}: vec4<f32> = vec4<f32>(mix(inv_in_{id}.rgb, vec3<f32>(1.0) - inv_in_{id}.rgb, clamp(u_pass.p[{u}].x, 0.0, 1.0)), inv_in_{id}.a);");
+                    helpersNeeded.Add("invert");
+                    body.AppendLine($"    let v_{id}: vec4<f32> = eg_invert({src}, u_pass.p[{u}].x);");
                     break;
                 }
 
@@ -1088,7 +1347,8 @@ public static class EffectGraphCompiler
                 {
                     string src = ResolveInputExpr(n.Inputs[0]);
                     int u = AllocUniformVec4s(n, new[] { n.Color, n.SecondaryColor });
-                    body.AppendLine($"    let v_{id}: vec4<f32> = clamp({src} * u_pass.p[{u}] + u_pass.p[{u + 1}], vec4<f32>(0.0), vec4<f32>(1.0));");
+                    helpersNeeded.Add("linear_transfer");
+                    body.AppendLine($"    let v_{id}: vec4<f32> = eg_linear_transfer({src}, u_pass.p[{u}], u_pass.p[{u + 1}]);");
                     break;
                 }
 
@@ -1199,10 +1459,11 @@ public static class EffectGraphCompiler
                 case EffectNodeKind.YuvToRgb:
                 {
                     string src = ResolveInputExpr(n.Inputs[0]);
-                    int u = AllocUniformVec4s(n, new[] { new Vector4((float)(int)n.YuvColorSpace, n.YuvFullRange ? 1f : 0f, 0f, 0f) });
+                    bool isP010 = n.Flag0 || (byId[n.Inputs[0]].Kind == EffectNodeKind.PlanarYuv && byId[n.Inputs[0]].Flag0);
+                    int u = AllocUniformVec4s(n, new[] { new Vector4((float)(int)n.YuvColorSpace, n.YuvFullRange ? 1f : 0f, isP010 ? 1f : 0f, 0f) });
                     helpersNeeded.Add("yuv");
                     body.AppendLine($"    let yuv_in_{id}: vec4<f32> = {src};");
-                    body.AppendLine($"    let v_{id}: vec4<f32> = vec4<f32>(eg_ycbcr_to_rgb(yuv_in_{id}.r, yuv_in_{id}.g, yuv_in_{id}.b, u32(u_pass.p[{u}].x + 0.5), u32(u_pass.p[{u}].y + 0.5)), yuv_in_{id}.a);");
+                    body.AppendLine($"    let v_{id}: vec4<f32> = vec4<f32>(eg_ycbcr_to_rgb(yuv_in_{id}.r, yuv_in_{id}.g, yuv_in_{id}.b, u32(u_pass.p[{u}].x + 0.5), u32(u_pass.p[{u}].y + 0.5), u32(u_pass.p[{u}].z + 0.5)), yuv_in_{id}.a);");
                     break;
                 }
 
@@ -1253,14 +1514,11 @@ public static class EffectGraphCompiler
         var wgsl = new StringBuilder();
         EmitStandardHeader(wgsl, uniformVec4s.Count, passInputs.Count);
         EmitHelpers(wgsl, helpersNeeded, shaderToyHelperWgsl);
-        wgsl.AppendLine("@fragment");
-        wgsl.AppendLine("fn fs_main(in: VsOut) -> @location(0) vec4<f32> {");
-        wgsl.AppendLine("    let uv: vec2<f32> = clamp(in.uv, vec2<f32>(0.0), vec2<f32>(1.0));");
-        wgsl.AppendLine("    let dims: vec2<f32> = max(select(vec2<f32>(textureDimensions(u_tex0)), u_pass.viewport.xy, u_pass.viewport.x > 0.0 && u_pass.viewport.y > 0.0), vec2<f32>(1.0));");
-        wgsl.AppendLine("    let frag_pos: vec2<f32> = in.position.xy;");
-        wgsl.Append(body);
-        wgsl.AppendLine($"    return v_{rootNode.Id};");
-        wgsl.AppendLine("}");
+        string fusedBody = body.ToString() + $"    return v_{rootNode.Id};";
+        string fusedPass = GetPassTemplate("PASS_FUSED_TEMPLATE")
+            .Replace("fn fs_fused_template(", "fn fs_main(", StringComparison.Ordinal)
+            .Replace("    // @slot:FUSED_BODY\n    return vec4<f32>(0.0);", fusedBody.TrimEnd('\r', '\n'), StringComparison.Ordinal);
+        wgsl.AppendLine(fusedPass);
 
         var lp = new LogicalPass
         {
@@ -1357,7 +1615,7 @@ public static class EffectGraphCompiler
             UniformFloats = PackUniformFloats(uniformsH),
             UniformBindings = new List<EffectUniformBinding>
             {
-                new(node.Name, node.Id, passH, 0, 1, 4, 4)
+                new(node.Name, node.Id, passH, 0, 1, 4, 1)
             },
             SamplerMode = node.SamplerMode,
             Inputs = new List<PassInputRef> { inputRef },
@@ -1377,7 +1635,7 @@ public static class EffectGraphCompiler
             UniformFloats = PackUniformFloats(uniformsV),
             UniformBindings = new List<EffectUniformBinding>
             {
-                new(node.Name, node.Id, passV, 0, 1, 4, 4)
+                new(node.Name, node.Id, passV, 0, 1, 4, 1)
             },
             SamplerMode = node.SamplerMode,
             Inputs = new List<PassInputRef>
@@ -1419,7 +1677,7 @@ public static class EffectGraphCompiler
                 UniformFloats = PackUniformFloats(u),
                 UniformBindings = new List<EffectUniformBinding>
                 {
-                    new(node.Name, node.Id, idx, 0, 1, 4, 4)
+                    new(node.Name, node.Id, idx, 0, 1, 4, 1)
                 },
                 SamplerMode = node.SamplerMode,
                 Inputs = new List<PassInputRef> { currentInput },
@@ -1449,7 +1707,7 @@ public static class EffectGraphCompiler
                 UniformFloats = PackUniformFloats(u),
                 UniformBindings = new List<EffectUniformBinding>
                 {
-                    new(node.Name, node.Id, idx, 0, 1, 4, 4)
+                    new(node.Name, node.Id, idx, 0, 1, 4, 1)
                 },
                 SamplerMode = node.SamplerMode,
                 Inputs = new List<PassInputRef> { currentInput },
@@ -1488,7 +1746,7 @@ public static class EffectGraphCompiler
             Label = $"BoxBlurH_{node.Name}",
             WgslSource = wgsl,
             UniformFloats = PackUniformFloats(new List<Vector4> { new(radius, 1f, 0f, 0f) }),
-            UniformBindings = new List<EffectUniformBinding> { new(node.Name, node.Id, passH, 0, 1, 4, 4) },
+            UniformBindings = new List<EffectUniformBinding> { new(node.Name, node.Id, passH, 0, 1, 4, 1) },
             SamplerMode = node.SamplerMode,
             Inputs = new List<PassInputRef> { inputRef },
             DownsampleShift = 0,
@@ -1503,7 +1761,7 @@ public static class EffectGraphCompiler
             Label = $"BoxBlurV_{node.Name}",
             WgslSource = wgsl,
             UniformFloats = PackUniformFloats(new List<Vector4> { new(radius, 0f, 1f, 0f) }),
-            UniformBindings = new List<EffectUniformBinding> { new(node.Name, node.Id, passV, 0, 1, 4, 4) },
+            UniformBindings = new List<EffectUniformBinding> { new(node.Name, node.Id, passV, 0, 1, 4, 1) },
             SamplerMode = node.SamplerMode,
             Inputs = new List<PassInputRef>
             {
@@ -1533,13 +1791,15 @@ public static class EffectGraphCompiler
         var inputRef = ResolveMaterializedInput(node.Inputs[0], byId, nodeToProducerPass);
         string blurWgsl = BuildSeparableGaussianWgsl();
 
+        // Bind only scalar sigma (FloatCount = 1) on blur passes so updating DropShadow uniforms
+        // never clobbers the horizontal (1, 0) / vertical (0, 1) blur direction vectors.
         int passH = logicalPasses.Count;
         logicalPasses.Add(new LogicalPass
         {
             Label = $"DropShadowBlurH_{node.Name}",
             WgslSource = blurWgsl,
             UniformFloats = PackUniformFloats(new List<Vector4> { new(sigma, 1f, 0f, 0f) }),
-            UniformBindings = new List<EffectUniformBinding> { new(node.Name + "_blur", node.Id, passH, 0, 1, 4, 4) },
+            UniformBindings = new List<EffectUniformBinding> { new(node.Name + "_blur", node.Id, passH, 0, 1, 4, 1) },
             SamplerMode = EffectSamplerMode.LinearClamp,
             Inputs = new List<PassInputRef> { inputRef },
             DownsampleShift = 0,
@@ -1554,7 +1814,7 @@ public static class EffectGraphCompiler
             Label = $"DropShadowBlurV_{node.Name}",
             WgslSource = blurWgsl,
             UniformFloats = PackUniformFloats(new List<Vector4> { new(sigma, 0f, 1f, 0f) }),
-            UniformBindings = new List<EffectUniformBinding> { new(node.Name + "_blur", node.Id, passV, 0, 1, 4, 4) },
+            UniformBindings = new List<EffectUniformBinding> { new(node.Name + "_blur", node.Id, passV, 0, 1, 4, 1) },
             SamplerMode = EffectSamplerMode.LinearClamp,
             Inputs = new List<PassInputRef>
             {
@@ -1566,9 +1826,11 @@ public static class EffectGraphCompiler
             FusedNodeIds = new List<int> { node.Id }
         });
 
+        // Compose layout: p[0] = (sigma, 0, 0, 0), p[1] = shadowColor, p[2] = (dx, dy, shadowOnly, 0).
         int passCompose = logicalPasses.Count;
         var composeUniforms = new List<Vector4>
         {
+            new(sigma, 0f, 0f, 0f),
             node.Color,
             new(dx, dy, node.Flag0 ? 1f : 0f, 0f)
         };
@@ -1577,7 +1839,7 @@ public static class EffectGraphCompiler
             Label = $"DropShadowCompose_{node.Name}",
             WgslSource = BuildDropShadowComposeWgsl(),
             UniformFloats = PackUniformFloats(composeUniforms),
-            UniformBindings = new List<EffectUniformBinding> { new(node.Name, node.Id, passCompose, 0, 2, 4, 8) },
+            UniformBindings = new List<EffectUniformBinding> { new(node.Name, node.Id, passCompose, 0, 3, 4, 12) },
             SamplerMode = EffectSamplerMode.LinearClamp,
             Inputs = new List<PassInputRef>
             {
@@ -1799,10 +2061,10 @@ public static class EffectGraphCompiler
             var sb = new StringBuilder();
             EmitStandardHeader(sb, vecCount, passInputs.Count);
             sb.AppendLine(node.CustomCode);
-            sb.AppendLine("@fragment");
-            sb.AppendLine("fn fs_main(in: VsOut) -> @location(0) vec4<f32> {");
-            sb.AppendLine("    return effect_main(clamp(in.uv, vec2<f32>(0.0), vec2<f32>(1.0)));");
-            sb.AppendLine("}");
+            string customWrapper = GetPassTemplate("PASS_CUSTOM_WGSL_WRAPPER")
+                .Replace("fn fs_custom_wgsl(", "fn fs_main(", StringComparison.Ordinal)
+                .Replace("    // @slot:CUSTOM_WGSL_RETURN\n    return textureSampleLevel(u_tex0, u_sampler, uv, 0.0);", "    return effect_main(uv);", StringComparison.Ordinal);
+            sb.AppendLine(customWrapper);
             wgsl = sb.ToString();
         }
 
@@ -1903,22 +2165,27 @@ public static class EffectGraphCompiler
     // Canonical Structural Hash (Independent of Dynamic Uniform Values!)
     // =========================================================================
 
-    private static (string CacheKey, ulong StructuralHash) ComputeStructuralCacheKey(
+    private static (string CacheKey, ulong StructuralHash) ComputeStructuralKeyCore(
         EffectGraphDefinition graph,
         Dictionary<int, EffectNode> byId,
-        List<int> topo,
-        List<LogicalPass> passes,
-        int slotCount)
+        List<int> topo)
     {
+        var topoIndex = new Dictionary<int, int>(topo.Count);
+        for (int i = 0; i < topo.Count; i++)
+        {
+            topoIndex[topo[i]] = i;
+        }
+
         var sb = new StringBuilder(512);
-        sb.Append("EGv1|fmt=").Append((int)graph.OutputFormat)
-            .Append("|slots=").Append(slotCount)
-            .Append("|passes=").Append(passes.Count)
+        sb.Append("EGv2|fmt=").Append((int)graph.OutputFormat)
             .Append("|nodes=");
 
-        foreach (int id in topo)
+        for (int i = 0; i < topo.Count; i++)
         {
-            var n = byId[id];
+            var n = byId[topo[i]];
+            int customPassVecCount = n.Kind == EffectNodeKind.CustomWgslPass
+                ? Math.Max(1, (n.Parameters.Count + 3) / 4)
+                : 0;
             sb.Append('(')
                 .Append((int)n.Kind).Append(',')
                 .Append(n.ImageSlot).Append(',')
@@ -1931,7 +2198,8 @@ public static class EffectGraphCompiler
                 .Append((int)n.GlassShapeKind).Append(',')
                 .Append(n.Kind == EffectNodeKind.DualKawaseBlur ? n.BlurIterations : 0).Append(',')
                 .Append(n.ExtraTextureCount).Append(',')
-                // Structural boolean flags only (exclude dynamic runtime flags like LiquidGlass reduceTransparency/highContrast)
+                .Append(customPassVecCount).Append(',')
+                // Structural boolean flags only (exclude dynamic runtime flags like LiquidGlass reduceTransparency/highContrast).
                 .Append(n.Kind is EffectNodeKind.ColorMatrix or EffectNodeKind.ArithmeticComposite or EffectNodeKind.AlphaMask or EffectNodeKind.ConvolveMatrix or EffectNodeKind.DropShadow or EffectNodeKind.CustomWgslPass or EffectNodeKind.PqTonemap or EffectNodeKind.PlanarYuv
                     ? (n.Flag0 ? '1' : '0')
                     : '0')
@@ -1939,7 +2207,7 @@ public static class EffectGraphCompiler
             for (int k = 0; k < n.Inputs.Count; k++)
             {
                 if (k > 0) sb.Append(',');
-                sb.Append(topo.IndexOf(n.Inputs[k]));
+                sb.Append(topoIndex[n.Inputs[k]]);
             }
 
             sb.Append(']');
@@ -1949,25 +2217,6 @@ public static class EffectGraphCompiler
             }
 
             sb.Append(')');
-        }
-
-        sb.Append("|plan=");
-        for (int i = 0; i < passes.Count; i++)
-        {
-            var lp = passes[i];
-            sb.Append('[')
-                .Append(lp.AssignedSlot).Append(',')
-                .Append(lp.DownsampleShift).Append(',')
-                .Append((int)lp.SamplerMode).Append(',')
-                .Append((int)lp.TargetFormat).Append(',')
-                .Append(lp.UniformFloats.Length).Append(',');
-            for (int k = 0; k < lp.Inputs.Count; k++)
-            {
-                var inp = lp.Inputs[k];
-                sb.Append((int)inp.ExternalKind).Append(':').Append(inp.ProducerPassIndex >= 0 ? passes[inp.ProducerPassIndex].AssignedSlot : inp.ExternalSlot).Append(';');
-            }
-
-            sb.Append(']');
         }
 
         byte[] utf8 = Encoding.UTF8.GetBytes(sb.ToString());
@@ -1983,6 +2232,88 @@ public static class EffectGraphCompiler
         }
 
         return (hexKey, fnv);
+    }
+
+    // =========================================================================
+    // Embedded WGSL Template Loader
+    // =========================================================================
+
+    private static readonly Lazy<IReadOnlyDictionary<string, string>> CommonTemplates =
+        new(() => LoadEmbeddedSections("ProGPU.Transpiler.Shaders.EffectGraphCommon.wgsl"));
+
+    private static readonly Lazy<IReadOnlyDictionary<string, string>> PassTemplates =
+        new(() => LoadEmbeddedSections("ProGPU.Transpiler.Shaders.EffectGraphPasses.wgsl"));
+
+    private static IReadOnlyDictionary<string, string> LoadEmbeddedSections(string resourceName)
+    {
+        var assembly = typeof(EffectGraphCompiler).Assembly;
+        using Stream stream = assembly.GetManifestResourceStream(resourceName)
+            ?? throw new InvalidOperationException($"Missing embedded shader resource '{resourceName}'.");
+        using var reader = new StreamReader(stream, Encoding.UTF8);
+        string raw = reader.ReadToEnd().Replace("\r\n", "\n", StringComparison.Ordinal);
+
+        var sections = new Dictionary<string, string>(StringComparer.Ordinal);
+        string? currentSection = null;
+        var currentBody = new StringBuilder();
+
+        string[] lines = raw.Split('\n');
+        for (int i = 0; i < lines.Length; i++)
+        {
+            string line = lines[i];
+            const string startMarker = "// @section:";
+            const string endMarker = "// @endsection:";
+
+            if (line.StartsWith(startMarker, StringComparison.Ordinal))
+            {
+                currentSection = line[startMarker.Length..].Trim();
+                currentBody.Clear();
+                continue;
+            }
+
+            if (line.StartsWith(endMarker, StringComparison.Ordinal))
+            {
+                if (currentSection is not null)
+                {
+                    sections[currentSection] = currentBody.ToString().TrimEnd('\n');
+                    currentSection = null;
+                    currentBody.Clear();
+                }
+
+                continue;
+            }
+
+            if (currentSection is not null)
+            {
+                if (currentBody.Length > 0)
+                {
+                    currentBody.Append('\n');
+                }
+
+                currentBody.Append(line);
+            }
+        }
+
+        return sections;
+    }
+
+    private static string GetCommonTemplate(string section)
+    {
+        if (CommonTemplates.Value.TryGetValue(section, out string? value))
+        {
+            return value;
+        }
+
+        throw new InvalidOperationException($"Missing WGSL helper template section '{section}'.");
+    }
+
+    private static string GetPassTemplate(string section)
+    {
+        if (PassTemplates.Value.TryGetValue(section, out string? value))
+        {
+            return value;
+        }
+
+        throw new InvalidOperationException($"Missing WGSL pass template section '{section}'.");
     }
 
     // =========================================================================
@@ -2010,32 +2341,19 @@ public static class EffectGraphCompiler
         int safeParams = Math.Max(paramVec4Count, 1);
         int safeTextures = Math.Clamp(textureCount, 1, EffectGraphLimits.MaxPassInputs);
 
-        sb.AppendLine("struct PassUniforms {");
-        sb.AppendLine("    viewport: vec4<f32>,");
-        sb.AppendLine($"    p: array<vec4<f32>, {safeParams}>,");
-        sb.AppendLine("};");
-        sb.AppendLine("@group(0) @binding(0) var<uniform> u_pass: PassUniforms;");
-        sb.AppendLine("@group(0) @binding(1) var u_sampler: sampler;");
-        for (int i = 0; i < safeTextures; i++)
+        string uniformStruct = GetPassTemplate("HEADER_UNIFORM_STRUCT")
+            .Replace("array<vec4<f32>, 10>", $"array<vec4<f32>, {safeParams}>", StringComparison.Ordinal);
+        sb.AppendLine(uniformStruct);
+        sb.AppendLine(GetPassTemplate("HEADER_BINDINGS_BASE"));
+
+        string[] textureLines = GetPassTemplate("HEADER_TEXTURE_BINDINGS").Split('\n');
+        for (int i = 0; i < safeTextures && i < textureLines.Length; i++)
         {
-            sb.AppendLine($"@group(0) @binding({2 + i}) var u_tex{i}: texture_2d<f32>;");
+            sb.AppendLine(textureLines[i]);
         }
 
         sb.AppendLine();
-        sb.AppendLine("struct VsOut {");
-        sb.AppendLine("    @builtin(position) position: vec4<f32>,");
-        sb.AppendLine("    @location(0) uv: vec2<f32>,");
-        sb.AppendLine("};");
-        sb.AppendLine();
-        sb.AppendLine("@vertex");
-        sb.AppendLine("fn vs_main(@builtin(vertex_index) vid: u32) -> VsOut {");
-        sb.AppendLine("    let x = select(-1.0, 3.0, vid == 1u);");
-        sb.AppendLine("    let y = select(-1.0, 3.0, vid == 2u);");
-        sb.AppendLine("    var out: VsOut;");
-        sb.AppendLine("    out.position = vec4<f32>(x, y, 0.0, 1.0);");
-        sb.AppendLine("    out.uv = vec2<f32>(0.5 * x + 0.5, 0.5 - 0.5 * y);");
-        sb.AppendLine("    return out;");
-        sb.AppendLine("}");
+        sb.AppendLine(GetPassTemplate("HEADER_VERTEX"));
         sb.AppendLine();
     }
 
@@ -2043,282 +2361,82 @@ public static class EffectGraphCompiler
     {
         if (needed.Contains("color_matrix"))
         {
-            sb.AppendLine("""
-fn eg_color_matrix(c: vec4<f32>, r0: vec4<f32>, r1: vec4<f32>, r2: vec4<f32>, r3: vec4<f32>, off: vec4<f32>, premul_in: bool) -> vec4<f32> {
-    var s = c;
-    if (!premul_in && c.a > 0.00001) {
-        s = vec4<f32>(c.rgb / c.a, c.a);
-    }
-    var out = s.r * r0 + s.g * r1 + s.b * r2 + s.a * r3 + off;
-    out = clamp(out, vec4<f32>(0.0), vec4<f32>(1.0));
-    if (!premul_in) {
-        out = vec4<f32>(out.rgb * out.a, out.a);
-    }
-    return out;
-}
-""");
+            sb.AppendLine(GetCommonTemplate("color_matrix"));
+        }
+
+        if (needed.Contains("saturation"))
+        {
+            sb.AppendLine(GetCommonTemplate("saturation"));
+        }
+
+        if (needed.Contains("sepia"))
+        {
+            sb.AppendLine(GetCommonTemplate("sepia"));
+        }
+
+        if (needed.Contains("brightness_contrast"))
+        {
+            sb.AppendLine(GetCommonTemplate("brightness_contrast"));
+        }
+
+        if (needed.Contains("invert"))
+        {
+            sb.AppendLine(GetCommonTemplate("invert"));
+        }
+
+        if (needed.Contains("linear_transfer"))
+        {
+            sb.AppendLine(GetCommonTemplate("linear_transfer"));
         }
 
         if (needed.Contains("noise") || needed.Contains("blend"))
         {
-            sb.AppendLine("""
-fn eg_hash_noise(pos: vec2<f32>) -> f32 {
-    let v = dot(floor(pos), vec2<f32>(12.9898, 78.233));
-    return fract(sin(v) * 43758.5453);
-}
-""");
+            sb.AppendLine(GetCommonTemplate("noise"));
         }
 
         if (needed.Contains("blend"))
         {
-            sb.AppendLine("""
-fn eg_lum(c: vec3<f32>) -> f32 {
-    return dot(c, vec3<f32>(0.3, 0.59, 0.11));
-}
-fn eg_sat_val(c: vec3<f32>) -> f32 {
-    return max(max(c.r, c.g), c.b) - min(min(c.r, c.g), c.b);
-}
-fn eg_clip_color(in_c: vec3<f32>) -> vec3<f32> {
-    var c = in_c;
-    let l = eg_lum(c);
-    let n = min(min(c.r, c.g), c.b);
-    let x = max(max(c.r, c.g), c.b);
-    if (n < 0.0 && l > n) {
-        c = vec3<f32>(l) + (c - vec3<f32>(l)) * l / (l - n);
-    }
-    if (x > 1.0 && x > l) {
-        c = vec3<f32>(l) + (c - vec3<f32>(l)) * (1.0 - l) / (x - l);
-    }
-    return c;
-}
-fn eg_set_lum(c: vec3<f32>, l: f32) -> vec3<f32> {
-    return eg_clip_color(c + vec3<f32>(l - eg_lum(c)));
-}
-fn eg_set_sat(in_c: vec3<f32>, s: f32) -> vec3<f32> {
-    let cmin = min(min(in_c.r, in_c.g), in_c.b);
-    let cmax = max(max(in_c.r, in_c.g), in_c.b);
-    let span = cmax - cmin;
-    if (span <= 0.00001) {
-        return vec3<f32>(0.0);
-    }
-    return (in_c - vec3<f32>(cmin)) * (s / span);
-}
-fn eg_soft_light_ch(b: f32, s: f32) -> f32 {
-    if (s <= 0.5) {
-        return b - (1.0 - 2.0 * s) * b * (1.0 - b);
-    }
-    let d = select(sqrt(max(b, 0.0)), ((16.0 * b - 12.0) * b + 4.0) * b, b <= 0.25);
-    return b + (2.0 * s - 1.0) * (d - b);
-}
-fn eg_dodge_ch(b: f32, s: f32) -> f32 {
-    if (b <= 0.0) { return 0.0; }
-    if (s >= 1.0) { return 1.0; }
-    return min(1.0, b / max(1.0 - s, 0.00001));
-}
-fn eg_burn_ch(b: f32, s: f32) -> f32 {
-    if (b >= 1.0) { return 1.0; }
-    if (s <= 0.0) { return 0.0; }
-    return 1.0 - min(1.0, (1.0 - b) / max(s, 0.00001));
-}
-fn eg_blend_ch(mode: u32, b: f32, s: f32) -> f32 {
-    switch mode {
-        case 1u { return b * s; }
-        case 2u { return b + s - b * s; }
-        case 3u { return select(1.0 - 2.0 * (1.0 - b) * (1.0 - s), 2.0 * b * s, b <= 0.5); }
-        case 4u { return min(b, s); }
-        case 5u { return max(b, s); }
-        case 6u { return eg_dodge_ch(b, s); }
-        case 7u { return eg_burn_ch(b, s); }
-        case 8u { return select(1.0 - 2.0 * (1.0 - b) * (1.0 - s), 2.0 * b * s, s <= 0.5); }
-        case 9u { return eg_soft_light_ch(b, s); }
-        case 10u { return abs(b - s); }
-        case 11u { return b + s - 2.0 * b * s; }
-        case 16u { return max(b + s - 1.0, 0.0); }
-        case 17u {
-            if (s <= 0.5) { return eg_burn_ch(b, 2.0 * s); }
-            return eg_dodge_ch(b, 2.0 * s - 1.0);
-        }
-        case 18u { return clamp(b + 2.0 * s - 1.0, 0.0, 1.0); }
-        case 19u {
-            if (s <= 0.5) { return min(b, 2.0 * s); }
-            return max(b, 2.0 * s - 1.0);
-        }
-        case 20u { return select(0.0, 1.0, b + s >= 1.0); }
-        case 23u { return max(b - s, 0.0); }
-        case 24u {
-            if (s <= 0.00001) { return select(1.0, 0.0, b <= 0.0); }
-            return min(b / s, 1.0);
-        }
-        default { return s; }
-    }
-}
-fn eg_blend(dst: vec4<f32>, src_in: vec4<f32>, mode: u32, opacity: f32, frag_pos: vec2<f32>) -> vec4<f32> {
-    let sa = clamp(src_in.a * opacity, 0.0, 1.0);
-    let da = clamp(dst.a, 0.0, 1.0);
-    let s_rgb = select(vec3<f32>(0.0), clamp(src_in.rgb / max(src_in.a, 0.00001), vec3<f32>(0.0), vec3<f32>(1.0)), src_in.a > 0.00001);
-    let d_rgb = select(vec3<f32>(0.0), clamp(dst.rgb / max(da, 0.00001), vec3<f32>(0.0), vec3<f32>(1.0)), da > 0.00001);
-    if (mode == 25u) {
-        if (sa > 0.0 && eg_hash_noise(frag_pos) < sa) {
-            return vec4<f32>(s_rgb, 1.0);
-        }
-        return dst;
-    }
-    var mixed = s_rgb;
-    if (mode == 12u) {
-        mixed = eg_set_lum(eg_set_sat(s_rgb, eg_sat_val(d_rgb)), eg_lum(d_rgb));
-    } else if (mode == 13u) {
-        mixed = eg_set_lum(eg_set_sat(d_rgb, eg_sat_val(s_rgb)), eg_lum(d_rgb));
-    } else if (mode == 14u) {
-        mixed = eg_set_lum(s_rgb, eg_lum(d_rgb));
-    } else if (mode == 15u) {
-        mixed = eg_set_lum(d_rgb, eg_lum(s_rgb));
-    } else if (mode == 21u) {
-        mixed = select(d_rgb, s_rgb, eg_lum(s_rgb) < eg_lum(d_rgb));
-    } else if (mode == 22u) {
-        mixed = select(d_rgb, s_rgb, eg_lum(s_rgb) > eg_lum(d_rgb));
-    } else if (mode != 0u) {
-        mixed = vec3<f32>(eg_blend_ch(mode, d_rgb.r, s_rgb.r), eg_blend_ch(mode, d_rgb.g, s_rgb.g), eg_blend_ch(mode, d_rgb.b, s_rgb.b));
-    }
-    let out_a = sa + da - sa * da;
-    let src_premul = s_rgb * sa;
-    let out_rgb = src_premul * (1.0 - da) + dst.rgb * (1.0 - sa) + mixed * sa * da;
-    return clamp(vec4<f32>(out_rgb, out_a), vec4<f32>(0.0), vec4<f32>(1.0));
-}
-""");
+            sb.AppendLine(GetCommonTemplate("blend"));
         }
 
         if (needed.Contains("yuv"))
         {
-            sb.AppendLine("""
-fn eg_ycbcr_to_rgb(y_raw: f32, cb_raw: f32, cr_raw: f32, matrix_id: u32, full_range: u32) -> vec3<f32> {
-    let y_lim = (y_raw - (16.0 / 255.0)) * (255.0 / 219.0);
-    let cb_lim = (cb_raw - (128.0 / 255.0)) * (255.0 / 224.0);
-    let cr_lim = (cr_raw - (128.0 / 255.0)) * (255.0 / 224.0);
-    let y = select(y_lim, y_raw, full_range == 1u);
-    let cb = select(cb_lim, cb_raw - 0.5, full_range == 1u);
-    let cr = select(cr_lim, cr_raw - 0.5, full_range == 1u);
-    let rgb601 = vec3<f32>(y + 1.402 * cr, y - 0.344136 * cb - 0.714136 * cr, y + 1.772 * cb);
-    let rgb709 = vec3<f32>(y + 1.5748 * cr, y - 0.187324 * cb - 0.468124 * cr, y + 1.8556 * cb);
-    let rgb2020 = vec3<f32>(y + 1.4746 * cr, y - 0.164553 * cb - 0.571353 * cr, y + 1.8814 * cb);
-    let m1 = select(rgb601, rgb709, matrix_id == 1u);
-    return clamp(select(m1, rgb2020, matrix_id == 2u), vec3<f32>(0.0), vec3<f32>(1.0));
-}
-""");
+            sb.AppendLine(GetCommonTemplate("yuv"));
         }
 
         if (needed.Contains("pq"))
         {
-            sb.AppendLine("""
-fn eg_pq_to_nits(pq: vec3<f32>) -> vec3<f32> {
-    let v = clamp(pq, vec3<f32>(0.0), vec3<f32>(1.0));
-    let vp = pow(v, vec3<f32>(1.0 / 78.84375));
-    let num = max(vp - vec3<f32>(0.8359375), vec3<f32>(0.0));
-    let den = max(vec3<f32>(18.8515625) - 18.6875 * vp, vec3<f32>(0.000001));
-    return pow(num / den, vec3<f32>(1.0 / 0.1593017578125)) * 10000.0;
-}
-fn eg_linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
-    let cl = clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
-    let low = cl * 12.92;
-    let high = 1.055 * pow(cl, vec3<f32>(1.0 / 2.4)) - vec3<f32>(0.055);
-    return select(high, low, cl <= vec3<f32>(0.0031308));
-}
-fn eg_pq_tonemap(c: vec4<f32>, paper_white: f32, max_nits: f32, output_scrgb: bool) -> vec4<f32> {
-    let nits = min(eg_pq_to_nits(c.rgb), vec3<f32>(max(max_nits, 80.0)));
-    if (output_scrgb) {
-        return vec4<f32>(nits / 80.0, c.a);
-    }
-    let norm = nits / max(paper_white, 80.0);
-    let mapped = norm / (vec3<f32>(1.0) + norm);
-    return vec4<f32>(eg_linear_to_srgb(mapped), c.a);
-}
-""");
+            sb.AppendLine(GetCommonTemplate("pq"));
         }
 
         if (needed.Contains("lighting"))
         {
-            sb.AppendLine("""
-fn eg_scene_lighting(c: vec4<f32>, light_color: vec3<f32>, light_dir: vec3<f32>, coeffs: vec4<f32>) -> vec4<f32> {
-    let n = vec3<f32>(0.0, 0.0, 1.0);
-    let l = normalize(select(vec3<f32>(0.0, 0.0, 1.0), light_dir, length(light_dir) > 0.0001));
-    let h = normalize(l + vec3<f32>(0.0, 0.0, 1.0));
-    let diff = max(dot(n, l), 0.0) * coeffs.y;
-    let spec = pow(max(dot(n, h), 0.0), max(coeffs.w, 1.0)) * coeffs.z;
-    let factor = vec3<f32>(coeffs.x) + light_color * (diff + spec);
-    return vec4<f32>(clamp(c.rgb * factor, vec3<f32>(0.0), vec3<f32>(1.0)), c.a);
-}
-""");
+            sb.AppendLine(GetCommonTemplate("lighting"));
         }
 
         if (needed.Contains("rounded_rect"))
         {
-            sb.AppendLine("""
-fn eg_rounded_rect_coverage(uv: vec2<f32>, dims: vec2<f32>, r4: vec4<f32>) -> f32 {
-    let half_size = dims * 0.5;
-    let p = uv * dims - half_size;
-    let rx = select(vec2<f32>(r4.x, r4.w), vec2<f32>(r4.y, r4.z), p.x > 0.0);
-    let r = clamp(select(rx.x, rx.y, p.y > 0.0), 0.0, min(half_size.x, half_size.y));
-    let q = abs(p) - half_size + vec2<f32>(r);
-    let d = min(max(q.x, q.y), 0.0) + length(max(q, vec2<f32>(0.0))) - r;
-    return clamp(0.5 - d, 0.0, 1.0);
-}
-""");
+            sb.AppendLine(GetCommonTemplate("rounded_rect"));
         }
 
         if (needed.Contains("shadertoy") && !string.IsNullOrWhiteSpace(shaderToyWgsl))
         {
-            sb.AppendLine("""
-struct ShaderToyInputs {
-    iResolution: vec3<f32>,
-    iTime: f32,
-    iTimeDelta: f32,
-    iFrame: i32,
-    iFrameRate: f32,
-    iMouse: vec4<f32>,
-    iDate: vec4<f32>,
-};
-var<private> inputs: ShaderToyInputs;
-""");
+            sb.AppendLine(GetCommonTemplate("shadertoy"));
             sb.AppendLine(shaderToyWgsl);
             sb.AppendLine();
         }
     }
 
     // =========================================================================
-    // Spatial Pass WGSL Builders (Strict, Valid, Uniformity-Safe WGSL)
+    // Spatial Pass WGSL Builders (Embedded Resource Templates)
     // =========================================================================
 
     private static string BuildSeparableGaussianWgsl()
     {
         var sb = new StringBuilder();
         EmitStandardHeader(sb, 1, 1);
-        sb.AppendLine("""
-@fragment
-fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-    let uv = clamp(in.uv, vec2<f32>(0.0), vec2<f32>(1.0));
-    let sigma = max(u_pass.p[0].x, 0.0);
-    if (sigma <= 0.01) {
-        return textureSampleLevel(u_tex0, u_sampler, uv, 0.0);
-    }
-    let dims = max(vec2<f32>(textureDimensions(u_tex0)), vec2<f32>(1.0));
-    let step_uv = u_pass.p[0].yz / dims;
-    let radius = min(i32(ceil(sigma * 3.0)), 16);
-    let inv_2sigma2 = 0.5 / max(sigma * sigma, 0.0001);
-    var acc = textureSampleLevel(u_tex0, u_sampler, uv, 0.0);
-    var wsum = 1.0;
-    for (var i: i32 = 1; i <= 16; i = i + 1) {
-        if (i > radius) {
-            break;
-        }
-        let fi = f32(i);
-        let w = exp(-(fi * fi) * inv_2sigma2);
-        let off = step_uv * fi;
-        acc += textureSampleLevel(u_tex0, u_sampler, clamp(uv + off, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0) * w;
-        acc += textureSampleLevel(u_tex0, u_sampler, clamp(uv - off, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0) * w;
-        wsum += 2.0 * w;
-    }
-    return acc / wsum;
-}
-""");
+        sb.AppendLine(GetPassTemplate("PASS_GAUSSIAN")
+            .Replace("fn fs_gaussian(", "fn fs_main(", StringComparison.Ordinal));
         return sb.ToString();
     }
 
@@ -2326,32 +2444,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     {
         var sb = new StringBuilder();
         EmitStandardHeader(sb, 1, 1);
-        sb.AppendLine("""
-@fragment
-fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-    let uv = clamp(in.uv, vec2<f32>(0.0), vec2<f32>(1.0));
-    let dims = max(vec2<f32>(textureDimensions(u_tex0)), vec2<f32>(1.0));
-    let offset = max(u_pass.p[0].x, 0.5);
-    let hp = (vec2<f32>(1.0) / dims) * offset;
-    if (u_pass.p[0].y < 0.5) {
-        var s = textureSampleLevel(u_tex0, u_sampler, uv, 0.0) * 4.0;
-        s += textureSampleLevel(u_tex0, u_sampler, clamp(uv - hp, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0);
-        s += textureSampleLevel(u_tex0, u_sampler, clamp(uv + hp, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0);
-        s += textureSampleLevel(u_tex0, u_sampler, clamp(uv + vec2<f32>(hp.x, -hp.y), vec2<f32>(0.0), vec2<f32>(1.0)), 0.0);
-        s += textureSampleLevel(u_tex0, u_sampler, clamp(uv + vec2<f32>(-hp.x, hp.y), vec2<f32>(0.0), vec2<f32>(1.0)), 0.0);
-        return s * 0.125;
-    }
-    var s = textureSampleLevel(u_tex0, u_sampler, clamp(uv + vec2<f32>(-hp.x * 2.0, 0.0), vec2<f32>(0.0), vec2<f32>(1.0)), 0.0);
-    s += textureSampleLevel(u_tex0, u_sampler, clamp(uv + vec2<f32>(-hp.x, hp.y), vec2<f32>(0.0), vec2<f32>(1.0)), 0.0) * 2.0;
-    s += textureSampleLevel(u_tex0, u_sampler, clamp(uv + vec2<f32>(0.0, hp.y * 2.0), vec2<f32>(0.0), vec2<f32>(1.0)), 0.0);
-    s += textureSampleLevel(u_tex0, u_sampler, clamp(uv + vec2<f32>(hp.x, hp.y), vec2<f32>(0.0), vec2<f32>(1.0)), 0.0) * 2.0;
-    s += textureSampleLevel(u_tex0, u_sampler, clamp(uv + vec2<f32>(hp.x * 2.0, 0.0), vec2<f32>(0.0), vec2<f32>(1.0)), 0.0);
-    s += textureSampleLevel(u_tex0, u_sampler, clamp(uv + vec2<f32>(hp.x, -hp.y), vec2<f32>(0.0), vec2<f32>(1.0)), 0.0) * 2.0;
-    s += textureSampleLevel(u_tex0, u_sampler, clamp(uv + vec2<f32>(0.0, -hp.y * 2.0), vec2<f32>(0.0), vec2<f32>(1.0)), 0.0);
-    s += textureSampleLevel(u_tex0, u_sampler, clamp(uv + vec2<f32>(-hp.x, -hp.y), vec2<f32>(0.0), vec2<f32>(1.0)), 0.0) * 2.0;
-    return s / 12.0;
-}
-""");
+        sb.AppendLine(GetPassTemplate("PASS_DUAL_KAWASE")
+            .Replace("fn fs_dual_kawase(", "fn fs_main(", StringComparison.Ordinal));
         return sb.ToString();
     }
 
@@ -2359,54 +2453,17 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     {
         var sb = new StringBuilder();
         EmitStandardHeader(sb, 1, 1);
-        sb.AppendLine("""
-@fragment
-fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-    let uv = clamp(in.uv, vec2<f32>(0.0), vec2<f32>(1.0));
-    let radius = min(i32(ceil(max(u_pass.p[0].x, 0.0))), 16);
-    if (radius <= 0) {
-        return textureSampleLevel(u_tex0, u_sampler, uv, 0.0);
-    }
-    let dims = max(vec2<f32>(textureDimensions(u_tex0)), vec2<f32>(1.0));
-    let step_uv = u_pass.p[0].yz / dims;
-    var acc = textureSampleLevel(u_tex0, u_sampler, uv, 0.0);
-    var count = 1.0;
-    for (var i: i32 = 1; i <= 16; i = i + 1) {
-        if (i > radius) {
-            break;
-        }
-        let off = step_uv * f32(i);
-        acc += textureSampleLevel(u_tex0, u_sampler, clamp(uv + off, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0);
-        acc += textureSampleLevel(u_tex0, u_sampler, clamp(uv - off, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0);
-        count += 2.0;
-    }
-    return acc / count;
-}
-""");
+        sb.AppendLine(GetPassTemplate("PASS_BOX_BLUR")
+            .Replace("fn fs_box_blur(", "fn fs_main(", StringComparison.Ordinal));
         return sb.ToString();
     }
 
     private static string BuildDropShadowComposeWgsl()
     {
         var sb = new StringBuilder();
-        EmitStandardHeader(sb, 2, 2);
-        sb.AppendLine("""
-@fragment
-fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-    let uv = clamp(in.uv, vec2<f32>(0.0), vec2<f32>(1.0));
-    let dims = max(vec2<f32>(textureDimensions(u_tex0)), vec2<f32>(1.0));
-    let shadow_uv = uv - u_pass.p[1].xy / dims;
-    let in_bounds = all(shadow_uv >= vec2<f32>(0.0)) && all(shadow_uv <= vec2<f32>(1.0));
-    let blurred = textureSampleLevel(u_tex1, u_sampler, clamp(shadow_uv, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0);
-    let shadow_a = select(0.0, blurred.a * u_pass.p[0].a, in_bounds);
-    let shadow = vec4<f32>(u_pass.p[0].rgb * shadow_a, shadow_a);
-    if (u_pass.p[1].z > 0.5) {
-        return shadow;
-    }
-    let src = textureSampleLevel(u_tex0, u_sampler, uv, 0.0);
-    return src + shadow * (1.0 - src.a);
-}
-""");
+        EmitStandardHeader(sb, 3, 2);
+        sb.AppendLine(GetPassTemplate("PASS_DROP_SHADOW_COMPOSE")
+            .Replace("fn fs_drop_shadow_compose(", "fn fs_main(", StringComparison.Ordinal));
         return sb.ToString();
     }
 
@@ -2414,36 +2471,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     {
         var sb = new StringBuilder();
         EmitStandardHeader(sb, 8, 1);
-        sb.AppendLine("""
-fn eg_kernel_val(idx: i32) -> f32 {
-    let v = u_pass.p[idx / 4];
-    let c = idx % 4;
-    if (c == 0) { return v.x; }
-    if (c == 1) { return v.y; }
-    if (c == 2) { return v.z; }
-    return v.w;
-}
-@fragment
-fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-    let uv = clamp(in.uv, vec2<f32>(0.0), vec2<f32>(1.0));
-    let dims = max(vec2<f32>(textureDimensions(u_tex0)), vec2<f32>(1.0));
-    let texel = vec2<f32>(1.0) / dims;
-    var acc = vec4<f32>(0.0);
-    for (var row: i32 = -2; row <= 2; row = row + 1) {
-        for (var col: i32 = -2; col <= 2; col = col + 1) {
-            let k = eg_kernel_val((row + 2) * 5 + (col + 2));
-            let s_uv = clamp(uv + vec2<f32>(f32(col), f32(row)) * texel, vec2<f32>(0.0), vec2<f32>(1.0));
-            acc += textureSampleLevel(u_tex0, u_sampler, s_uv, 0.0) * k;
-        }
-    }
-    let gain = u_pass.p[7].x;
-    let bias = u_pass.p[7].y;
-    let keep_alpha = u_pass.p[7].z > 0.5;
-    let center = textureSampleLevel(u_tex0, u_sampler, uv, 0.0);
-    let out_c = clamp(acc * gain + vec4<f32>(bias), vec4<f32>(0.0), vec4<f32>(1.0));
-    return select(out_c, vec4<f32>(out_c.rgb, center.a), keep_alpha);
-}
-""");
+        sb.AppendLine(GetPassTemplate("PASS_CONVOLVE_5X5")
+            .Replace("fn fs_convolve_5x5(", "fn fs_main(", StringComparison.Ordinal));
         return sb.ToString();
     }
 
@@ -2451,16 +2480,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     {
         var sb = new StringBuilder();
         EmitStandardHeader(sb, 1, 2);
-        sb.AppendLine("""
-@fragment
-fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-    let uv = clamp(in.uv, vec2<f32>(0.0), vec2<f32>(1.0));
-    let dims = max(vec2<f32>(textureDimensions(u_tex0)), vec2<f32>(1.0));
-    let disp = textureSampleLevel(u_tex1, u_sampler, uv, 0.0);
-    let delta = (disp.rg - vec2<f32>(0.5)) * u_pass.p[0].xy / dims;
-    return textureSampleLevel(u_tex0, u_sampler, clamp(uv + delta, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0);
-}
-""");
+        sb.AppendLine(GetPassTemplate("PASS_DISPLACEMENT_MAP")
+            .Replace("fn fs_displacement_map(", "fn fs_main(", StringComparison.Ordinal));
         return sb.ToString();
     }
 
@@ -2468,108 +2489,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     {
         var sb = new StringBuilder();
         EmitStandardHeader(sb, 10, 1);
-        sb.AppendLine("""
-fn eg_smin_poly(a: f32, b: f32, k: f32) -> f32 {
-    let kk = max(k, 0.001);
-    let h = max(kk - abs(a - b), 0.0) / kk;
-    return min(a, b) - h * h * kk * 0.25;
-}
-fn eg_sd_rounded_box(p: vec2<f32>, half_size: vec2<f32>, r4: vec4<f32>) -> f32 {
-    let rx = select(vec2<f32>(r4.x, r4.w), vec2<f32>(r4.y, r4.z), p.x > 0.0);
-    let r = select(rx.x, rx.y, p.y > 0.0);
-    let cr = clamp(r, 0.0, min(half_size.x, half_size.y));
-    let q = abs(p) - half_size + vec2<f32>(cr);
-    return min(max(q.x, q.y), 0.0) + length(max(q, vec2<f32>(0.0))) - cr;
-}
-fn eg_eval_glass_sdf(p_px: vec2<f32>, dims: vec2<f32>) -> f32 {
-    let half_size = dims * 0.5;
-    let centered = p_px - half_size;
-    let shape_kind = u_pass.p[4].w;
-    var radii = u_pass.p[2];
-    if (shape_kind > 0.5 && shape_kind < 1.5) {
-        radii = vec4<f32>(min(half_size.x, half_size.y));
-    }
-    var d = eg_sd_rounded_box(centered, half_size, radii);
-    if (shape_kind >= 1.5) {
-        let count = i32(clamp(u_pass.p[5].w + 0.5, 0.0, 3.0));
-        let k = max(u_pass.p[4].z, 1.0);
-        let sec_r = vec4<f32>(max(u_pass.p[9].x, 4.0));
-        if (count >= 1) {
-            d = eg_smin_poly(d, eg_sd_rounded_box(p_px - u_pass.p[6].xy * dims, max(u_pass.p[6].zw * dims, vec2<f32>(1.0)), sec_r), k);
-        }
-        if (count >= 2) {
-            d = eg_smin_poly(d, eg_sd_rounded_box(p_px - u_pass.p[7].xy * dims, max(u_pass.p[7].zw * dims, vec2<f32>(1.0)), sec_r), k);
-        }
-        if (count >= 3) {
-            d = eg_smin_poly(d, eg_sd_rounded_box(p_px - u_pass.p[8].xy * dims, max(u_pass.p[8].zw * dims, vec2<f32>(1.0)), sec_r), k);
-        }
-    }
-    return d;
-}
-@fragment
-fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-    let dims = max(select(vec2<f32>(textureDimensions(u_tex0)), u_pass.viewport.xy, u_pass.viewport.x > 0.0 && u_pass.viewport.y > 0.0), vec2<f32>(1.0));
-    let inv_dims = vec2<f32>(1.0) / dims;
-    let p_px = in.uv * dims;
-    let d = eg_eval_glass_sdf(p_px, dims);
-    let coverage = clamp(0.5 - d, 0.0, 1.0);
-    let opacity = clamp(select(1.0, u_pass.p[9].y, u_pass.p[9].y > 0.0), 0.0, 1.0);
-    let reduce_t = clamp(u_pass.p[5].x, 0.0, 1.0);
-    let contrast_t = clamp(u_pass.p[5].y, 0.0, 1.0);
-    let dark_mode = clamp(u_pass.p[5].z, 0.0, 1.0);
-
-    let gx = eg_eval_glass_sdf(p_px + vec2<f32>(1.0, 0.0), dims) - eg_eval_glass_sdf(p_px - vec2<f32>(1.0, 0.0), dims);
-    let gy = eg_eval_glass_sdf(p_px + vec2<f32>(0.0, 1.0), dims) - eg_eval_glass_sdf(p_px - vec2<f32>(0.0, 1.0), dims);
-    let grad = vec2<f32>(gx, gy);
-    let normal2d = grad / max(length(grad), 0.0001);
-
-    let rim_width = max(select(18.0, u_pass.p[9].z, u_pass.p[9].z > 0.5), 2.0);
-    let dist_inside = max(-d, 0.0);
-    let rim_u = clamp(1.0 - dist_inside / rim_width, 0.0, 1.0);
-    let bevel = rim_u * rim_u * (3.0 - 2.0 * rim_u);
-    let normal3d = normalize(vec3<f32>(normal2d * bevel, sqrt(max(1.0 - bevel * bevel, 0.05))));
-
-    let ior = clamp(select(1.45, u_pass.p[9].w, u_pass.p[9].w > 1.0), 1.01, 2.5);
-    let refracted = refract(vec3<f32>(0.0, 0.0, -1.0), normal3d, 1.0 / ior);
-    let base_off = refracted.xy * rim_width * u_pass.p[3].x * (0.25 + 0.75 * bevel) * inv_dims;
-    let disp = clamp(u_pass.p[3].y, 0.0, 1.0) * bevel;
-
-    let sr = textureSampleLevel(u_tex0, u_sampler, clamp(in.uv + base_off * (1.0 + disp * 0.35), vec2<f32>(0.0), vec2<f32>(1.0)), 0.0);
-    let sg = textureSampleLevel(u_tex0, u_sampler, clamp(in.uv + base_off, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0);
-    let sb = textureSampleLevel(u_tex0, u_sampler, clamp(in.uv + base_off * (1.0 - disp * 0.35), vec2<f32>(0.0), vec2<f32>(1.0)), 0.0);
-    var rgb = vec3<f32>(sr.r, sg.g, sb.b);
-
-    let luma = dot(rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
-    rgb = clamp(mix(vec3<f32>(luma), rgb, max(u_pass.p[4].y, 0.0)), vec3<f32>(0.0), vec3<f32>(1.0));
-    let adaptive_tint = mix(u_pass.p[0].rgb, u_pass.p[0].rgb * 0.65 + vec3<f32>(0.04), dark_mode * 0.5);
-    let tint_a = clamp(u_pass.p[0].a, 0.0, 1.0);
-    rgb = mix(rgb, adaptive_tint, tint_a);
-
-    let fresnel = (0.04 + 0.96 * pow(1.0 - clamp(normal3d.z, 0.0, 1.0), 4.0)) * clamp(u_pass.p[3].z, 0.0, 2.0);
-    let light_dir = normalize(vec3<f32>(cos(u_pass.p[4].x), sin(u_pass.p[4].x), 0.72));
-    let half_vec = normalize(light_dir + vec3<f32>(0.0, 0.0, 1.0));
-    let spec_pow = pow(max(dot(normal3d, half_vec), 0.0), 28.0);
-    let top_rim = exp(-dist_inside * 0.45) * clamp(-normal2d.y * 0.7 + 0.45, 0.0, 1.0);
-    let specular = (spec_pow * 0.65 + top_rim * 0.55) * clamp(u_pass.p[3].w, 0.0, 2.0);
-
-    let rim_col = mix(vec3<f32>(1.0), vec3<f32>(0.88, 0.93, 1.0), dark_mode);
-    rgb = clamp(rgb + rim_col * (fresnel * 0.55 + specular), vec3<f32>(0.0), vec3<f32>(1.0));
-
-    let border_band = clamp(1.0 - abs(d + 0.75), 0.0, 1.0) * contrast_t;
-    let contrast_border = mix(vec3<f32>(0.12), vec3<f32>(0.96), dark_mode);
-    rgb = mix(rgb, contrast_border, border_band * 0.85);
-
-    var final_c = vec4<f32>(rgb, max(sg.a, clamp(tint_a + fresnel + specular, 0.85, 1.0)));
-    if (reduce_t > 0.0) {
-        final_c = mix(final_c, vec4<f32>(u_pass.p[1].rgb, 1.0), reduce_t);
-        if (contrast_t > 0.0) {
-            final_c = vec4<f32>(mix(final_c.rgb, contrast_border, border_band * 0.9), final_c.a);
-        }
-    }
-    let out_a = clamp(final_c.a * coverage * opacity, 0.0, 1.0);
-    return vec4<f32>(clamp(final_c.rgb, vec3<f32>(0.0), vec3<f32>(1.0)) * out_a, out_a);
-}
-""");
+        sb.AppendLine(GetPassTemplate("PASS_LIQUID_GLASS")
+            .Replace("fn fs_liquid_glass(", "fn fs_main(", StringComparison.Ordinal));
         return sb.ToString();
     }
 
@@ -2580,95 +2501,217 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         if (kind == EffectTransitionKind.CustomWgsl && !string.IsNullOrWhiteSpace(customWgsl))
         {
             sb.AppendLine(customWgsl);
-            sb.AppendLine("""
-@fragment
-fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-    let uv = clamp(in.uv, vec2<f32>(0.0), vec2<f32>(1.0));
-    let from_c = textureSampleLevel(u_tex0, u_sampler, uv, 0.0);
-    let to_c = textureSampleLevel(u_tex1, u_sampler, uv, 0.0);
-    return transition_main(uv, from_c, to_c, clamp(u_pass.p[0].y, 0.0, 1.0));
-}
-""");
+            string customPass = GetPassTemplate("PASS_TRANSITION_CUSTOM_WRAPPER")
+                .Replace("fn fs_transition_custom(", "fn fs_main(", StringComparison.Ordinal)
+                .Replace(
+                    "    // @slot:TRANSITION_CUSTOM_RETURN\n    return mix(from_c, to_c, clamp(u_pass.p[0].y, 0.0, 1.0));",
+                    "    return transition_main(uv, from_c, to_c, clamp(u_pass.p[0].y, 0.0, 1.0));",
+                    StringComparison.Ordinal);
+            sb.AppendLine(customPass);
             return sb.ToString();
         }
 
-        sb.AppendLine("""
-fn eg_tr_blur_from(uv: vec2<f32>, r: vec2<f32>) -> vec4<f32> {
-    var a = textureSampleLevel(u_tex0, u_sampler, uv, 0.0) * 0.25;
-    a += textureSampleLevel(u_tex0, u_sampler, clamp(uv + vec2<f32>(r.x, 0.0), vec2<f32>(0.0), vec2<f32>(1.0)), 0.0) * 0.125;
-    a += textureSampleLevel(u_tex0, u_sampler, clamp(uv - vec2<f32>(r.x, 0.0), vec2<f32>(0.0), vec2<f32>(1.0)), 0.0) * 0.125;
-    a += textureSampleLevel(u_tex0, u_sampler, clamp(uv + vec2<f32>(0.0, r.y), vec2<f32>(0.0), vec2<f32>(1.0)), 0.0) * 0.125;
-    a += textureSampleLevel(u_tex0, u_sampler, clamp(uv - vec2<f32>(0.0, r.y), vec2<f32>(0.0), vec2<f32>(1.0)), 0.0) * 0.125;
-    a += textureSampleLevel(u_tex0, u_sampler, clamp(uv + r * 0.7071, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0) * 0.0625;
-    a += textureSampleLevel(u_tex0, u_sampler, clamp(uv - r * 0.7071, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0) * 0.0625;
-    a += textureSampleLevel(u_tex0, u_sampler, clamp(uv + vec2<f32>(r.x, -r.y) * 0.7071, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0) * 0.0625;
-    a += textureSampleLevel(u_tex0, u_sampler, clamp(uv + vec2<f32>(-r.x, r.y) * 0.7071, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0) * 0.0625;
-    return a;
-}
-fn eg_tr_blur_to(uv: vec2<f32>, r: vec2<f32>) -> vec4<f32> {
-    var a = textureSampleLevel(u_tex1, u_sampler, uv, 0.0) * 0.25;
-    a += textureSampleLevel(u_tex1, u_sampler, clamp(uv + vec2<f32>(r.x, 0.0), vec2<f32>(0.0), vec2<f32>(1.0)), 0.0) * 0.125;
-    a += textureSampleLevel(u_tex1, u_sampler, clamp(uv - vec2<f32>(r.x, 0.0), vec2<f32>(0.0), vec2<f32>(1.0)), 0.0) * 0.125;
-    a += textureSampleLevel(u_tex1, u_sampler, clamp(uv + vec2<f32>(0.0, r.y), vec2<f32>(0.0), vec2<f32>(1.0)), 0.0) * 0.125;
-    a += textureSampleLevel(u_tex1, u_sampler, clamp(uv - vec2<f32>(0.0, r.y), vec2<f32>(0.0), vec2<f32>(1.0)), 0.0) * 0.125;
-    a += textureSampleLevel(u_tex1, u_sampler, clamp(uv + r * 0.7071, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0) * 0.0625;
-    a += textureSampleLevel(u_tex1, u_sampler, clamp(uv - r * 0.7071, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0) * 0.0625;
-    a += textureSampleLevel(u_tex1, u_sampler, clamp(uv + vec2<f32>(r.x, -r.y) * 0.7071, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0) * 0.0625;
-    a += textureSampleLevel(u_tex1, u_sampler, clamp(uv + vec2<f32>(-r.x, r.y) * 0.7071, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0) * 0.0625;
-    return a;
-}
-@fragment
-fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-    let uv = clamp(in.uv, vec2<f32>(0.0), vec2<f32>(1.0));
-    let kind = u32(clamp(u_pass.p[0].x + 0.5, 0.0, 3.0));
-    let progress = clamp(u_pass.p[0].y, 0.0, 1.0);
-    let smooth_w = clamp(u_pass.p[0].z, 0.001, 0.5);
-    if (kind == 3u) {
-        let dims = max(select(vec2<f32>(textureDimensions(u_tex0)), u_pass.viewport.xy, u_pass.viewport.x > 0.0 && u_pass.viewport.y > 0.0), vec2<f32>(1.0));
-        let r = vec2<f32>(max(u_pass.p[1].x, 4.0) * sin(progress * 3.14159265)) / dims;
-        return mix(eg_tr_blur_from(uv, r), eg_tr_blur_to(uv, r), progress);
-    }
-    let from_c = textureSampleLevel(u_tex0, u_sampler, uv, 0.0);
-    let to_c = textureSampleLevel(u_tex1, u_sampler, uv, 0.0);
-""");
+        sb.AppendLine(GetPassTemplate("PASS_TRANSITION_HELPERS"));
         if (hasMask)
         {
-            sb.AppendLine("""
-    if (kind == 1u) {
-        let mask_c = textureSampleLevel(u_tex2, u_sampler, uv, 0.0);
-        let mask_luma = dot(mask_c.rgb, vec3<f32>(0.299, 0.587, 0.114));
-        let edge = progress * (1.0 + 2.0 * smooth_w) - smooth_w;
-        let t = 1.0 - smoothstep(edge - smooth_w, edge + smooth_w, mask_luma);
-        return mix(from_c, to_c, t);
-    }
-""");
+            sb.AppendLine(GetPassTemplate("PASS_TRANSITION_WITH_MASK")
+                .Replace("fn fs_transition_with_mask(", "fn fs_main(", StringComparison.Ordinal));
         }
         else
         {
-            sb.AppendLine("""
-    if (kind == 1u) {
-        let edge = progress * (1.0 + 2.0 * smooth_w) - smooth_w;
-        let t = 1.0 - smoothstep(edge - smooth_w, edge + smooth_w, to_c.a);
-        return mix(from_c, to_c, t);
-    }
-""");
+            sb.AppendLine(GetPassTemplate("PASS_TRANSITION_NO_MASK")
+                .Replace("fn fs_transition_no_mask(", "fn fs_main(", StringComparison.Ordinal));
         }
 
-        sb.AppendLine("""
-    if (kind == 2u) {
-        let dir = vec2<f32>(cos(u_pass.p[0].w), sin(u_pass.p[0].w));
-        let proj = dot(uv - vec2<f32>(0.5), dir) + 0.5;
-        let edge = progress * (1.0 + 2.0 * smooth_w) - smooth_w;
-        let t = 1.0 - smoothstep(edge - smooth_w, edge + smooth_w, proj);
-        return mix(from_c, to_c, t);
+        return sb.ToString();
     }
-    if (u_pass.p[1].y > 0.5) {
-        let h = fract(sin(dot(floor(in.position.xy), vec2<f32>(12.9898, 78.233))) * 43758.5453);
-        return mix(from_c, to_c, select(0.0, 1.0, h < progress));
+
+    // =========================================================================
+    // Scene Compositor WpfShaderEffect Adapter
+    // =========================================================================
+
+    private static readonly Regex SampleLevelRegex = new(
+        @"textureSampleLevel\s*\(\s*u_tex(\d+)\s*,\s*u_sampler\s*,",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    private static readonly Regex SampleRegex = new(
+        @"textureSample\s*\(\s*u_tex(\d+)\s*,\s*u_sampler\s*,",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    private static readonly Regex TextureIdentRegex = new(
+        @"\bu_tex(\d+)\b",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    private static readonly Regex SamplerIdentRegex = new(
+        @"\bu_sampler\b",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Builds a minimal <c>wpf_effect_main</c> WGSL module that samples the specified sampler register
+    /// (used to present an offscreen multi-pass effect graph output through an owned shader effect).
+    /// </summary>
+    public static string BuildWpfRegisterSampleSource(int registerIndex)
+    {
+        if (registerIndex < 0 || registerIndex >= 16)
+        {
+            throw new ArgumentOutOfRangeException(nameof(registerIndex), "Sampler register index must be in [0, 15].");
+        }
+
+        return GetCommonTemplate("wpf_effect_main_header").Replace(
+            "    return inputColor;",
+            $"    return wpf_sample_register({registerIndex}u, uv_in);",
+            StringComparison.Ordinal);
     }
-    return mix(from_c, to_c, progress);
-}
-""");
+
+    /// <summary>
+    /// Adapts a compiled <see cref="CompiledEffectPass"/> standalone WGSL module into a
+    /// <c>wpf_effect_main(uv_in, inputColor)</c> fragment function compatible with
+    /// <c>ProGPU.Scene</c>'s <c>WpfShaderEffectExtensionPipeline</c>.
+    /// Preserves all helper functions, uniforms (<c>u_pass.viewport</c> -> <c>effect.constants[0]</c>,
+    /// <c>u_pass.p[i]</c> -> <c>effect.constants[1 + i]</c>), and multi-texture bindings
+    /// (<c>u_tex{k}</c> -> <c>sourceTexture{k}</c>, <c>sourceSampler{k}</c>).
+    /// </summary>
+    public static string BuildWpfShaderEffectSource(CompiledEffectPass pass)
+    {
+        ArgumentNullException.ThrowIfNull(pass);
+        string src = pass.WgslSource.Replace("\r\n", "\n", StringComparison.Ordinal);
+
+        int fsFnIndex = src.IndexOf("fn fs_main(", StringComparison.Ordinal);
+        if (fsFnIndex < 0)
+        {
+            throw new InvalidOperationException($"Compiled pass '{pass.Label}' does not contain a standard fs_main entry point.");
+        }
+
+        // Locate the start of the fragment stage attribute line immediately preceding fn fs_main.
+        int fsHeaderStart = fsFnIndex;
+        int prevLineEnd = src.LastIndexOf('\n', Math.Max(0, fsFnIndex - 1));
+        if (prevLineEnd >= 0)
+        {
+            int prevLineStart = prevLineEnd > 0 ? src.LastIndexOf('\n', prevLineEnd - 1) + 1 : 0;
+            string prevLine = src[prevLineStart..prevLineEnd].Trim();
+            if (prevLine.StartsWith('@'))
+            {
+                fsHeaderStart = prevLineStart;
+            }
+        }
+
+        // Locate the end of vs_main so helper functions declared between vs_main and fs_main are preserved.
+        int helpersStart = 0;
+        int vsFnIndex = src.IndexOf("fn vs_main(", StringComparison.Ordinal);
+        if (vsFnIndex >= 0 && vsFnIndex < fsHeaderStart)
+        {
+            int vsOpen = src.IndexOf('{', vsFnIndex);
+            int vsClose = vsOpen >= 0 ? FindMatchingBrace(src, vsOpen) : -1;
+            if (vsClose >= 0 && vsClose < fsHeaderStart)
+            {
+                helpersStart = vsClose + 1;
+            }
+        }
+
+        int fsOpen = src.IndexOf('{', fsFnIndex);
+        int fsClose = fsOpen >= 0 ? FindMatchingBrace(src, fsOpen) : -1;
+        if (fsOpen < 0 || fsClose < 0)
+        {
+            throw new InvalidOperationException($"Compiled pass '{pass.Label}' has an unterminated fs_main body.");
+        }
+
+        string helpersRaw = src[helpersStart..fsHeaderStart].Trim();
+        string fsBodyRaw = src[(fsOpen + 1)..fsClose].Trim('\n', '\r');
+
+        string helpersAdapted = RewritePassIdentifiersForWpf(helpersRaw);
+        string fsBodyAdapted = RewritePassIdentifiersForWpf(fsBodyRaw);
+
+        string entryWrapped = GetCommonTemplate("wpf_effect_main_header").Replace(
+            "    return inputColor;",
+            fsBodyAdapted,
+            StringComparison.Ordinal);
+
+        if (string.IsNullOrEmpty(helpersAdapted))
+        {
+            return entryWrapped;
+        }
+
+        return helpersAdapted + "\n\n" + entryWrapped;
+    }
+
+    private static int FindMatchingBrace(string text, int openBraceIndex)
+    {
+        int depth = 0;
+        for (int i = openBraceIndex; i < text.Length; i++)
+        {
+            char ch = text[i];
+            if (ch == '{')
+            {
+                depth++;
+            }
+            else if (ch == '}')
+            {
+                depth--;
+                if (depth == 0)
+                {
+                    return i;
+                }
+            }
+        }
+
+        return -1;
+    }
+
+    private static string RewritePassIdentifiersForWpf(string code)
+    {
+        if (string.IsNullOrEmpty(code))
+        {
+            return string.Empty;
+        }
+
+        string result = SampleLevelRegex.Replace(code, "textureSampleLevel(sourceTexture$1, sourceSampler$1,");
+        result = SampleRegex.Replace(result, "textureSample(sourceTexture$1, sourceSampler$1,");
+        result = TextureIdentRegex.Replace(result, "sourceTexture$1");
+        result = SamplerIdentRegex.Replace(result, "sourceSampler0");
+        result = result.Replace("u_pass.viewport", "effect.constants[0]", StringComparison.Ordinal);
+        result = RewriteUniformParamAccesses(result);
+        result = result.Replace("in.position.xy", "(uv_in * max(effect.constants[0].xy, vec2<f32>(1.0)))", StringComparison.Ordinal);
+        result = result.Replace("in.uv", "uv_in", StringComparison.Ordinal);
+        return result;
+    }
+
+    private static string RewriteUniformParamAccesses(string code)
+    {
+        const string token = "u_pass.p[";
+        int searchFrom = 0;
+        int idx = code.IndexOf(token, searchFrom, StringComparison.Ordinal);
+        if (idx < 0)
+        {
+            return code;
+        }
+
+        var sb = new StringBuilder(code.Length + 64);
+        while (idx >= 0)
+        {
+            sb.Append(code, searchFrom, idx - searchFrom);
+            int exprStart = idx + token.Length;
+            int depth = 1;
+            int pos = exprStart;
+            while (pos < code.Length && depth > 0)
+            {
+                if (code[pos] == '[') depth++;
+                else if (code[pos] == ']') depth--;
+                pos++;
+            }
+
+            if (depth != 0)
+            {
+                sb.Append(code, idx, code.Length - idx);
+                return sb.ToString();
+            }
+
+            string innerExpr = code[exprStart..(pos - 1)].Trim();
+            sb.Append("effect.constants[1 + (").Append(innerExpr).Append(")]");
+            searchFrom = pos;
+            idx = code.IndexOf(token, searchFrom, StringComparison.Ordinal);
+        }
+
+        sb.Append(code, searchFrom, code.Length - searchFrom);
         return sb.ToString();
     }
 }

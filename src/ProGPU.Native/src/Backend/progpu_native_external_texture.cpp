@@ -254,7 +254,9 @@ progpu_native_scene_image_effect compute_image_effect_impl(
     const bool p010 = desc.pixel_format == PROGPU_NATIVE_EXTERNAL_FORMAT_P010;
 
     effect.flags0[0] = planar ? 1.0F : 0.0F;
-    effect.flags0[1] = pq ? 1.0F : 0.0F;
+    // flags0[1] is strictly reserved for requires_effect_mask (NativeImageRole::Mask).
+    // HDR10 ST.2084 PQ and premultiplied alpha travel in yuv_blue[3] instead.
+    effect.flags0[1] = 0.0F;
     effect.flags0[2] = 0.0F;
     effect.flags0[3] = 0.0F;
 
@@ -339,8 +341,8 @@ progpu_native_scene_image_effect compute_image_effect_impl(
         effect.yuv_blue[2] = 1.0F;
     }
 
-    // Carry mastering HDR nits and packed orientation metadata in the unused .w lanes
-    // (ImageEffect.wgsl uses .xyz; is_valid_semantic_image_effect only checks finiteness).
+    // Carry mastering HDR nits and packed orientation/PQ/alpha flags in the unused .w lanes
+    // (ImageEffect.wgsl uses .xyz for YUV; is_valid_semantic_image_effect checks finiteness).
     const float effective_max_cll = desc.hdr_max_luminance_nits > 0.0F
         ? desc.hdr_max_luminance_nits
         : (pq ? 1000.0F : 0.0F);
@@ -353,15 +355,30 @@ progpu_native_scene_image_effect compute_image_effect_impl(
         (desc.flags & PROGPU_NATIVE_EXTERNAL_TEXTURE_FLAG_FLIP_X) != 0U;
     const bool flip_y = desc.flip_y != 0U ||
         (desc.flags & PROGPU_NATIVE_EXTERNAL_TEXTURE_FLAG_FLIP_Y) != 0U;
-    const std::uint32_t orientation_bits =
-        (origin_bl ? 1U : 0U) |
-        (flip_x ? 2U : 0U) |
-        (flip_y ? 4U : 0U) |
-        ((static_cast<std::uint32_t>(desc.rotation_quarter_turns) & 3U) << 3U);
+    const bool premultiplied = !planar &&
+        (desc.flags & PROGPU_NATIVE_EXTERNAL_TEXTURE_FLAG_PREMULTIPLIED_ALPHA) != 0U;
+    std::uint32_t ext_flags =
+        (static_cast<std::uint32_t>(desc.rotation_quarter_turns) & 3U)
+            << static_cast<std::uint32_t>(PROGPU_NATIVE_IMAGE_EFFECT_EXT_ROTATION_SHIFT);
+    if (origin_bl) {
+        ext_flags |= static_cast<std::uint32_t>(PROGPU_NATIVE_IMAGE_EFFECT_EXT_ORIGIN_BOTTOM_LEFT);
+    }
+    if (flip_x) {
+        ext_flags |= static_cast<std::uint32_t>(PROGPU_NATIVE_IMAGE_EFFECT_EXT_FLIP_X);
+    }
+    if (flip_y) {
+        ext_flags |= static_cast<std::uint32_t>(PROGPU_NATIVE_IMAGE_EFFECT_EXT_FLIP_Y);
+    }
+    if (pq) {
+        ext_flags |= static_cast<std::uint32_t>(PROGPU_NATIVE_IMAGE_EFFECT_EXT_HDR_PQ);
+    }
+    if (premultiplied) {
+        ext_flags |= static_cast<std::uint32_t>(PROGPU_NATIVE_IMAGE_EFFECT_EXT_PREMULTIPLIED);
+    }
 
     effect.yuv_red[3] = effective_max_cll;
     effect.yuv_green[3] = effective_max_fall;
-    effect.yuv_blue[3] = static_cast<float>(orientation_bits);
+    effect.yuv_blue[3] = static_cast<float>(ext_flags);
     return effect;
 }
 
@@ -671,24 +688,12 @@ progpu_native_status progpu_native_external_texture_import_with_hooks(
                 }
             }
 #endif
-        } else if (desc->handle_kind == PROGPU_NATIVE_EXTERNAL_TEXTURE_DMA_BUF) {
-            // Preserve native DMA-BUF plane descriptors cleanly when no platform importer hook is bound.
-            // Encode fd+1 so valid POSIX fd 0 maps to a non-zero external view token.
-            imported.primary_view = desc->primary_handle != 0U
-                ? desc->primary_handle
-                : static_cast<std::uintptr_t>(desc->planes[0].fd_or_handle + 1);
-            if (planar) {
-                imported.chroma_view = desc->secondary_handle != 0U
-                    ? desc->secondary_handle
-                    : static_cast<std::uintptr_t>(desc->planes[1].fd_or_handle + 1);
-            }
         } else {
-            imported.primary_view = desc->primary_handle;
-            if (planar) {
-                imported.chroma_view = desc->secondary_handle != 0U
-                    ? desc->secondary_handle
-                    : desc->primary_handle;
-            }
+            // Never reinterpret raw OS handles (IOSurfaceRef, DMA-BUF fd,
+            // AHardwareBuffer*, DXGI HANDLE, Dawn SharedTextureMemory, or
+            // browser VideoFrame ID) as WGPUTextureView pointers when no
+            // platform importer hook or native backend importer is installed.
+            return PROGPU_NATIVE_STATUS_UNSUPPORTED;
         }
     }
 

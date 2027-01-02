@@ -24,7 +24,7 @@ namespace ProGPU.Browser;
 /// </summary>
 public static class BrowserExternalVideoProtocol
 {
-    public const ushort ImportExternalVideoFrameOpcode = 75;
+    public const ushort ImportExternalVideoFrameOpcode = (ushort)BrowserGpuOpcode.ImportExternalTexture;
     public const uint ColorSpaceSrgb = 0u;
     public const uint ColorSpaceDisplayP3 = 1u;
     public const uint FlagFlipY = 1u << 8;
@@ -32,7 +32,7 @@ public static class BrowserExternalVideoProtocol
     public const uint FlagRequireZeroCopy = 1u << 10;
 
     /// <summary>
-    /// Encodes a 16-byte PGPU opcode 75 (<c>ImportExternalVideoFrame</c>) command into
+    /// Encodes a 16-byte PGPU opcode 75 (<c>ImportExternalTexture</c>) command into
     /// <paramref name="encoder"/> matching <c>progpu_native_browser_bridge_import_external_video_frame</c>.
     /// </summary>
     public static void EncodeImportExternalVideoFrame(
@@ -65,11 +65,11 @@ public static class BrowserExternalVideoProtocol
         BinaryPrimitives.WriteUInt32LittleEndian(payload[4..8], externalTextureHandle.Value);
         BinaryPrimitives.WriteUInt32LittleEndian(payload[8..12], colorSpaceFlags);
         BinaryPrimitives.WriteUInt32LittleEndian(payload[12..16], fallbackTextureHandle.Value);
-        encoder.WriteRaw((BrowserGpuOpcode)ImportExternalVideoFrameOpcode, payload);
+        encoder.WriteRaw(BrowserGpuOpcode.ImportExternalTexture, payload);
     }
 
     /// <summary>
-    /// Decodes a PGPU opcode 75 (<c>ImportExternalVideoFrame</c>) command payload.
+    /// Decodes a PGPU opcode 75 (<c>ImportExternalTexture</c>) command payload.
     /// </summary>
     public static bool TryDecodeImportExternalVideoFrame(
         BrowserGpuCommand command,
@@ -78,7 +78,7 @@ public static class BrowserExternalVideoProtocol
         out uint colorSpaceFlags,
         out uint fallbackTextureHandle)
     {
-        if ((ushort)command.Opcode != ImportExternalVideoFrameOpcode ||
+        if (command.Opcode != BrowserGpuOpcode.ImportExternalTexture ||
             command.Payload.Length < 12)
         {
             frameId = 0u;
@@ -114,6 +114,28 @@ public static class BrowserExternalVideoProtocol
         }
 
         return MediaTransferMode.GpuCopy;
+    }
+}
+
+public unsafe sealed partial class BrowserWebGpuApi
+{
+    public void ImportExternalMediaFrame(
+        int mediaId,
+        Texture* destination,
+        uint colorSpaceFlags =
+            BrowserExternalVideoProtocol.ColorSpaceSrgb |
+            BrowserExternalVideoProtocol.FlagAllowCopyFallback)
+    {
+        if (mediaId <= 0) throw new ArgumentOutOfRangeException(nameof(mediaId));
+        if (destination == null) throw new ArgumentNullException(nameof(destination));
+
+        BrowserGpuHandle targetHandle = HandleOf(destination);
+        BrowserExternalVideoProtocol.EncodeImportExternalVideoFrame(
+            _commands,
+            checked((uint)mediaId),
+            targetHandle,
+            colorSpaceFlags,
+            fallbackTextureHandle: targetHandle);
     }
 }
 
@@ -739,11 +761,22 @@ internal sealed partial class BrowserMediaPlaybackProvider :
                 {
                     return false;
                 }
-                browserApi.CopyExternalMediaFrame(
-                    _id,
-                    texture.TexturePtr,
-                    descriptor.Width,
-                    descriptor.Height);
+                if (Volatile.Read(ref _usesZeroCopyExternalTexture))
+                {
+                    browserApi.ImportExternalMediaFrame(
+                        _id,
+                        texture.TexturePtr,
+                        BrowserExternalVideoProtocol.ColorSpaceSrgb |
+                        BrowserExternalVideoProtocol.FlagAllowCopyFallback);
+                }
+                else
+                {
+                    browserApi.CopyExternalMediaFrame(
+                        _id,
+                        texture.TexturePtr,
+                        descriptor.Width,
+                        descriptor.Height);
+                }
                 texture.NotifyExternalContentChanged();
                 _lastCopiedSequence = descriptor.Sequence;
             }

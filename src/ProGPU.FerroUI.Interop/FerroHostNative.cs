@@ -683,7 +683,7 @@ public struct FerroHostFrameStats
     public uint FullRedraw;
 }
 
-/// <summary>24-byte hit-test record returned by <c>target_hit_test_point</c>.</summary>
+/// <summary>24-byte hit-test record returned by <c>target_hit_test_point</c> and <c>target_hit_test_rect</c>.</summary>
 [StructLayout(LayoutKind.Sequential)]
 public struct FerroHostHitResult
 {
@@ -692,6 +692,15 @@ public struct FerroHostHitResult
     public ulong UserTag;
     public float LocalX;
     public float LocalY;
+}
+
+/// <summary>Marquee hit-test inclusion mode passed to <c>target_hit_test_rect</c> (slot 80).</summary>
+public enum FerroHostHitTestRectMode : uint
+{
+    /// <summary>Visual bounds must be completely contained within the query rectangle.</summary>
+    Window = 0,
+    /// <summary>Visual bounds intersect or overlap the query rectangle.</summary>
+    Crossing = 1,
 }
 
 /// <summary>16-byte floating-point rectangle returned by <c>geometry_get_bounds</c>.</summary>
@@ -1208,6 +1217,19 @@ public static unsafe partial class FerroHostNative
         ulong renderer,
         ulong bitmapHandle);
 
+    [LibraryImport(LibraryName, EntryPoint = "ferro_host_target_hit_test_rect")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int TargetHitTestRect(
+        ulong target,
+        float x,
+        float y,
+        float width,
+        float height,
+        uint mode,
+        FerroHostHitResult* outHits,
+        uint capacity,
+        uint* outTotal);
+
     /// <summary>
     /// Static-linked Apple (<c>__Internal</c>) bootstrap entry point for iOS / MacCatalyst
     /// where <c>libferroui_host_capi.a</c> is linked directly into the main app executable.
@@ -1223,7 +1245,7 @@ public static unsafe partial class FerroHostNative
     /// <summary>
     /// Ensures Mono WebAssembly's <c>ManagedToNativeGenerator</c> emits every distinct
     /// interp-to-native (<c>wasm_m2n_invoke.g.h</c>) trampoline signature used by the
-    /// <see cref="FerroHostApi"/> unmanaged function-pointer table (slots 1..74).
+    /// <see cref="FerroHostApi"/> unmanaged function-pointer table (slots 1..80).
     /// Methods are never invoked directly; hot paths dispatch through <see cref="FerroHostApi"/>.
     /// </summary>
     internal static class WasmInteropSignatures
@@ -1239,6 +1261,8 @@ public static unsafe partial class FerroHostNative
         internal static extern int Sig_ILFF(ulong a0, float a1, float a2);
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "ferro_host_window_set_ime_rect")]
         internal static extern int Sig_ILFFFF(ulong a0, float a1, float a2, float a3, float a4);
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "ferro_host_target_hit_test_rect")]
+        internal static extern int Sig_ILFFFFIIII(ulong a0, float a1, float a2, float a3, float a4, uint a5, void* a6, uint a7, uint* a8);
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "ferro_host_geometry_hit_test")]
         internal static extern int Sig_ILFFFI(ulong a0, float a1, float a2, float a3, uint* a4);
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "ferro_host_window_point_to_screen")]
@@ -1707,6 +1731,14 @@ public static unsafe class FerroHostLibraryLoader
             && api->ExternalTextureImport != null
             && api->ExternalTextureUpdateLease != null
             && api->ExternalTextureRelease != null;
+
+    /// <summary>
+    /// Returns <see langword="true"/> when the loaded <see cref="FerroHostApi"/> table includes
+    /// the additive Host C ABI v1.5 marquee hit-test rect slot (slot 80) with a non-null pointer.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool HasHitTestRectSlot(FerroHostApi* api)
+        => HasSlot(api, 80) && api->TargetHitTestRect != null;
 
     /// <summary>
     /// Returns <see langword="true"/> when the currently loaded <c>ferroui_host_capi</c>

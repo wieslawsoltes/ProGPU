@@ -848,12 +848,37 @@ int progpu_native_browser_bridge_import_external_video_frame(
         return 0;
     }
     auto& st = bridge();
+    uint32_t fallback_texture_handle = 0U;
+    if (HandleSlot* existing = find_slot(st, external_texture_id)) {
+        if (existing->kind == 2U) {
+            fallback_texture_handle = external_texture_id;
+        }
+    } else if (external_texture_id >= kFirstDynamicHandle && external_texture_id < (1U << 20U)) {
+        if (external_texture_id >= st.slots.size()) {
+            st.slots.resize(static_cast<size_t>(external_texture_id) + 1U);
+        }
+        auto free_it = std::find(st.free_handles.begin(), st.free_handles.end(), external_texture_id);
+        if (free_it != st.free_handles.end()) {
+            st.free_handles.erase(free_it);
+        }
+        HandleSlot& slot = st.slots[external_texture_id];
+        slot.ref_count = 1U;
+        slot.queued_write_seq = 0U;
+        slot.kind = 2U; // texture
+        slot.alive = true;
+        slot.committed_to_js = false;
+        slot.buffer = BufferMeta{};
+        slot.texture = TextureMeta{};
+        slot.texture.dimension = WGPUTextureDimension_2D;
+        slot.texture.format = WGPUTextureFormat_RGBA8Unorm;
+        st.pending_commit_handles.push_back(external_texture_id);
+    }
     {
-        CommandWriter cmd(75U); // ImportExternalVideoFrame
+        CommandWriter cmd(75U); // ImportExternalTexture (opcode 75)
         append_u32(cmd.buf(), frame_id);
         append_u32(cmd.buf(), external_texture_id);
         append_u32(cmd.buf(), color_space_flags);
-        append_u32(cmd.buf(), 0U); // optional fallback texture handle (0 = auto-managed)
+        append_u32(cmd.buf(), fallback_texture_handle);
     }
     if (!st.in_frame) {
         return flush_packet(st.active_target_id);

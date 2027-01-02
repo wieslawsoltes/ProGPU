@@ -25441,6 +25441,319 @@
       "file": "src/ProGPU.Text/OpenTypeTextShaper.cs",
       "pattern": "private readonly struct DesignUnitShapingCacheKey",
       "law": "ProGpuLean.Src.ProGPUText.Root.open_type_design_unit_cache_admissibility_and_bound"
+    },
+    {
+      "id": "api.native_effect_graph.max_passes",
+      "file": "src/ProGPU.Native/include/progpu_native_effect_graph.h",
+      "pattern": "PROGPU_NATIVE_EFFECT_GRAPH_MAX_PASSES\\s*=\\s*(\\d+)U",
+      "expected": "64",
+      "law": "ProGpuLean.Api.NativeSharedStackCApi.native_effect_graph_capi_abi_and_input_enum_bounds"
+    },
+    {
+      "id": "api.native_external_texture.max_dimension",
+      "file": "src/ProGPU.Native/include/progpu_native_external_texture.h",
+      "pattern": "PROGPU_NATIVE_EXTERNAL_TEXTURE_MAX_DIMENSION\\s*=\\s*(\\d+)U",
+      "expected": "16384",
+      "law": "ProGpuLean.Api.NativeSharedStackCApi.native_external_texture_capi_flags_and_format_contracts"
+    },
+    {
+      "id": "api.native_spatial_index.invalid_index",
+      "file": "src/ProGPU.Native/include/progpu_native_spatial_index.h",
+      "pattern": "#define\\s+PROGPU_NATIVE_SPATIAL_INVALID_INDEX\\s+UINT32_C\\((0x[0-9a-fA-F]+)\\)",
+      "expected": "0xffffffff",
+      "law": "ProGpuLean.Api.NativeSharedStackCApi.native_spatial_index_capi_layout_and_flag_partition"
+    },
+    {
+      "id": "bindings.progpu_native.effect_graph_struct",
+      "file": "bindings/rust/progpu-native/src/effect_graph.rs",
+      "pattern": "pub struct NativeEffectGraph",
+      "law": "ProGpuLean.Bindings.Rust.ProGPUNative.SharedStack.rust_binding_effect_graph_planar_constants_and_lifecycle"
+    },
+    {
+      "id": "bindings.progpu_native.external_texture_lease",
+      "file": "bindings/rust/progpu-native/src/external_texture.rs",
+      "pattern": "pub struct NativeExternalTextureLease",
+      "law": "ProGpuLean.Bindings.Rust.ProGPUNative.SharedStack.rust_binding_external_texture_lease_refcount_and_bindings"
+    },
+    {
+      "id": "bindings.progpu_native.spatial_index_struct",
+      "file": "bindings/rust/progpu-native/src/spatial_index.rs",
+      "pattern": "PROGPU_NATIVE_SPATIAL_MARQUEE_CROSSING",
+      "law": "ProGpuLean.Bindings.Rust.ProGPUNative.SharedStack.rust_binding_spatial_index_marquee_modes_and_lifecycle"
+    },
+    {
+      "id": "bindings.progpu_native_sys.effect_graph_max_passes",
+      "file": "bindings/rust/progpu-native-sys/src/effect_graph.rs",
+      "pattern": "pub const PROGPU_NATIVE_EFFECT_GRAPH_MAX_PASSES:\\s*u32\\s*=\\s*(\\d+);",
+      "expected": "64",
+      "law": "ProGpuLean.Bindings.Rust.ProGPUNativeSys.SharedStack.rust_sys_effect_graph_abi_constants_parity"
+    },
+    {
+      "id": "bindings.progpu_native_sys.external_texture_max_dim",
+      "file": "bindings/rust/progpu-native-sys/src/external_texture.rs",
+      "pattern": "pub const PROGPU_NATIVE_EXTERNAL_TEXTURE_MAX_DIMENSION:\\s*u32\\s*=\\s*(\\d+);",
+      "expected": "16384",
+      "law": "ProGpuLean.Bindings.Rust.ProGPUNativeSys.SharedStack.rust_sys_external_texture_abi_constants_parity"
+    },
+    {
+      "id": "bindings.progpu_native_sys.spatial_index_kind_mask",
+      "file": "bindings/rust/progpu-native-sys/src/spatial_index.rs",
+      "pattern": "pub const PROGPU_NATIVE_SPATIAL_ENTITY_KIND_MASK:\\s*u32\\s*=\\s*(0x0000_000f);",
+      "expected": "0x0000_000f",
+      "law": "ProGpuLean.Bindings.Rust.ProGPUNativeSys.SharedStack.rust_sys_spatial_index_abi_constants_parity"
+    },
+    {
+      "id": "src.pro_gpu_compute.spatial_index_entry_point",
+      "file": "src/ProGPU.Compute/GpuSpatialIndex.cs",
+      "pattern": "public const string ComputeMortonEntryPoint\\s*=\\s*\"(cs_compute_morton)\";",
+      "expected": "cs_compute_morton",
+      "law": "ProGpuLean.Src.ProGPUCompute.SpatialIndex.compute_gpu_spatial_index_cs_abi_and_kind_flags"
+    },
+    {
+      "id": "src.pro_gpu_compute.spatial_index_wgsl_workgroup",
+      "file": "src/ProGPU.Compute/Shaders/GpuSpatialIndex.wgsl",
+      "pattern": "@compute\\s+@workgroup_size\\((\\d+)\\)\\s*fn cs_compute_morton",
+      "expected": "64",
+      "law": "ProGpuLean.Src.ProGPUCompute.SpatialIndex.compute_gpu_spatial_index_wgsl_bindings_and_workgroup"
+    },
+    {
+      "id": "src.pro_gpu_ferroui_interop.external_texture_bridge",
+      "file": "src/ProGPU.FerroUI.Interop/FerroExternalTextureBridge.cs",
+      "pattern": "public sealed class FerroExternalTextureLease",
+      "law": "ProGpuLean.Src.ProGPUFerroUIInterop.ExternalTextureBridge.ferro_external_texture_bridge_lease_lifecycle_and_abi_v15"
+    },
+    {
+      "id": "src.pro_gpu_media.effect_graph_descriptor",
+      "file": "src/ProGPU.Media/Effects/MediaEffectGraph.cs",
+      "pattern": "public sealed class MediaVideoEffectGraphDescriptor",
+      "law": "ProGpuLean.Src.ProGPUMedia.Effects.media_effect_graph_node_kinds_and_blur_iterations_bounded"
+    },
+    {
+      "id": "src.pro_gpu_native_shaders.effect_graph_acrylic_mica",
+      "file": "src/ProGPU.Native/Shaders/NativeEffectGraphAcrylicMica.wgsl",
+      "pattern": "fn fs_main\\(",
+      "law": "ProGpuLean.Src.ProGPUNative.Shaders.EffectGraphShaders.native_effect_graph_acrylic_mica_luma_and_premul_bounds"
+    },
+    {
+      "id": "src.pro_gpu_native_shaders.effect_graph_dual_kawase",
+      "file": "src/ProGPU.Native/Shaders/NativeEffectGraphDualKawase.wgsl",
+      "pattern": "fn fs_main\\(",
+      "law": "ProGpuLean.Src.ProGPUNative.Shaders.EffectGraphShaders.native_effect_graph_dual_kawase_weights_partition_unity"
+    },
+    {
+      "id": "src.pro_gpu_native_shaders.effect_graph_liquid_glass",
+      "file": "src/ProGPU.Native/Shaders/NativeEffectGraphLiquidGlass.wgsl",
+      "pattern": "fn fs_main\\(",
+      "law": "ProGpuLean.Src.ProGPUNative.Shaders.EffectGraphShaders.native_effect_graph_liquid_glass_opacity_zero_and_premul_bounds"
+    },
+    {
+      "id": "src.pro_gpu_native_shaders.effect_graph_transition",
+      "file": "src/ProGPU.Native/Shaders/NativeEffectGraphTransition.wgsl",
+      "pattern": "fn fs_main\\(",
+      "law": "ProGpuLean.Src.ProGPUNative.Shaders.EffectGraphShaders.native_effect_graph_transition_weights_and_endpoints"
+    },
+    {
+      "id": "src.pro_gpu_native_backend.effect_graph_sampler_bound",
+      "file": "src/ProGPU.Native/src/Backend/progpu_native_effect_graph.cpp",
+      "pattern": "PROGPU_NATIVE_EFFECT_GRAPH_SAMPLER_NEAREST_REPEAT",
+      "law": "ProGpuLean.Src.ProGPUNative.Backend.SharedStackRuntime.native_effect_graph_cpp_slot_invariants_and_shifted_extent"
+    },
+    {
+      "id": "src.pro_gpu_native_backend.external_texture_flags",
+      "file": "src/ProGPU.Native/src/Backend/progpu_native_external_texture.cpp",
+      "pattern": "PROGPU_NATIVE_EXTERNAL_TEXTURE_FLAG_PREMULTIPLIED_ALPHA",
+      "law": "ProGpuLean.Src.ProGPUNative.Backend.SharedStackRuntime.native_external_texture_cpp_planar_stride_and_mask_isolation"
+    },
+    {
+      "id": "src.pro_gpu_native_hittest.spatial_index_wgsl",
+      "file": "src/ProGPU.Native/src/HitTesting/progpu_native_spatial_index.cpp",
+      "pattern": "PROGPU_NATIVE_SPATIAL_HAS_EMBEDDED_WGSL",
+      "law": "ProGpuLean.Src.ProGPUNative.HitTesting.SpatialIndex.native_spatial_index_cpp_bvh_stride_and_entry_points"
+    },
+    {
+      "id": "src.pro_gpu_native_tests.effect_graph_suite",
+      "file": "src/ProGPU.Native/tests/progpu_native_effect_graph_tests.cpp",
+      "pattern": "kDummyWgsl",
+      "law": "ProGpuLean.Src.ProGPUNative.Tests.RootFilesPart08.progpu_native_effect_graph_tests_slot_and_lifecycle_bounds"
+    },
+    {
+      "id": "src.pro_gpu_native_tests.external_texture_suite",
+      "file": "src/ProGPU.Native/tests/progpu_native_external_texture_tests.cpp",
+      "pattern": "PROGPU_NATIVE_EXTERNAL_TEXTURE_ABI_VERSION",
+      "law": "ProGpuLean.Src.ProGPUNative.Tests.RootFilesPart08.progpu_native_external_texture_tests_refcount_and_planar_bounds"
+    },
+    {
+      "id": "src.pro_gpu_native_tests.font_alias_group_suite",
+      "file": "src/ProGPU.Native/tests/progpu_native_font_alias_and_group_tests.cpp",
+      "pattern": "encode_utf16_be_ascii",
+      "law": "ProGpuLean.Src.ProGPUNative.Tests.RootFilesPart08.progpu_native_font_alias_and_group_tests_u16_be_and_clip_bounds"
+    },
+    {
+      "id": "src.pro_gpu_native_tests.spatial_index_suite",
+      "file": "src/ProGPU.Native/tests/progpu_native_spatial_index_tests.cpp",
+      "pattern": "test_abi_and_validation\\(",
+      "law": "ProGpuLean.Src.ProGPUNative.Tests.RootFilesPart08.progpu_native_spatial_index_tests_entity_size_and_aabb_order"
+    },
+    {
+      "id": "src.rust_effect_graph.ir_max_nodes",
+      "file": "src/ProGPU.Rust/src/effect_graph/ir.rs",
+      "pattern": "pub const MAX_NODES:\\s*usize\\s*=\\s*(\\d+);",
+      "expected": "256",
+      "law": "ProGpuLean.Src.ProGPURust.EffectGraph.Root.effect_graph_ir_node_kind_partition_and_limits"
+    },
+    {
+      "id": "src.rust_effect_graph.compiler_graph_struct",
+      "file": "src/ProGPU.Rust/src/effect_graph/compiler.rs",
+      "pattern": "pub struct CompiledEffectGraph",
+      "law": "ProGpuLean.Src.ProGPURust.EffectGraph.Root.effect_graph_dag_topological_acyclic_and_depth_bounded"
+    },
+    {
+      "id": "src.rust_effect_graph.materials_acrylic_options",
+      "file": "src/ProGPU.Rust/src/effect_graph/materials.rs",
+      "pattern": "pub struct WinUiAcrylicOptions",
+      "law": "ProGpuLean.Src.ProGPURust.EffectGraph.Root.effect_graph_materials_premul_and_opacity_zero_transparent"
+    },
+    {
+      "id": "src.rust_effect_graph.mod_reexports",
+      "file": "src/ProGPU.Rust/src/effect_graph/mod.rs",
+      "pattern": "pub mod compiler;",
+      "law": "ProGpuLean.Src.ProGPURust.EffectGraph.Root.effect_graph_mod_reexports_and_subslice_contract"
+    },
+    {
+      "id": "src.rust_hit_query.spatial_index_kind_mask",
+      "file": "src/ProGPU.Rust/src/hit_query/spatial_index.rs",
+      "pattern": "pub const SPATIAL_ENTITY_KIND_MASK:\\s*u32\\s*=\\s*(0x0000_000F);",
+      "expected": "0x0000_000F",
+      "law": "ProGpuLean.Src.ProGPURust.HitQuery.SpatialIndex.rust_spatial_index_abi_sizes_and_aabb_normalization"
+    },
+    {
+      "id": "src.pro_gpu_tests.external_texture_compositing",
+      "file": "src/ProGPU.Tests/ExternalTextureCompositingTests.cs",
+      "pattern": "public sealed class ExternalTextureCompositingTests",
+      "law": "ProGpuLean.Src.ProGPUTests.RootFilesPart17.external_texture_compositing_tests_opcode75_and_fourcc_distinct"
+    },
+    {
+      "id": "src.pro_gpu_tests.gpu_spatial_index",
+      "file": "src/ProGPU.Tests/GpuSpatialIndexTests.cs",
+      "pattern": "public sealed class GpuSpatialIndexTests",
+      "law": "ProGpuLean.Src.ProGPUTests.RootFilesPart17.gpu_spatial_index_tests_abi_sizes_and_entry_point_count"
+    },
+    {
+      "id": "src.pro_gpu_tests.unified_effect_graph",
+      "file": "src/ProGPU.Tests/UnifiedEffectGraphTests.cs",
+      "pattern": "public sealed class UnifiedEffectGraphTests",
+      "law": "ProGpuLean.Src.ProGPUTests.RootFilesPart17.unified_effect_graph_tests_fusion_and_slot_conservation"
+    },
+    {
+      "id": "src.pro_gpu_transpiler.effect_graph_ir_max_nodes",
+      "file": "src/ProGPU.Transpiler/EffectGraph/EffectGraphIr.cs",
+      "pattern": "public const int MaxNodes\\s*=\\s*(\\d+);",
+      "expected": "256",
+      "law": "ProGpuLean.Src.ProGPUTranspiler.EffectGraph.transpiler_effect_graph_ir_limits_and_kinds"
+    },
+    {
+      "id": "src.pro_gpu_transpiler.effect_graph_compiler",
+      "file": "src/ProGPU.Transpiler/EffectGraph/EffectGraphCompiler.cs",
+      "pattern": "public sealed class CompiledEffectGraph",
+      "law": "ProGpuLean.Src.ProGPUTranspiler.EffectGraph.transpiler_effect_graph_compiler_slot_pooling_and_bindings"
+    },
+    {
+      "id": "src.pro_gpu_transpiler.material_effect_graphs",
+      "file": "src/ProGPU.Transpiler/EffectGraph/MaterialEffectGraphs.cs",
+      "pattern": "public static class MaterialEffectGraphs",
+      "law": "ProGpuLean.Src.ProGPUTranspiler.EffectGraph.transpiler_material_effect_graphs_kawase_clamping"
+    },
+    {
+      "id": "src.pro_gpu_transpiler.effect_graph_common_wgsl",
+      "file": "src/ProGPU.Transpiler/Shaders/EffectGraphCommon.wgsl",
+      "pattern": "fn eg_color_matrix\\(",
+      "law": "ProGpuLean.Src.ProGPUTranspiler.Shaders.transpiler_effect_graph_common_wgsl_luma_and_premul"
+    },
+    {
+      "id": "src.pro_gpu_transpiler.effect_graph_passes_wgsl",
+      "file": "src/ProGPU.Transpiler/Shaders/EffectGraphPasses.wgsl",
+      "pattern": "fn fs_dual_kawase\\(",
+      "law": "ProGpuLean.Src.ProGPUTranspiler.Shaders.transpiler_effect_graph_passes_wgsl_bindings_and_taps"
+    },
+    {
+      "id": "src.pro_gpu_winui.liquid_glass_brush",
+      "file": "src/ProGPU.WinUI/Media/LiquidGlassBrush.cs",
+      "pattern": "public class LiquidGlassBrush",
+      "law": "ProGpuLean.Src.ProGPUWinUI.Media.winui_liquid_glass_brush_shapes_clamps_and_secondary_cap"
+    },
+    {
+      "id": "src.pro_gpu_browser.import_external_texture_opcode",
+      "file": "src/ProGPU.Browser/BrowserGpuProtocol.cs",
+      "pattern": "ImportExternalTexture\\s*=\\s*(\\d+)",
+      "expected": "75",
+      "law": "ProGpuLean.Src.ProGPUBrowser.RootPart01.browser_gpu_protocol_opcode75_external_texture_distinct"
+    },
+    {
+      "id": "src.pro_gpu_dxf.exact_arc_bounds_helper",
+      "file": "src/ProGPU.Dxf/DxfDocumentRenderer.cs",
+      "pattern": "AccumulateExactArcBounds\\(",
+      "law": "ProGpuLean.Src.ProGPUDxf.Root.dxf_arc_sweep_positive_and_bounds_ordered"
+    },
+    {
+      "id": "src.pro_gpu_media_scene.video_effect_graph_draw",
+      "file": "src/ProGPU.Media.Scene/MediaVideoPresentation.cs",
+      "pattern": "DrawLatestFrameWithEffectGraph\\(",
+      "law": "ProGpuLean.Src.ProGPUMediaScene.Root.media_video_presentation_effect_graph_cache_key_equiv"
+    },
+    {
+      "id": "src.pro_gpu_native_browser.external_video_zero_copy_flag",
+      "file": "src/ProGPU.Native/browser/Bridge/progpu_native_browser_bridge.h",
+      "pattern": "PROGPU_BROWSER_EXTERNAL_VIDEO_FLAG_REQUIRE_ZERO_COPY",
+      "law": "ProGpuLean.Src.ProGPUNative.Browser.Root.native_browser_bridge_external_video_flags_disjoint"
+    },
+    {
+      "id": "src.pro_gpu_native_scene.group_clip_rounded_rect",
+      "file": "src/ProGPU.Native/src/Scene/progpu_native_group_tree.hpp",
+      "pattern": "PROGPU_NATIVE_GROUP_CLIP_ROUNDED_RECTANGLE",
+      "law": "ProGpuLean.Src.ProGPUNative.Scene.Root.native_group_tree_clip_equality_equiv"
+    },
+    {
+      "id": "src.pro_gpu_native_text.system_font_quote_strip",
+      "file": "src/ProGPU.Native/src/Text/Font/progpu_native_system_font_catalog.cpp",
+      "pattern": "strip_family_quotes_and_space\\(",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.Font.native_system_font_catalog_quote_strip_shrinks"
+    },
+    {
+      "id": "src.rust_root.effect_graph_module_export",
+      "file": "src/ProGPU.Rust/src/lib.rs",
+      "pattern": "pub mod effect_graph;",
+      "law": "ProGpuLean.Src.ProGPURust.Root.Root.affine_mul_identity_left"
+    },
+    {
+      "id": "src.rust_root.spatial_index_module_export",
+      "file": "src/ProGPU.Rust/src/hit_query.rs",
+      "pattern": "pub mod spatial_index;",
+      "law": "ProGpuLean.Src.ProGPURust.Root.Root.affine_mul_identity_left"
+    },
+    {
+      "id": "src.rust_native_scene.video_external_effect_flags",
+      "file": "src/ProGPU.Rust/src/native_scene/engine/video.rs",
+      "pattern": "pub mod external_effect_flags",
+      "law": "ProGpuLean.Src.ProGPURust.NativeScene.EnginePart03.rust_video_external_effect_flags_and_fourcc_distinct"
+    },
+    {
+      "id": "src.rust_text.fallback_quote_strip",
+      "file": "src/ProGPU.Rust/src/text/font_manager/fallback.rs",
+      "pattern": "fn strip_family_quotes_and_space\\(",
+      "law": "ProGpuLean.Src.ProGPURust.Text.Root.rust_font_fallback_quote_strip_terminates"
+    },
+    {
+      "id": "src.pro_gpu_scene.image_effect_external_uv",
+      "file": "src/ProGPU.Scene/Shaders/ImageEffect.wgsl",
+      "pattern": "fn apply_external_uv_orientation\\(",
+      "law": "ProGpuLean.Src.ProGPUScene.Shaders.image_effect_external_uv_orientation_identity_and_bounds"
+    },
+    {
+      "id": "src.pro_gpu_vector.gpu_hit_testing_window_mode",
+      "file": "src/ProGPU.Vector/Shaders/GpuHitTesting.wgsl",
+      "pattern": "const QUERY_MODE_WINDOW_CONTAINMENT:\\s*u32\\s*=\\s*(\\d+)u;",
+      "expected": "536870912",
+      "law": "ProGpuLean.Src.ProGPUVector.Root.gpu_hit_testing_window_containment_and_capacity_safe"
     }
   ]
 }

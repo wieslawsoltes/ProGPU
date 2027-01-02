@@ -289,6 +289,36 @@ void test_generic_and_cross_platform_font_aliases() {
         require(matched_family(catalog, "Menlo") == "Liberation Mono", "Menlo -> Liberation Mono");
         require(matched_family(catalog, "Times New Roman") == "Liberation Serif", "Times New Roman -> Liberation Serif");
 
+        // Quoted and whitespace-padded aliases normalize cleanly (CSS font-family syntax).
+        require(matched_family(catalog, "  'sans-serif'  ") == "Inter", "'sans-serif' -> Inter");
+        require(matched_family(catalog, "\t\"Segoe UI\"\r\n") == "Inter", "\"Segoe UI\" -> Inter");
+        require(matched_family(catalog, " 'Inter' ") == "Inter", "quoted exact 'Inter' -> Inter");
+        require(matched_family(catalog, "-apple-system") == "Inter", "-apple-system -> Inter");
+        require(matched_family(catalog, "BlinkMacSystemFont") == "Inter", "BlinkMacSystemFont -> Inter");
+        require(matched_family(catalog, "'-apple-system'") == "Inter", "quoted '-apple-system' -> Inter");
+
+        // All 16 FerroUI parity aliases resolve cleanly.
+        for (const std::string_view sans_alias : std::array<std::string_view, 4>{
+                 "Tahoma", "Verdana", "Ubuntu", "Cantarell"}) {
+            require(matched_family(catalog, sans_alias) == "Inter", "new sans alias -> Inter");
+        }
+        for (const std::string_view serif_alias : std::array<std::string_view, 2>{
+                 "Garamond", "Palatino"}) {
+            require(matched_family(catalog, serif_alias) == "Liberation Serif",
+                "new serif alias -> Liberation Serif");
+        }
+        for (const std::string_view mono_alias : std::array<std::string_view, 6>{
+                 "JetBrains Mono", "Fira Code", "Ubuntu Mono",
+                 "Droid Sans Mono", "Roboto Mono", "Lucida Console"}) {
+            require(matched_family(catalog, mono_alias) == "Liberation Mono",
+                "new mono alias -> Liberation Mono");
+        }
+        for (const std::string_view emoji_alias : std::array<std::string_view, 4>{
+                 "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", "Noto Emoji"}) {
+            require(matched_family(catalog, emoji_alias) == "Noto Color Emoji",
+                "new emoji alias -> Noto Color Emoji");
+        }
+
         // Character matching also honors family aliases before generic fallback.
         std::uint32_t char_index = 0U;
         std::uint16_t glyph = 0U;
@@ -301,8 +331,10 @@ void test_generic_and_cross_platform_font_aliases() {
         require(char_info.family_name == "Inter" && char_info.weight == 700U && glyph != 0U,
             "try_match_character resolved aliased Inter bold");
 
-        // Unknown family still fails cleanly.
+        // Mismatched quotes and unknown family still fail cleanly.
         std::uint32_t missing_index = 99U;
+        require(!catalog.try_match_family("'sans-serif\"", font_style_request{}, missing_index, &error),
+            "mismatched quotes must not match");
         require(!catalog.try_match_family("NonexistentCustomFamilyXYZ", font_style_request{}, missing_index, &error),
             "unknown family must not match");
         require(error == font_catalog_error::none, "unknown family leaves error none");
@@ -336,6 +368,10 @@ void test_generic_and_cross_platform_font_aliases() {
             "Linux sans-serif prefers DejaVu Sans");
         require(matched_family(catalog, "system-ui") == "DejaVu Sans",
             "Linux system-ui prefers DejaVu Sans");
+        require(matched_family(catalog, "-apple-system") == "DejaVu Sans",
+            "Linux -apple-system maps to generic_sans (DejaVu Sans)");
+        require(matched_family(catalog, "BlinkMacSystemFont") == "DejaVu Sans",
+            "Linux BlinkMacSystemFont maps to generic_sans (DejaVu Sans)");
         require(matched_family(catalog, "serif") == "DejaVu Serif",
             "Linux serif prefers DejaVu Serif");
         require(matched_family(catalog, "monospace") == "DejaVu Sans Mono",
@@ -344,6 +380,8 @@ void test_generic_and_cross_platform_font_aliases() {
             "Linux ui-monospace prefers DejaVu Sans Mono");
         require(matched_family(catalog, "Segoe UI") == "Inter",
             "Linux Segoe UI prefers Inter");
+        require(matched_family(catalog, "\"Segoe UI\"") == "Inter",
+            "Linux quoted \"Segoe UI\" prefers Inter");
 #endif
     }
 
@@ -368,6 +406,7 @@ void test_generic_and_cross_platform_font_aliases() {
 
         require(matched_family(catalog, "Segoe UI") == "Segoe UI", "exact Segoe UI beats alias");
         require(matched_family(catalog, "segoe ui") == "Segoe UI", "exact case-folded segoe ui beats alias");
+        require(matched_family(catalog, " \"Segoe UI\" ") == "Segoe UI", "quoted exact Segoe UI beats alias");
         require(matched_family(catalog, "Helvetica Neue") == "Helvetica Neue", "exact Helvetica Neue beats alias");
         require(matched_family(catalog, "Consolas") == "Consolas", "exact Consolas beats alias");
         require(matched_family(catalog, "Times New Roman") == "Times New Roman", "exact Times New Roman beats alias");
@@ -562,10 +601,18 @@ void test_retained_group_property_updates_preserve_content_and_hash() {
 void test_retained_group_hit_test_resource_and_metadata() {
     using namespace progpu::native;
 
+    // HIT_TEST_INDEX resources store scene-wide BVH coordinates and require scene-wide
+    // uniqueness, so group fragments MUST reject them instead of copying raw untransformed
+    // or duplicated payloads during flattening or late translation.
     const auto hit_fragment = make_analytic_fragment(4.0F, 6.0F, 32.0F, true, 77);
-    require(groups::fragment_supported(hit_fragment), "fragment_supported accepts HIT_TEST_INDEX");
-    require(groups::compiled_alone(hit_fragment), "compiled_alone accepts HIT_TEST_INDEX");
-    require(groups::translates_late(hit_fragment), "translates_late accepts HIT_TEST_INDEX");
+    require(!groups::fragment_supported(hit_fragment), "fragment_supported rejects HIT_TEST_INDEX");
+    require(!groups::compiled_alone(hit_fragment), "compiled_alone rejects HIT_TEST_INDEX");
+    require(!groups::translates_late(hit_fragment), "translates_late rejects HIT_TEST_INDEX");
+
+    const auto analytic_fragment = make_analytic_fragment(4.0F, 6.0F, 32.0F, false);
+    require(groups::fragment_supported(analytic_fragment), "fragment_supported accepts plain analytic");
+    require(groups::compiled_alone(analytic_fragment), "compiled_alone accepts plain analytic");
+    require(groups::translates_late(analytic_fragment), "translates_late accepts plain analytic");
 
     groups::tree tree;
     {
@@ -577,10 +624,10 @@ void test_retained_group_hit_test_resource_and_metadata() {
         props.clip_kind = PROGPU_NATIVE_GROUP_CLIP_RECTANGLE;
         props.clip_rect = {0.0F, 0.0F, 64.0F, 64.0F};
         delta.add(10U, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, props);
-        delta.content(10U, hit_fragment);
+        delta.content(10U, analytic_fragment);
         const auto result = tree.apply(delta.build(202U, 1U));
         require(result.status == PROGPU_NATIVE_STATUS_SUCCESS && result.contents_replaced == 1U,
-            "tree::apply accepts group fragment with HIT_TEST_INDEX");
+            "tree::apply accepts plain analytic group fragment");
     }
 
     // Default owner_id / hit_test_flags are 0 and can be updated cleanly via tree::set_hit_test_metadata.
@@ -594,42 +641,30 @@ void test_retained_group_hit_test_resource_and_metadata() {
     require(group10->owner_id == 77U && group10->hit_test_flags == 0x5U && group10->content_hash == hash_before,
         "hit-test metadata stored without altering content hash");
 
-    // Both group_stream and flatten preserve the valid HIT_TEST_INDEX resource.
-    const auto verify_hit_test_retained = [](std::span<const std::byte> stream, const char* label) {
-        const auto validated = scene::validate(stream.data(), stream.size());
-        require(validated.status == PROGPU_NATIVE_STATUS_SUCCESS, label);
-        bool found_hit_test = false;
-        for (std::uint32_t index = 0U; index < validated.header.resource_count; ++index) {
-            progpu_native_scene_resource resource{};
-            std::memcpy(
-                &resource,
-                stream.data() + validated.header.resource_offset +
-                    static_cast<std::size_t>(index) * validated.header.resource_stride,
-                sizeof(resource));
-            if (resource.kind != PROGPU_NATIVE_SCENE_RESOURCE_HIT_TEST_INDEX) {
-                continue;
-            }
-            progpu_native_scene_hit_test_index page{};
-            std::memcpy(&page, stream.data() + resource.payload_offset, sizeof(page));
-            require(page.primitive_count == 1U, "retained hit-test primitive count");
-            progpu_native_hit_test_primitive prim{};
-            std::memcpy(&prim, stream.data() + resource.auxiliary_offset + page.primitive_offset, sizeof(prim));
-            require(prim.id == 77, "retained hit-test owner id");
-            found_hit_test = true;
-        }
-        require(found_hit_test, "HIT_TEST_INDEX resource retained in emitted stream");
-        return validated.header;
-    };
+    // Applying a fragment carrying HIT_TEST_INDEX is rejected atomically as UNSUPPORTED.
+    {
+        groups::delta_writer hit_delta;
+        hit_delta.content(10U, hit_fragment);
+        const auto rejected = tree.apply(hit_delta.build(202U, 2U));
+        require(rejected.status == PROGPU_NATIVE_STATUS_INVALID_ARGUMENT &&
+                rejected.validation_error == PROGPU_NATIVE_SCENE_VALIDATION_UNSUPPORTED,
+            "tree::apply rejects HIT_TEST_INDEX in group fragment as UNSUPPORTED");
+        require(tree.find(10U)->content_hash == hash_before,
+            "rejected HIT_TEST_INDEX delta preserves previous content");
+    }
 
+    // Both group_stream and flatten validate cleanly without HIT_TEST_INDEX resources.
     std::vector<groups::resource_identity> single_ids;
     const auto single_stream = groups::group_stream(*group10, group10->properties.transform, 202U, 1U, single_ids);
-    (void)verify_hit_test_retained(single_stream, "group_stream with HIT_TEST_INDEX validates");
+    require(scene::validate(single_stream.data(), single_stream.size()).status == PROGPU_NATIVE_STATUS_SUCCESS,
+        "group_stream validates");
 
     std::vector<groups::resource_identity> flat_ids;
     const auto flat_stream = groups::flatten(tree, 202U, 1U, flat_ids);
-    const auto flat_header = verify_hit_test_retained(flat_stream, "flattened tree with HIT_TEST_INDEX validates");
+    const auto flat_validated = scene::validate(flat_stream.data(), flat_stream.size());
+    require(flat_validated.status == PROGPU_NATIVE_STATUS_SUCCESS, "flattened tree validates");
 
-    // Group page planner still accepts the flattened faded/clipped group containing HIT_TEST_INDEX.
+    // Group page planner accepts the flattened faded/clipped group and guards overflow/null/empty inputs.
     progpu_native_scene_presentation presentation{};
     presentation.struct_size = sizeof(presentation);
     presentation.viewport_width = 256U;
@@ -637,18 +672,17 @@ void test_retained_group_hit_test_resource_and_metadata() {
     presentation.dpi_scale_x = 1.0F;
     presentation.dpi_scale_y = 1.0F;
     semantic::group_page_plan plan{};
-    semantic::build_group_page_plan(flat_stream.data(), flat_header, 256U, 256U, presentation, plan);
-    require(plan.active() && plan.page_count == 1U, "HIT_TEST_INDEX group stays eligible for group page");
+    semantic::build_group_page_plan(flat_stream.data(), flat_validated.header, 256U, 256U, presentation, plan);
+    require(plan.active() && plan.page_count == 1U, "retained group stays eligible for group page");
 
-    // Overflow & null/empty guards on semantic group page helpers.
     require(semantic::group_pages_fit(0U, 256U, 256U), "zero pages fit");
     require(!semantic::group_pages_fit(1U, 0x80000000U, 0x80000000U), "huge dimensions do not overflow fit check");
-    semantic::build_group_page_plan(nullptr, flat_header, 256U, 256U, presentation, plan);
+    semantic::build_group_page_plan(nullptr, flat_validated.header, 256U, 256U, presentation, plan);
     require(!plan.active(), "null stream resets plan");
-    semantic::build_group_page_plan(flat_stream.data(), flat_header, 0U, 256U, presentation, plan);
+    semantic::build_group_page_plan(flat_stream.data(), flat_validated.header, 0U, 256U, presentation, plan);
     require(!plan.active(), "zero width resets plan");
 
-    // Corrupted HIT_TEST_INDEX resource in a group fragment is still rejected atomically.
+    // Corrupted HIT_TEST_INDEX resource in a group fragment is also rejected atomically.
     auto corrupted = hit_fragment;
     progpu_native_scene_header header{};
     std::memcpy(&header, corrupted.data(), sizeof(header));
@@ -671,7 +705,7 @@ void test_retained_group_hit_test_resource_and_metadata() {
     require(mutated, "corrupted hit-test index payload");
     groups::delta_writer bad_delta;
     bad_delta.content(10U, corrupted);
-    const auto rejected = tree.apply(bad_delta.build(202U, 2U));
+    const auto rejected = tree.apply(bad_delta.build(202U, 3U));
     require(rejected.status != PROGPU_NATIVE_STATUS_SUCCESS, "corrupted HIT_TEST_INDEX rejected");
     require(tree.find(10U)->content_hash == hash_before, "rejected delta preserves previous content");
 }

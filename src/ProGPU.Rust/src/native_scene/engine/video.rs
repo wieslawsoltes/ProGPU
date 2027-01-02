@@ -185,6 +185,24 @@ pub mod drm_fourcc {
     pub const ABGR16161616F: u32 = 0x4834_4241;
 }
 
+/// Packed unsigned integer bit flags carried in `ImageEffect.wgsl` `yuvBlue.w` (`yuv_blue[3]`)
+/// matching `PROGPU_NATIVE_IMAGE_EFFECT_EXT_*` in `progpu_native_external_texture.h`.
+/// `flags0[1]` is strictly reserved for `requires_effect_mask` (`NativeImageRole::Mask`).
+pub mod external_effect_flags {
+    /// Native allocation has bottom-left origin (bit 0).
+    pub const ORIGIN_BOTTOM_LEFT: u32 = 1 << 0;
+    /// Horizontal flip (bit 1).
+    pub const FLIP_X: u32 = 1 << 1;
+    /// Vertical flip (bit 2).
+    pub const FLIP_Y: u32 = 1 << 2;
+    /// Bit shift for clockwise quarter-turn rotation (`0..=3`, bits 3..4).
+    pub const ROTATION_SHIFT: u32 = 3;
+    /// SMPTE ST.2084 PQ EOTF + BT.2020 -> sRGB tone-mapping active (bit 5).
+    pub const HDR_PQ: u32 = 1 << 5;
+    /// Packed source carries premultiplied alpha (bit 6).
+    pub const PREMULTIPLIED_ALPHA: u32 = 1 << 6;
+}
+
 /// External native surface handle kind matching `progpu_native_external_texture_handle_kind`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
@@ -254,11 +272,7 @@ impl ExternalPixelFormat {
     /// Returns the number of scene image bindings required (`1` packed RGB, `2` planar luma+chroma).
     #[must_use]
     pub const fn scene_binding_count(self) -> usize {
-        if self.is_planar() {
-            2
-        } else {
-            1
-        }
+        if self.is_planar() { 2 } else { 1 }
     }
 
     /// Returns the canonical DRM fourcc code for Linux DMA-BUF interop.
@@ -337,21 +351,13 @@ impl ExternalColorSpace {
     /// Returns default mastering MaxCLL in nits when unspecified (`0.0`).
     #[must_use]
     pub const fn default_max_cll_nits(self) -> f32 {
-        if self.is_hdr_pq() {
-            1000.0
-        } else {
-            0.0
-        }
+        if self.is_hdr_pq() { 1000.0 } else { 0.0 }
     }
 
     /// Returns default mastering MaxFALL in nits when unspecified (`0.0`).
     #[must_use]
     pub const fn default_max_fall_nits(self) -> f32 {
-        if self.is_hdr_pq() {
-            400.0
-        } else {
-            0.0
-        }
+        if self.is_hdr_pq() { 400.0 } else { 0.0 }
     }
 }
 
@@ -448,16 +454,28 @@ impl core::fmt::Display for ExternalTextureValidationError {
             }
             Self::MissingPrimaryHandle => write!(f, "primary_handle must be non-zero"),
             Self::MissingChromaHandle => {
-                write!(f, "planar same-device view requires non-zero secondary_handle")
+                write!(
+                    f,
+                    "planar same-device view requires non-zero secondary_handle"
+                )
             }
             Self::InvalidDmaBufDescriptor => {
-                write!(f, "DMA-BUF requires non-zero drm_fourcc and valid plane fds/strides")
+                write!(
+                    f,
+                    "DMA-BUF requires non-zero drm_fourcc and valid plane fds/strides"
+                )
             }
             Self::InvalidKeyedMutexConfiguration => {
-                write!(f, "DXGI keyed mutex flags/fence are only valid for DxgiSharedHandle")
+                write!(
+                    f,
+                    "DXGI keyed mutex flags/fence are only valid for DxgiSharedHandle"
+                )
             }
             Self::InvalidFenceDescriptor => {
-                write!(f, "external fence requires a valid native handle or sync_fd")
+                write!(
+                    f,
+                    "external fence requires a valid native handle or sync_fd"
+                )
             }
             Self::InvalidIOSurfacePlaneIndex => {
                 write!(f, "iosurface_plane_index must be < 4")
@@ -767,9 +785,9 @@ impl ExternalTextureLeaseDescriptor {
             (0.0f32, 0.0f32, 0.0f32, 0.0f32)
         } else {
             match self.color_space.color_matrix() {
-                VideoColorMatrix::Bt601 => (1.402_000, -0.344_136, -0.714_136, 1.772_000),
-                VideoColorMatrix::Bt709 => (1.574_800, -0.187_324, -0.468_124, 1.855_600),
-                VideoColorMatrix::Bt2020 => (1.474_600, -0.164_553, -0.571_353, 1.881_400),
+                VideoColorMatrix::Bt601 => (1.402, -0.344_136, -0.714_136, 1.772),
+                VideoColorMatrix::Bt709 => (1.574_8, -0.187_324, -0.468_124, 1.855_6),
+                VideoColorMatrix::Bt2020 => (1.474_6, -0.164_553, -0.571_353, 1.881_4),
             }
         };
 
@@ -784,12 +802,34 @@ impl ExternalTextureLeaseDescriptor {
             self.color_space.default_max_fall_nits()
         };
 
-        // Matches progpu_native_external_texture.cpp orientation bit packing:
-        // bit 0 = origin_bottom_left, bit 1 = flip_x, bit 2 = flip_y, bits 3..4 = rotation_quarter_turns.
-        let orientation_bits: u32 = if self.origin_bottom_left { 1 } else { 0 }
-            | if self.flip_x { 2 } else { 0 }
-            | if self.flip_y { 4 } else { 0 }
-            | (((self.rotation_quarter_turns as u32) & 0x3) << 3);
+        // Matches progpu_native_external_texture.cpp & ImageEffect.wgsl packed bit layout:
+        // bit 0 = origin_bottom_left, bit 1 = flip_x, bit 2 = flip_y,
+        // bits 3..4 = rotation_quarter_turns, bit 5 = HDR PQ, bit 6 = premultiplied alpha.
+        let premultiplied = !is_planar && self.premultiplied_alpha;
+        let ext_flags: u32 = if self.origin_bottom_left {
+            external_effect_flags::ORIGIN_BOTTOM_LEFT
+        } else {
+            0
+        } | if self.flip_x {
+            external_effect_flags::FLIP_X
+        } else {
+            0
+        } | if self.flip_y {
+            external_effect_flags::FLIP_Y
+        } else {
+            0
+        } | (((self.rotation_quarter_turns as u32) & 0x3)
+            << external_effect_flags::ROTATION_SHIFT)
+            | if is_hdr_pq {
+                external_effect_flags::HDR_PQ
+            } else {
+                0
+            }
+            | if premultiplied {
+                external_effect_flags::PREMULTIPLIED_ALPHA
+            } else {
+                0
+            };
 
         let uv_transform = compute_orientation_uv_transform(
             self.origin_bottom_left,
@@ -802,24 +842,20 @@ impl ExternalTextureLeaseDescriptor {
             (
                 [1.0, 0.0, r_cr, max_cll_nits],
                 [1.0, g_cb, g_cr, max_fall_nits],
-                [1.0, b_cb, 0.0, orientation_bits as f32],
+                [1.0, b_cb, 0.0, ext_flags as f32],
             )
         } else {
             (
                 [1.0, 0.0, 0.0, max_cll_nits],
                 [0.0, 1.0, 0.0, max_fall_nits],
-                [0.0, 0.0, 1.0, orientation_bits as f32],
+                [0.0, 0.0, 1.0, ext_flags as f32],
             )
         };
 
         Ok(ExternalTextureShaderUniforms {
             texture0: [self.width as f32, self.height as f32, 0.0, 0.0],
-            flags0: [
-                if is_planar { 1.0 } else { 0.0 },
-                if is_hdr_pq { 1.0 } else { 0.0 },
-                0.0,
-                0.0,
-            ],
+            // flags0[1] is strictly reserved for requires_effect_mask (NativeImageRole::Mask).
+            flags0: [if is_planar { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
             yuv_range: [y_bias, y_scale, uv_bias, uv_scale],
             yuv_red,
             yuv_green,
@@ -831,7 +867,8 @@ impl ExternalTextureLeaseDescriptor {
 }
 
 /// Computes the 2x3 UV affine transform `[m00, m01, tx, m10, m11, ty]` around `(0.5, 0.5)` matching
-/// `progpu_native_external_texture_fill_uv_transform` (rotation -> flip -> origin_bottom_left).
+/// `progpu_native_external_texture_fill_uv_transform` using `S * R` composition (apply clockwise
+/// quarter-turn rotation `R` first, then horizontal/vertical flip & bottom-left origin `S`).
 #[must_use]
 pub fn compute_orientation_uv_transform(
     origin_bottom_left: bool,
@@ -840,10 +877,10 @@ pub fn compute_orientation_uv_transform(
     rotation_quarter_turns: u8,
 ) -> [f32; 6] {
     let (r00, r01, r10, r11) = match rotation_quarter_turns & 0x3 {
-        1 => (0.0f32, 1.0f32, -1.0f32, 0.0f32),  // 90 deg CW
-        2 => (-1.0f32, 0.0f32, 0.0f32, -1.0f32), // 180 deg
-        3 => (0.0f32, -1.0f32, 1.0f32, 0.0f32),  // 270 deg CW
-        _ => (1.0f32, 0.0f32, 0.0f32, 1.0f32),   // 0 deg
+        1 => (0.0f32, 1.0f32, -1.0f32, 0.0f32), // 90 deg CW: (u, v) -> (v, 1 - u)
+        2 => (-1.0f32, 0.0f32, 0.0f32, -1.0f32), // 180 deg: (u, v) -> (1 - u, 1 - v)
+        3 => (0.0f32, -1.0f32, 1.0f32, 0.0f32), // 270 deg CW: (u, v) -> (1 - v, u)
+        _ => (1.0f32, 0.0f32, 0.0f32, 1.0f32),  // 0 deg
     };
     let sx = if flip_x { -1.0f32 } else { 1.0f32 };
     let sy = if flip_y ^ origin_bottom_left {
@@ -851,10 +888,11 @@ pub fn compute_orientation_uv_transform(
     } else {
         1.0f32
     };
-    let m00 = r00 * sx;
-    let m01 = r01 * sy;
-    let m10 = r10 * sx;
-    let m11 = r11 * sy;
+    // Compose S * R so rotation happens first, followed by flip/origin_bottom_left.
+    let m00 = sx * r00;
+    let m01 = sx * r01;
+    let m10 = sy * r10;
+    let m11 = sy * r11;
     let tx = 0.5 - 0.5 * (m00 + m01);
     let ty = 0.5 - 0.5 * (m10 + m11);
     [m00, m01, tx, m10, m11, ty]
@@ -884,7 +922,7 @@ pub struct ExternalTextureSceneBinding {
 pub struct ExternalTextureShaderUniforms {
     /// `[width, height, 0, 0]`.
     pub texture0: [f32; 4],
-    /// `[is_planar, is_hdr_pq, 0, 0]`.
+    /// `[is_planar, 0, 0, 0]` (`flags0[1]` is strictly reserved for effect masks).
     pub flags0: [f32; 4],
     /// `[y_bias, y_scale, uv_bias, uv_scale]`.
     pub yuv_range: [f32; 4],
@@ -892,15 +930,33 @@ pub struct ExternalTextureShaderUniforms {
     pub yuv_red: [f32; 4],
     /// `[g_y, g_cb, g_cr, max_fall_nits]`.
     pub yuv_green: [f32; 4],
-    /// `[b_y, b_cb, b_cr, orientation_bits]`.
+    /// `[b_y, b_cb, b_cr, external_effect_flags]` (`external_effect_flags::*` bitmask).
     pub yuv_blue: [f32; 4],
-    /// 2x3 orientation UV transform `[m00, m01, tx, m10, m11, ty]`.
+    /// 2x3 orientation UV transform `[m00, m01, tx, m10, m11, ty]` (`S * R`).
     pub uv_transform: [f32; 6],
     /// Whether planar planes require unfilterable `textureLoad` sampling.
     pub unfilterable_planar: bool,
 }
 
 impl ExternalTextureShaderUniforms {
+    /// Returns the packed [`external_effect_flags`] bitmask encoded in `yuv_blue[3]`.
+    #[must_use]
+    pub fn packed_effect_flags(&self) -> u32 {
+        (self.yuv_blue[3].max(0.0) + 0.5) as u32
+    }
+
+    /// Returns `true` when ST.2084 PQ HDR10 transfer is encoded in `yuv_blue[3]`.
+    #[must_use]
+    pub fn is_hdr_pq(&self) -> bool {
+        (self.packed_effect_flags() & external_effect_flags::HDR_PQ) != 0
+    }
+
+    /// Returns `true` when packed source premultiplied-alpha unpremultiplication is encoded in `yuv_blue[3]`.
+    #[must_use]
+    pub fn is_premultiplied_alpha(&self) -> bool {
+        (self.packed_effect_flags() & external_effect_flags::PREMULTIPLIED_ALPHA) != 0
+    }
+
     /// Evaluates the 2x3 orientation UV transform at normalized coordinates `(u, v)`.
     #[must_use]
     pub fn transform_uv(&self, u: f32, v: f32) -> [f32; 2] {
@@ -1089,7 +1145,9 @@ mod tests {
             signal_value: 7,
             timeout_ns: 0,
         };
-        let ios_bindings = ios.build_scene_bindings(0xA001, 0).expect("IOSurface valid");
+        let ios_bindings = ios
+            .build_scene_bindings(0xA001, 0)
+            .expect("IOSurface valid");
         assert_eq!(ios_bindings.len(), 1);
         assert_eq!(ios_bindings[0].role, ExternalTextureBindingRole::Primary);
 
@@ -1227,12 +1285,28 @@ mod tests {
     #[test]
     fn external_texture_shader_uniforms_match_bt601_bt709_bt2020_pq_and_orientation() {
         for (color_space, matrix, full_range) in [
-            (ExternalColorSpace::Bt601Limited, VideoColorMatrix::Bt601, false),
+            (
+                ExternalColorSpace::Bt601Limited,
+                VideoColorMatrix::Bt601,
+                false,
+            ),
             (ExternalColorSpace::Bt601Full, VideoColorMatrix::Bt601, true),
-            (ExternalColorSpace::Bt709Limited, VideoColorMatrix::Bt709, false),
+            (
+                ExternalColorSpace::Bt709Limited,
+                VideoColorMatrix::Bt709,
+                false,
+            ),
             (ExternalColorSpace::Bt709Full, VideoColorMatrix::Bt709, true),
-            (ExternalColorSpace::Bt2020PqLimited, VideoColorMatrix::Bt2020, false),
-            (ExternalColorSpace::Bt2020PqFull, VideoColorMatrix::Bt2020, true),
+            (
+                ExternalColorSpace::Bt2020PqLimited,
+                VideoColorMatrix::Bt2020,
+                false,
+            ),
+            (
+                ExternalColorSpace::Bt2020PqFull,
+                VideoColorMatrix::Bt2020,
+                true,
+            ),
         ] {
             let mut desc = ExternalTextureLeaseDescriptor::new(
                 100,
@@ -1246,10 +1320,10 @@ mod tests {
             desc.color_space = color_space;
             let uniforms = desc.compute_shader_uniforms().expect("uniforms valid");
             assert_eq!(uniforms.flags0[0], 1.0);
-            assert_eq!(
-                uniforms.flags0[1],
-                if color_space.is_hdr_pq() { 1.0 } else { 0.0 }
-            );
+            // flags0[1] must NEVER be overloaded for HDR/PQ (reserved for NativeImageRole::Mask).
+            assert_eq!(uniforms.flags0[1], 0.0);
+            assert_eq!(uniforms.is_hdr_pq(), color_space.is_hdr_pq());
+            assert!(!uniforms.is_premultiplied_alpha());
 
             // White and black neutral chroma (Cb=128/255, Cr=128/255) round-trip cleanly.
             let y_white = if full_range { 1.0 } else { 235.0 / 255.0 };
@@ -1263,12 +1337,10 @@ mod tests {
                 // Studio limited range matches ycbcr_to_rgb within 1e-4 everywhere.
                 let got = uniforms.apply_yuv_to_rgb(0.5, 0.35, 0.72);
                 let expected = ycbcr_to_rgb(0.5, 0.35, 0.72, matrix, false);
-                for c in 0..3 {
+                for (c, (got_ch, exp_ch)) in got.iter().zip(expected.iter()).enumerate() {
                     assert!(
-                        (got[c] - expected[c]).abs() < 1e-4,
-                        "cs={color_space:?} c={c} got={} expected={}",
-                        got[c],
-                        expected[c]
+                        (got_ch - exp_ch).abs() < 1e-4,
+                        "cs={color_space:?} c={c} got={got_ch} expected={exp_ch}"
                     );
                 }
             }
@@ -1290,9 +1362,16 @@ mod tests {
         p010.origin_bottom_left = true;
         p010.rotation_quarter_turns = 1;
         let p010_u = p010.compute_shader_uniforms().expect("P010 uniforms");
+        assert_eq!(p010_u.flags0[0], 1.0);
+        assert_eq!(p010_u.flags0[1], 0.0);
         assert_eq!(p010_u.yuv_red[3], 4000.0);
         assert_eq!(p010_u.yuv_green[3], 600.0);
-        assert_eq!(p010_u.yuv_blue[3], (1u32 | (1u32 << 3)) as f32);
+        let expected_p010_flags = external_effect_flags::ORIGIN_BOTTOM_LEFT
+            | (1u32 << external_effect_flags::ROTATION_SHIFT)
+            | external_effect_flags::HDR_PQ;
+        assert_eq!(p010_u.packed_effect_flags(), expected_p010_flags);
+        assert_eq!(p010_u.yuv_blue[3], expected_p010_flags as f32);
+        assert!(p010_u.is_hdr_pq());
         let white10 = p010_u.apply_yuv_to_rgb(
             (940.0 * 64.0) / 65535.0,
             (512.0 * 64.0) / 65535.0,
@@ -1306,11 +1385,116 @@ mod tests {
         );
         assert!(black10.iter().all(|c| c.abs() < 1e-3));
 
+        // Packed RGBA8 premultiplied vs straight alpha encodes PREMULTIPLIED_ALPHA in yuv_blue[3]
+        // while keeping texture0[2..3] == 0.0 and flags0[1] == 0.0.
+        for premul in [false, true] {
+            let mut rgba = ExternalTextureLeaseDescriptor::new(
+                102,
+                1,
+                ExternalTextureHandleKind::SameDeviceView,
+                ExternalPixelFormat::Rgba8,
+                512,
+                512,
+                0xABCD,
+            );
+            rgba.premultiplied_alpha = premul;
+            let u = rgba.compute_shader_uniforms().expect("RGBA8 uniforms");
+            assert_eq!(u.flags0, [0.0, 0.0, 0.0, 0.0]);
+            assert_eq!(u.texture0[2], 0.0);
+            assert_eq!(u.texture0[3], 0.0);
+            assert_eq!(u.is_premultiplied_alpha(), premul);
+            assert!(!u.is_hdr_pq());
+        }
+
         // Origin bottom-left + rotation preserves center (0.5, 0.5) and flips V when unrotated.
         let center = p010_u.transform_uv(0.5, 0.5);
         assert!((center[0] - 0.5).abs() < 1e-6 && (center[1] - 0.5).abs() < 1e-6);
         let flip_v = compute_orientation_uv_transform(true, false, false, 0);
         assert!((flip_v[2] - 0.0).abs() < 1e-6 && (flip_v[5] - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn orientation_uv_transform_matches_cpp_s_times_r_for_all_rotation_and_flip_combinations() {
+        // Exact C++ progpu_native_external_texture.cpp compose(S, R) reference implementation
+        // using column-vector affine2d (m11, m12, m21, m22, m31, m32) converted to row-major
+        // [m00, m01, tx, m10, m11, ty].
+        fn cpp_compose(a: [f32; 6], b: [f32; 6]) -> [f32; 6] {
+            let [a11, a12, a21, a22, a31, a32] = a;
+            let [b11, b12, b21, b22, b31, b32] = b;
+            [
+                a11 * b11 + a21 * b12,
+                a12 * b11 + a22 * b12,
+                a11 * b21 + a21 * b22,
+                a12 * b21 + a22 * b22,
+                a11 * b31 + a21 * b32 + a31,
+                a12 * b31 + a22 * b32 + a32,
+            ]
+        }
+
+        fn cpp_compute_uv_transform(
+            origin_bl: bool,
+            flip_x: bool,
+            flip_y: bool,
+            rot: u8,
+        ) -> [f32; 6] {
+            let mut uv = match rot & 3 {
+                1 => [0.0, -1.0, 1.0, 0.0, 0.0, 1.0],
+                2 => [-1.0, 0.0, 0.0, -1.0, 1.0, 1.0],
+                3 => [0.0, 1.0, -1.0, 0.0, 1.0, 0.0],
+                _ => [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+            };
+            if flip_x {
+                uv = cpp_compose([-1.0, 0.0, 0.0, 1.0, 1.0, 0.0], uv);
+            }
+            if flip_y != origin_bl {
+                uv = cpp_compose([1.0, 0.0, 0.0, -1.0, 0.0, 1.0], uv);
+            }
+            // Convert C++ (m11, m12, m21, m22, m31, m32) to Rust [m00, m01, tx, m10, m11, ty].
+            [uv[0], uv[2], uv[4], uv[1], uv[3], uv[5]]
+        }
+
+        // Verify all 32 (origin_bottom_left, flip_x, flip_y, rotation_quarter_turns) combinations
+        // (covering all 8 (rotation, flip) combinations and all origin-flip parity cases).
+        for origin_bl in [false, true] {
+            for flip_x in [false, true] {
+                for flip_y in [false, true] {
+                    for rot in 0u8..4u8 {
+                        let rust_m =
+                            compute_orientation_uv_transform(origin_bl, flip_x, flip_y, rot);
+                        let cpp_m = cpp_compute_uv_transform(origin_bl, flip_x, flip_y, rot);
+                        for (lane, (r_val, c_val)) in rust_m.iter().zip(cpp_m.iter()).enumerate() {
+                            assert!(
+                                (r_val - c_val).abs() < 1e-6,
+                                "mismatch for origin_bl={origin_bl} flip_x={flip_x} flip_y={flip_y} rot={rot} lane={lane}: rust={rust_m:?} cpp={cpp_m:?}"
+                            );
+                        }
+                        // Also verify sample point (0.25, 0.75) maps identically to WGSL apply_external_uv_orientation.
+                        let (u, v) = (0.25f32, 0.75f32);
+                        let rust_pt = [
+                            rust_m[0] * u + rust_m[1] * v + rust_m[2],
+                            rust_m[3] * u + rust_m[4] * v + rust_m[5],
+                        ];
+                        let mut wgsl_pt = match rot {
+                            1 => [v, 1.0 - u],
+                            2 => [1.0 - u, 1.0 - v],
+                            3 => [1.0 - v, u],
+                            _ => [u, v],
+                        };
+                        if flip_x {
+                            wgsl_pt[0] = 1.0 - wgsl_pt[0];
+                        }
+                        if flip_y != origin_bl {
+                            wgsl_pt[1] = 1.0 - wgsl_pt[1];
+                        }
+                        assert!(
+                            (rust_pt[0] - wgsl_pt[0]).abs() < 1e-6
+                                && (rust_pt[1] - wgsl_pt[1]).abs() < 1e-6,
+                            "WGSL parity mismatch for origin_bl={origin_bl} flip_x={flip_x} flip_y={flip_y} rot={rot}: rust={rust_pt:?} wgsl={wgsl_pt:?}"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]
@@ -1417,4 +1601,3 @@ mod tests {
         assert!(tracker.is_retired(100));
     }
 }
-

@@ -1630,6 +1630,116 @@ public sealed unsafe class FerroRenderTarget : FerroHostHandleBase
         FerroHostLibraryLoader.ThrowIfFailed(status, Api, "target_hit_test_point");
         return (int)count;
     }
+
+    /// <summary>
+    /// Returns <see langword="true"/> when the loaded native <c>ferroui_host_capi</c> supports
+    /// marquee rectangle hit-testing (<c>target_hit_test_rect</c>, Host C ABI v1.5 slot 80).
+    /// </summary>
+    public bool SupportsHitTestRect => FerroHostLibraryLoader.HasHitTestRectSlot(Api);
+
+    /// <summary>
+    /// Attempts native front-to-back marquee rectangle hit-testing in logical coordinates,
+    /// writing up to <paramref name="buffer"/>.Length matches with zero heap allocations and setting
+    /// <paramref name="totalMatches"/> to the total number of matching visuals.
+    /// Returns <see langword="false"/> cleanly if the loaded host library predates slot 80 or returns
+    /// <see cref="FerroHostStatus.Unsupported"/>.
+    /// </summary>
+    public bool TryHitTestRect(
+        float x,
+        float y,
+        float width,
+        float height,
+        Span<FerroHostHitResult> buffer,
+        out int totalMatches,
+        FerroHostHitTestRectMode mode = FerroHostHitTestRectMode.Window)
+    {
+        ValidateHitTestRectArgs(x, y, width, height, mode);
+        ulong h = Handle;
+        if (!FerroHostLibraryLoader.HasHitTestRectSlot(Api))
+        {
+            totalMatches = 0;
+            return false;
+        }
+
+        uint total = 0;
+        FerroHostStatus status;
+        fixed (FerroHostHitResult* ptr = buffer)
+        {
+            status = (FerroHostStatus)Api->TargetHitTestRect(
+                h,
+                x,
+                y,
+                width,
+                height,
+                (uint)mode,
+                buffer.IsEmpty ? null : ptr,
+                (uint)buffer.Length,
+                &total);
+        }
+
+        if (status == FerroHostStatus.Unsupported)
+        {
+            totalMatches = 0;
+            return false;
+        }
+
+        FerroHostLibraryLoader.ThrowIfFailed(status, Api, "target_hit_test_rect");
+        totalMatches = checked((int)total);
+        return true;
+    }
+
+    /// <summary>
+    /// Performs native front-to-back marquee rectangle hit-testing in logical coordinates,
+    /// writing up to <paramref name="buffer"/>.Length matches with zero heap allocations and
+    /// returning the total number of matching visuals.
+    /// </summary>
+    public int HitTestRect(
+        float x,
+        float y,
+        float width,
+        float height,
+        Span<FerroHostHitResult> buffer,
+        FerroHostHitTestRectMode mode = FerroHostHitTestRectMode.Window)
+    {
+        if (!TryHitTestRect(x, y, width, height, buffer, out int totalMatches, mode))
+        {
+            throw new FerroHostException(
+                FerroHostStatus.Unsupported,
+                "target_hit_test_rect",
+                "Loaded ferroui_host_capi predates target_hit_test_rect (v1.5, slot 80).");
+        }
+
+        return totalMatches;
+    }
+
+    private static void ValidateHitTestRectArgs(
+        float x,
+        float y,
+        float width,
+        float height,
+        FerroHostHitTestRectMode mode)
+    {
+        if (!float.IsFinite(x))
+        {
+            throw new ArgumentOutOfRangeException(nameof(x), x, "Hit-test rectangle X must be finite.");
+        }
+        if (!float.IsFinite(y))
+        {
+            throw new ArgumentOutOfRangeException(nameof(y), y, "Hit-test rectangle Y must be finite.");
+        }
+        if (!float.IsFinite(width) || width < 0f)
+        {
+            throw new ArgumentOutOfRangeException(nameof(width), width, "Hit-test rectangle width must be finite and non-negative.");
+        }
+        if (!float.IsFinite(height) || height < 0f)
+        {
+            throw new ArgumentOutOfRangeException(nameof(height), height, "Hit-test rectangle height must be finite and non-negative.");
+        }
+        if (mode is not (FerroHostHitTestRectMode.Window or FerroHostHitTestRectMode.Crossing))
+        {
+            throw new ArgumentOutOfRangeException(nameof(mode), mode, "Hit-test rectangle mode must be Window (0) or Crossing (1).");
+        }
+    }
 }
 
 /// <summary>High-level wrapper around a native immutable bitmap handle.</summary>

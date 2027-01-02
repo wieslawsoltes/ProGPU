@@ -196,8 +196,37 @@ public sealed class FerroExternalTextureLease : IDisposable
 /// </summary>
 public static class FerroExternalTextureBridge
 {
+    /// <summary>
+    /// Sentinel value representing an absent or invalid POSIX file descriptor (<c>u64::MAX</c> / <c>(ulong)-1</c>).
+    /// Distinct from <c>0</c>, which is a valid POSIX file descriptor (<c>fd == 0</c>).
+    /// </summary>
+    public const ulong InvalidNativeHandle = ulong.MaxValue;
+
     /// <summary>Sentinel value representing an invalid POSIX file descriptor (<c>-1</c>).</summary>
-    public const ulong InvalidFd = unchecked((ulong)(-1L));
+    public const ulong InvalidFd = InvalidNativeHandle;
+
+    /// <summary>Maximum number of IOSurface planes supported by the native external texture contract (<c>0..3</c>).</summary>
+    public const uint MaxIOSurfacePlanes = 4u;
+
+    /// <summary>Returns <see langword="true"/> when <paramref name="handle"/> encodes a valid non-negative POSIX file descriptor (including <c>0</c>).</summary>
+    public static bool IsValidPosixFd(ulong handle)
+        => handle <= (ulong)int.MaxValue;
+
+    /// <summary>
+    /// Packs primary and secondary IOSurface plane indices (<c>0..3</c>) into
+    /// <see cref="FerroHostExternalTextureDesc.SecondaryHandle"/> (low 32 bits = primary plane,
+    /// high 32 bits = secondary plane) without clobbering <see cref="FerroHostExternalTextureDesc.PrimaryStride"/>.
+    /// </summary>
+    public static ulong PackIOSurfacePlaneIndices(uint primaryPlaneIndex, uint secondaryPlaneIndex = 0u)
+        => ((ulong)secondaryPlaneIndex << 32) | primaryPlaneIndex;
+
+    /// <summary>Extracts the primary IOSurface plane index encoded in <see cref="FerroHostExternalTextureDesc.SecondaryHandle"/>.</summary>
+    public static uint GetIOSurfacePrimaryPlaneIndex(in FerroHostExternalTextureDesc desc)
+        => (uint)(desc.SecondaryHandle & 0xFFFF_FFFFul);
+
+    /// <summary>Extracts the secondary IOSurface plane index encoded in <see cref="FerroHostExternalTextureDesc.SecondaryHandle"/>.</summary>
+    public static uint GetIOSurfaceSecondaryPlaneIndex(in FerroHostExternalTextureDesc desc)
+        => (uint)(desc.SecondaryHandle >> 32);
 
     /// <summary>Returns <see langword="true"/> when <paramref name="format"/> is a 4:2:0 dual-plane YCbCr format (NV12 or P010).</summary>
     public static bool IsPlanarFormat(FerroHostExternalPixelFormat format)
@@ -286,9 +315,14 @@ public static class FerroExternalTextureBridge
 
         if (desc.HandleKind == FerroHostExternalTextureHandleKind.DmaBuf)
         {
-            if (desc.PrimaryHandle == InvalidFd)
+            if (!IsValidPosixFd(desc.PrimaryHandle))
             {
-                error = "DMA-BUF PrimaryHandle (fd) must not be invalid (-1).";
+                error = "DMA-BUF PrimaryHandle (fd) must be a valid non-negative POSIX file descriptor (0..int.MaxValue).";
+                return false;
+            }
+            if (desc.SecondaryHandle != InvalidNativeHandle && !IsValidPosixFd(desc.SecondaryHandle))
+            {
+                error = "DMA-BUF SecondaryHandle (fd) must be a valid non-negative POSIX file descriptor or InvalidNativeHandle (ulong.MaxValue).";
                 return false;
             }
             if (desc.DrmFourcc == 0)
@@ -311,6 +345,17 @@ public static class FerroExternalTextureBridge
         {
             error = $"HandleKind '{desc.HandleKind}' requires a non-zero PrimaryHandle.";
             return false;
+        }
+
+        if (desc.HandleKind == FerroHostExternalTextureHandleKind.IOSurface)
+        {
+            uint primaryPlane = GetIOSurfacePrimaryPlaneIndex(desc);
+            uint secondaryPlane = GetIOSurfaceSecondaryPlaneIndex(desc);
+            if (primaryPlane >= MaxIOSurfacePlanes || secondaryPlane >= MaxIOSurfacePlanes)
+            {
+                error = $"IOSurface plane indices must be < {MaxIOSurfacePlanes} (got primary={primaryPlane}, secondary={secondaryPlane}).";
+                return false;
+            }
         }
 
         if (desc.HandleKind == FerroHostExternalTextureHandleKind.SameDeviceView && isPlanar && desc.SecondaryHandle == 0)
@@ -341,9 +386,9 @@ public static class FerroExternalTextureBridge
 
         if (desc.FenceKind == FerroHostExternalFenceKind.SyncFd)
         {
-            if (desc.FenceHandle == InvalidFd)
+            if (!IsValidPosixFd(desc.FenceHandle))
             {
-                error = "SyncFd fence requires a valid non-negative file descriptor.";
+                error = "SyncFd fence requires a valid non-negative POSIX file descriptor (0..int.MaxValue).";
                 return false;
             }
         }
@@ -375,7 +420,12 @@ public static class FerroExternalTextureBridge
         return normalized;
     }
 
-    /// <summary>Creates a Host C ABI v1.5 descriptor for an Apple <c>IOSurfaceRef</c> (macOS/iOS).</summary>
+    /// <summary>
+    /// Creates a Host C ABI v1.5 descriptor for an Apple <c>IOSurfaceRef</c> (macOS/iOS).
+    /// Encodes <paramref name="primaryPlaneIndex"/> (low 32 bits) and <paramref name="secondaryPlaneIndex"/>
+    /// (high 32 bits) in <see cref="FerroHostExternalTextureDesc.SecondaryHandle"/> so
+    /// <see cref="FerroHostExternalTextureDesc.PrimaryStride"/> remains strictly a byte stride (0 = surface default).
+    /// </summary>
     public static FerroHostExternalTextureDesc CreateIOSurfaceDescriptor(
         nint ioSurfaceRef,
         uint width,
@@ -396,8 +446,9 @@ public static class FerroExternalTextureBridge
             height,
             unchecked((ulong)ioSurfaceRef),
             colorSpace);
-        desc.SecondaryHandle = secondaryPlaneIndex;
-        desc.PrimaryStride = primaryPlaneIndex;
+        desc.SecondaryHandle = PackIOSurfacePlaneIndices(primaryPlaneIndex, secondaryPlaneIndex);
+        desc.PrimaryStride = 0u;
+        desc.SecondaryStride = 0u;
         desc.HdrMaxLuminanceNits = hdrMaxLuminanceNits;
         desc.Flags = flags;
         if (metalSharedEvent != 0)
@@ -412,6 +463,8 @@ public static class FerroExternalTextureBridge
     /// <summary>
     /// Creates a Host C ABI v1.5 descriptor for a Linux DMA-BUF handle (single-plane XR24/AR24/RGBA8/RGBA16F
     /// or dual-plane NV12/P010 with optional DRM modifier and <c>sync_fd</c>).
+    /// Absent POSIX file descriptors (<c>&lt; 0</c>) are encoded as <see cref="InvalidNativeHandle"/>
+    /// (<c>ulong.MaxValue</c>) so valid <c>fd == 0</c> is preserved unambiguously.
     /// </summary>
     public static FerroHostExternalTextureDesc CreateDmaBufDescriptor(
         int primaryFd,
@@ -433,9 +486,9 @@ public static class FerroExternalTextureBridge
             pixelFormat,
             width,
             height,
-            unchecked((ulong)(long)primaryFd),
+            primaryFd >= 0 ? (ulong)primaryFd : InvalidNativeHandle,
             colorSpace);
-        desc.SecondaryHandle = secondaryFd >= 0 ? unchecked((ulong)(long)secondaryFd) : 0ul;
+        desc.SecondaryHandle = secondaryFd >= 0 ? (ulong)secondaryFd : InvalidNativeHandle;
         desc.PrimaryStride = primaryStride;
         desc.SecondaryStride = secondaryStride;
         desc.DrmFourcc = drmFourcc;
@@ -445,7 +498,7 @@ public static class FerroExternalTextureBridge
         if (syncFd >= 0)
         {
             desc.FenceKind = FerroHostExternalFenceKind.SyncFd;
-            desc.FenceHandle = unchecked((ulong)(long)syncFd);
+            desc.FenceHandle = (ulong)syncFd;
         }
         return desc;
     }
@@ -473,7 +526,7 @@ public static class FerroExternalTextureBridge
         if (syncFd >= 0)
         {
             desc.FenceKind = FerroHostExternalFenceKind.SyncFd;
-            desc.FenceHandle = unchecked((ulong)(long)syncFd);
+            desc.FenceHandle = (ulong)syncFd;
         }
         return desc;
     }

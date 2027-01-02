@@ -102,4 +102,41 @@ theorem browser_shared_vector_pipeline_routing_sound (masked solidOnly : Bool) :
     usesSplitGradientBoxPipeline false masked = true := by
   cases masked <;> cases solidOnly <;> decide
 
+/-- `src/ProGPU.Native/src/Scene/progpu_native_group_tree.hpp`:
+    semantic group clip equality short-circuits on `PROGPU_NATIVE_GROUP_CLIP_NONE = 0` and forms a
+    reflexive, symmetric equivalence relation across clip kind, rect, and rounded-rect radii. -/
+def groupClipEq (k1 x1 r1 k2 x2 r2 : Nat) : Bool :=
+  if k1 != k2 then false
+  else if k1 == 0 then true
+  else if x1 != x2 then false
+  else if k1 == 2 then r1 == r2
+  else true
+
+theorem native_group_tree_clip_equality_equiv (k1 x1 r1 k2 x2 r2 : Nat) :
+    groupClipEq k1 x1 r1 k1 x1 r1 = true ∧
+    groupClipEq k1 x1 r1 k2 x2 r2 = groupClipEq k2 x2 r2 k1 x1 r1 ∧
+    groupClipEq 0 x1 r1 0 x2 r2 = true := by
+  unfold groupClipEq
+  refine ⟨?_, ?_, by simp⟩
+  · by_cases h0 : k1 = 0
+    · simp [h0]
+    · by_cases h2 : k1 = 2 <;> simp [h0, h2]
+  · by_cases hk : k1 = k2
+    · subst hk
+      by_cases h0 : k1 = 0
+      · simp [h0]
+      · by_cases hx : x1 = x2
+        · subst hx
+          by_cases h2 : k1 = 2
+          · by_cases hr : r1 = r2
+            · subst hr; simp [h2]
+            · have hf1 : (r1 == r2) = false := beq_false_of_ne hr
+              have hf2 : (r2 == r1) = false := beq_false_of_ne (Ne.symm hr)
+              simp [h2, hf1, hf2]
+          · simp [h0, h2]
+        · have hne : x2 ≠ x1 := Ne.symm hx
+          simp [h0, hx, hne]
+    · have hne : k2 ≠ k1 := Ne.symm hk
+      simp [hk, hne]
+
 end ProGpuLean.Src.ProGPUNative.Scene.Root

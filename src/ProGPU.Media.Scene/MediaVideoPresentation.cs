@@ -4,6 +4,7 @@ using ProGPU.Media.Effects;
 using ProGPU.Media.Playback;
 using ProGPU.Scene;
 using ProGPU.Transpiler.EffectGraph;
+using Silk.NET.WebGPU;
 
 namespace ProGPU.Media.Rendering;
 
@@ -627,8 +628,9 @@ public static class MediaGpuSurfaceDrawingExtensions
         CompiledEffectGraph compiled = activeCache.GetOrCompile(graph, out _);
         compiledGraph = compiled;
 
-        // Update dynamic uniforms per frame without triggering shader/pipeline recompilation.
+        // Populate current node parameters and per-frame dynamic overrides without recompiling WGSL.
         float[][] uniformBuffers = compiled.CreateMutableUniformBuffers();
+        EffectGraphCompiler.PopulateUniformBuffers(graph, compiled, uniformBuffers);
         if (effectGraphOptions.DynamicNodeUniforms is not null)
         {
             foreach (var entry in effectGraphOptions.DynamicNodeUniforms)
@@ -641,8 +643,7 @@ public static class MediaGpuSurfaceDrawingExtensions
         }
 
         // Fast-path bridge when the graph represents affine color/blur over planar or RGB video
-        // without custom WGSL passes: reuse existing retained DrawImageWithEffect / DrawPlanarImageWithEffect
-        // while still exposing the compiled structural graph for native execution / inspection.
+        // without custom WGSL passes or dynamic node uniform overrides.
         if (MediaVideoEffectGraphBridge.TryExtractImageEffectFallback(
                 in effectGraphOptions,
                 out MediaVideoEffectOptions mappedEffects))
@@ -657,119 +658,479 @@ public static class MediaGpuSurfaceDrawingExtensions
             return DrawLatestFrame(context, surface, requiredContext, bounds, in mergedOptions);
         }
 
-        // Custom WGSL / multi-node unified effect graph execution path over the retained GPU frame.
-        GpuTexture? chromaTexture = null;
-        bool isPlanar = false;
-        GpuTexture texture;
-        if (descriptor.PixelFormat is MediaVideoPixelFormat.Nv12 or MediaVideoPixelFormat.P010 &&
-            surface.TryAcquireGpuPlaneTextureLeases(
+        // Unified WGSL effect graph execution path (single-pass or multi-pass, planar NV12/P010 or RGB).
+        bool usesPlanar = GraphUsesPlanarInputs(compiled);
+        if (!TryAcquireEffectGraphLeases(
+                surface,
                 requiredContext,
-                out IProGpuTextureLease lumaLease,
-                out IProGpuTextureLease chromaLease))
-        {
-            try
-            {
-                if (!context.TryRetainTextureLease(lumaLease, requiredContext, out texture))
-                {
-                    chromaLease.Dispose();
-                    return false;
-                }
-            }
-            catch
-            {
-                chromaLease.Dispose();
-                throw;
-            }
-
-            if (!context.TryRetainTextureLease(chromaLease, requiredContext, out chromaTexture))
-            {
-                return false;
-            }
-
-            isPlanar = true;
-        }
-        else if (!context.TryRetainTexture(surface, requiredContext, out texture))
+                descriptor,
+                usesPlanar,
+                out IProGpuTextureLease? primaryLease,
+                out IProGpuTextureLease? chromaLease))
         {
             return false;
         }
 
-        Vector4 normalized = ClampNormalizedRect(options.NormalizedSourceRect);
-        Rect source = new(
-            normalized.X * texture.Width,
-            normalized.Y * texture.Height,
-            normalized.Z * texture.Width,
-            normalized.W * texture.Height);
-        Vector2 naturalSize = new(source.Width, source.Height);
-        if (options.Rotation is MediaVideoRotation.Clockwise90Degrees or MediaVideoRotation.Clockwise270Degrees)
+        try
         {
-            naturalSize = new Vector2(naturalSize.Y, naturalSize.X);
+            GpuTexture primaryTexture = primaryLease!.Texture;
+            Vector4 normalized = ClampNormalizedRect(options.NormalizedSourceRect);
+            Rect source = new(
+                normalized.X * primaryTexture.Width,
+                normalized.Y * primaryTexture.Height,
+                normalized.Z * primaryTexture.Width,
+                normalized.W * primaryTexture.Height);
+            Vector2 naturalSize = new(source.Width, source.Height);
+            if (options.Rotation is MediaVideoRotation.Clockwise90Degrees or MediaVideoRotation.Clockwise270Degrees)
+            {
+                naturalSize = new Vector2(naturalSize.Y, naturalSize.X);
+            }
+
+            Rect destination = CalculateDestination(bounds, naturalSize, options.Stretch);
+            Matrix4x4 transform = CreatePresentationTransform(
+                destination,
+                options.Rotation,
+                options.IsMirrored,
+                out Rect unrotatedDestination);
+
+            if (unrotatedDestination.Width <= 0f || unrotatedDestination.Height <= 0f)
+            {
+                return false;
+            }
+
+            Vector4 uvBounds = new(
+                normalized.X,
+                normalized.Y,
+                normalized.X + normalized.Z,
+                normalized.Y + normalized.W);
+
+            if (compiled.Passes.Count == 1)
+            {
+                if (!context.TryRetainTextureLease(primaryLease, requiredContext, out GpuTexture retainedPrimary))
+                {
+                    return false;
+                }
+
+                primaryLease = null;
+
+                GpuTexture? retainedChroma = null;
+                if (chromaLease is not null)
+                {
+                    if (!context.TryRetainTextureLease(chromaLease, requiredContext, out retainedChroma))
+                    {
+                        return false;
+                    }
+
+                    chromaLease = null;
+                }
+
+                WpfShaderEffectParams effectParams = CreatePassWpfShaderEffectParams(
+                    compiled,
+                    compiled.Passes[0],
+                    uniformBuffers[0],
+                    retainedPrimary,
+                    retainedChroma,
+                    slotTextures: null,
+                    unrotatedDestination,
+                    uvBounds,
+                    effectGraphOptions.SamplingMode);
+
+                bool clip = options.Stretch == MediaVideoStretch.UniformToFill;
+                if (clip)
+                {
+                    context.PushClip(bounds);
+                }
+
+                context.DrawExtension(
+                    CompositorBuiltInExtensions.WpfShaderEffect,
+                    dataParam: effectParams,
+                    transform: transform);
+
+                if (clip)
+                {
+                    context.PopClip();
+                }
+
+                return true;
+            }
+
+            uint baseWidth = Math.Max(1u, (uint)MathF.Round(source.Width));
+            uint baseHeight = Math.Max(1u, (uint)MathF.Round(source.Height));
+            var preparation = new MediaEffectGraphPreparation(
+                compiled,
+                uniformBuffers,
+                primaryLease,
+                chromaLease,
+                uvBounds,
+                effectGraphOptions.SamplingMode,
+                baseWidth,
+                baseHeight);
+            // Ownership of primaryLease and chromaLease is now held by preparation.
+            primaryLease = null;
+            chromaLease = null;
+
+            var capture = new ShaderEffectSourceCapture(
+                unrotatedDestination.X,
+                unrotatedDestination.Y,
+                unrotatedDestination.Width,
+                unrotatedDestination.Height,
+                0,
+                0,
+                0,
+                0);
+            OwnedShaderEffectSource? ownedSource = null;
+            GpuPicture? emptyPicture = null;
+            try
+            {
+                ownedSource = new OwnedShaderEffectSource(capture, Vector2.Zero, preparation);
+                preparation = null!;
+                var recorder = new GpuPictureRecorder();
+                recorder.BeginRecording(unrotatedDestination);
+                emptyPicture = recorder.EndRecording();
+
+                bool clip = options.Stretch == MediaVideoStretch.UniformToFill;
+                if (clip)
+                {
+                    context.PushClip(bounds);
+                }
+
+                context.DrawOwnedShaderEffect(emptyPicture, ownedSource, transform);
+
+                if (clip)
+                {
+                    context.PopClip();
+                }
+
+                return true;
+            }
+            finally
+            {
+                emptyPicture?.Dispose();
+                ownedSource?.Dispose();
+                preparation?.Dispose();
+            }
+        }
+        finally
+        {
+            chromaLease?.Dispose();
+            primaryLease?.Dispose();
+        }
+    }
+
+    private static bool GraphUsesPlanarInputs(CompiledEffectGraph compiled)
+    {
+        for (int p = 0; p < compiled.Passes.Count; p++)
+        {
+            var inputs = compiled.Passes[p].Inputs;
+            for (int i = 0; i < inputs.Count; i++)
+            {
+                if (inputs[i].SourceKind is CompiledInputSourceKind.PlanarLuma or CompiledInputSourceKind.PlanarChroma)
+                {
+                    return true;
+                }
+            }
         }
 
-        Rect destination = CalculateDestination(bounds, naturalSize, options.Stretch);
-        bool clip = options.Stretch == MediaVideoStretch.UniformToFill;
-        if (clip)
+        return false;
+    }
+
+    private static bool TryAcquireEffectGraphLeases(
+        MediaGpuSurface surface,
+        WgpuContext requiredContext,
+        MediaGpuFrameDescriptor descriptor,
+        bool preferPlanar,
+        out IProGpuTextureLease? primaryLease,
+        out IProGpuTextureLease? chromaLease)
+    {
+        primaryLease = null;
+        chromaLease = null;
+        bool isPlanarFormat = descriptor.PixelFormat is MediaVideoPixelFormat.Nv12 or MediaVideoPixelFormat.P010;
+
+        if (isPlanarFormat && preferPlanar &&
+            surface.TryAcquireGpuPlaneTextureLeases(requiredContext, out IProGpuTextureLease luma, out IProGpuTextureLease chroma))
         {
-            context.PushClip(bounds);
+            primaryLease = luma;
+            chromaLease = chroma;
+            return true;
         }
 
-        Matrix4x4 transform = CreatePresentationTransform(
-            destination,
-            options.Rotation,
-            options.IsMirrored,
-            out Rect unrotatedDestination);
-
-        if (isPlanar)
+        if (surface.TryAcquireGpuTextureLease(requiredContext, out IProGpuTextureLease rgb))
         {
-            ImageEffectYuvConversion conversion = GetYuvConversion(descriptor);
-            context.DrawPlanarImageWithEffect(
-                texture,
-                chromaTexture!,
-                unrotatedDestination,
-                in conversion,
-                options.Effects.Brightness,
-                options.Effects.Contrast,
-                options.Effects.Saturation,
-                options.Effects.Grayscale,
-                options.Effects.Sepia,
-                options.Effects.Invert,
-                options.Effects.BlurSigma,
-                sourceRect: source,
-                samplingMode: effectGraphOptions.SamplingMode,
-                colorMatrix: options.Effects.ColorMatrix,
-                luminanceToAlpha: options.Effects.LuminanceToAlpha,
-                transform: transform);
+            primaryLease = rgb;
+            return true;
+        }
+
+        if (isPlanarFormat && !preferPlanar &&
+            surface.TryAcquireGpuPlaneTextureLeases(requiredContext, out IProGpuTextureLease fallbackLuma, out IProGpuTextureLease fallbackChroma))
+        {
+            primaryLease = fallbackLuma;
+            chromaLease = fallbackChroma;
+            return true;
+        }
+
+        return false;
+    }
+
+    private static WpfShaderEffectParams CreatePassWpfShaderEffectParams(
+        CompiledEffectGraph compiled,
+        CompiledEffectPass pass,
+        float[] passUniforms,
+        GpuTexture primaryTexture,
+        GpuTexture? chromaTexture,
+        GpuTexture?[]? slotTextures,
+        Rect outputRect,
+        Vector4 uvBounds,
+        TextureSamplingMode defaultSamplingMode)
+    {
+        int constCount = Math.Min(Math.Max(passUniforms.Length, 4), WpfShaderEffectParams.ConstantFloatCount);
+        var constants = new float[constCount];
+        Array.Copy(passUniforms, constants, Math.Min(passUniforms.Length, constCount));
+
+        float viewportW = MathF.Max(1f, outputRect.Width);
+        float viewportH = MathF.Max(1f, outputRect.Height);
+        constants[0] = viewportW;
+        constants[1] = viewportH;
+        constants[2] = 1f / viewportW;
+        constants[3] = 1f / viewportH;
+
+        TextureSamplingMode samplingMode = MapPassSamplingMode(pass.SamplerMode, defaultSamplingMode);
+        WpfShaderEffectSampler[] samplers;
+        if (pass.Inputs.Count > 0)
+        {
+            samplers = new WpfShaderEffectSampler[pass.Inputs.Count];
+            for (int i = 0; i < pass.Inputs.Count; i++)
+            {
+                CompiledPassInput input = pass.Inputs[i];
+                GpuTexture inputTexture = input.SourceKind switch
+                {
+                    CompiledInputSourceKind.PlanarLuma => primaryTexture,
+                    CompiledInputSourceKind.PlanarChroma => chromaTexture ?? primaryTexture,
+                    CompiledInputSourceKind.IntermediateSlot when slotTextures is not null &&
+                        input.SlotIndex >= 0 &&
+                        input.SlotIndex < slotTextures.Length &&
+                        slotTextures[input.SlotIndex] is { } slotTex => slotTex,
+                    _ => primaryTexture
+                };
+                samplers[i] = new WpfShaderEffectSampler(i, inputTexture, samplingMode);
+            }
         }
         else
         {
-            CompiledEffectPass finalPass = compiled.Passes[compiled.Passes.Count - 1];
-            float[] finalUniforms = uniformBuffers[compiled.Passes.Count - 1];
-            int constCount = Math.Min(finalUniforms.Length, WpfShaderEffectParams.ConstantFloatCount);
-            var constants = new float[constCount];
-            Array.Copy(finalUniforms, constants, constCount);
-
-            string adaptedWgsl = MediaVideoEffectGraphBridge.BuildWpfEffectWrapperForPass(finalPass);
-            context.DrawWpfShaderEffect(new WpfShaderEffectParams
-            {
-                Texture = texture,
-                Rect = unrotatedDestination,
-                TextureUvBounds = new Vector4(
-                    normalized.X,
-                    normalized.Y,
-                    normalized.X + normalized.Z,
-                    normalized.Y + normalized.W),
-                ShaderSource = adaptedWgsl,
-                ShaderKey = "eg_video_" + compiled.PipelineCacheKey[..16],
-                Constants = constants,
-                SamplingMode = effectGraphOptions.SamplingMode
-            });
+            samplers = new[] { new WpfShaderEffectSampler(0, primaryTexture, samplingMode) };
         }
 
-        if (clip)
+        return new WpfShaderEffectParams
         {
-            context.PopClip();
+            Texture = samplers[0].Texture,
+            Rect = outputRect,
+            TextureUvBounds = uvBounds,
+            ShaderSource = EffectGraphCompiler.BuildWpfShaderEffectSource(pass),
+            ShaderKey = $"eg_video_{compiled.PipelineCacheKey[..16]}_p{pass.PassIndex}",
+            Constants = constants,
+            Samplers = samplers,
+            SamplingMode = samplingMode
+        };
+    }
+
+    private static TextureSamplingMode MapPassSamplingMode(
+        EffectSamplerMode passSamplerMode,
+        TextureSamplingMode defaultSamplingMode) =>
+        passSamplerMode is EffectSamplerMode.NearestClamp or EffectSamplerMode.NearestRepeat
+            ? TextureSamplingMode.Nearest
+            : defaultSamplingMode;
+
+    private sealed class MediaEffectGraphPreparation : IShaderEffectPreparation
+    {
+        private readonly CompiledEffectGraph _compiled;
+        private readonly float[][] _uniformBuffers;
+        private readonly Vector4 _sourceUvBounds;
+        private readonly TextureSamplingMode _samplingMode;
+        private readonly uint _baseWidth;
+        private readonly uint _baseHeight;
+        private IProGpuTextureLease? _primaryLease;
+        private IProGpuTextureLease? _chromaLease;
+        private int _disposed;
+
+        public MediaEffectGraphPreparation(
+            CompiledEffectGraph compiled,
+            float[][] uniformBuffers,
+            IProGpuTextureLease primaryLease,
+            IProGpuTextureLease? chromaLease,
+            Vector4 sourceUvBounds,
+            TextureSamplingMode samplingMode,
+            uint baseWidth,
+            uint baseHeight)
+        {
+            _compiled = compiled;
+            _uniformBuffers = CloneUniformBuffers(uniformBuffers);
+            _primaryLease = primaryLease;
+            _chromaLease = chromaLease;
+            _sourceUvBounds = sourceUvBounds;
+            _samplingMode = samplingMode;
+            _baseWidth = baseWidth;
+            _baseHeight = baseHeight;
         }
 
-        return true;
+        public OwnedShaderEffectParameters Prepare(ShaderEffectPreparationContext context)
+        {
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+            IProGpuTextureLease primaryLease = _primaryLease ?? throw new ObjectDisposedException(nameof(MediaEffectGraphPreparation));
+            GpuTexture primaryTexture = primaryLease.Texture;
+            GpuTexture? chromaTexture = _chromaLease?.Texture;
+
+            Compositor compositor = context.Compositor;
+            WgpuContext gpuContext = compositor.Context;
+            if (!primaryTexture.Context.SharesDeviceWith(gpuContext) ||
+                (chromaTexture is not null && !chromaTexture.Context.SharesDeviceWith(gpuContext)))
+            {
+                throw new InvalidOperationException("Video effect graph input textures do not belong to the active compositor device.");
+            }
+
+            int slotCount = _compiled.IntermediateSlotCount;
+            var slotShifts = new int[slotCount];
+            for (int p = 0; p < _compiled.Passes.Count - 1; p++)
+            {
+                CompiledEffectPass pass = _compiled.Passes[p];
+                if (pass.OutputSlot >= 0 && pass.OutputSlot < slotCount)
+                {
+                    slotShifts[pass.OutputSlot] = pass.DownsampleShift;
+                }
+            }
+
+            var slotTextures = new GpuTexture?[slotCount];
+            GpuTexture? finalTexture = null;
+            bool finalOwned = false;
+            try
+            {
+                for (int s = 0; s < slotCount; s++)
+                {
+                    int shift = Math.Clamp(slotShifts[s], 0, 12);
+                    uint slotW = Math.Max(1u, _baseWidth >> shift);
+                    uint slotH = Math.Max(1u, _baseHeight >> shift);
+                    slotTextures[s] = new GpuTexture(
+                        gpuContext,
+                        slotW,
+                        slotH,
+                        compositor.RenderFormat,
+                        TextureUsage.RenderAttachment | TextureUsage.TextureBinding,
+                        $"EffectGraphVideoSlot{s}",
+                        alphaMode: GpuTextureAlphaMode.Premultiplied);
+                }
+
+                finalTexture = new GpuTexture(
+                    gpuContext,
+                    _baseWidth,
+                    _baseHeight,
+                    compositor.RenderFormat,
+                    TextureUsage.RenderAttachment | TextureUsage.TextureBinding,
+                    "EffectGraphVideoFinal",
+                    alphaMode: GpuTextureAlphaMode.Premultiplied);
+
+                for (int p = 0; p < _compiled.Passes.Count; p++)
+                {
+                    CompiledEffectPass pass = _compiled.Passes[p];
+                    bool isFinal = p == _compiled.Passes.Count - 1;
+                    GpuTexture targetTexture = isFinal
+                        ? finalTexture
+                        : slotTextures[pass.OutputSlot]!;
+                    uint passW = targetTexture.Width;
+                    uint passH = targetTexture.Height;
+
+                    bool readsIntermediate = false;
+                    for (int i = 0; i < pass.Inputs.Count; i++)
+                    {
+                        if (pass.Inputs[i].SourceKind == CompiledInputSourceKind.IntermediateSlot)
+                        {
+                            readsIntermediate = true;
+                            break;
+                        }
+                    }
+
+                    Vector4 passUvBounds = readsIntermediate ? new Vector4(0f, 0f, 1f, 1f) : _sourceUvBounds;
+                    WpfShaderEffectParams passParams = CreatePassWpfShaderEffectParams(
+                        _compiled,
+                        pass,
+                        _uniformBuffers[p],
+                        primaryTexture,
+                        chromaTexture,
+                        slotTextures,
+                        new Rect(0f, 0f, passW, passH),
+                        passUvBounds,
+                        _samplingMode);
+
+                    var passVisual = new DrawingVisual { Size = new Vector2(passW, passH) };
+                    try
+                    {
+                        passVisual.Context.DrawExtension(
+                            CompositorBuiltInExtensions.WpfShaderEffect,
+                            dataParam: passParams);
+                        compositor.RenderOffscreen(
+                            passVisual,
+                            passW,
+                            passH,
+                            targetTexture,
+                            padding: 0f,
+                            dpiScale: 1f,
+                            clearColor: Vector4.Zero,
+                            includeRootTransform: false,
+                            includeRootVisualState: false);
+                    }
+                    finally
+                    {
+                        passVisual.Context.Clear();
+                    }
+                }
+
+                using var ownedFinal = new OwnedShaderEffectTexture(finalTexture);
+                finalOwned = true;
+                using var presentSampler = WpfShaderEffectSampler.FromOwnedTexture(1, ownedFinal, _samplingMode);
+                return new OwnedShaderEffectParameters(new WpfShaderEffectParams
+                {
+                    ShaderSource = EffectGraphCompiler.BuildWpfRegisterSampleSource(1),
+                    ShaderKey = "eg_video_present_reg1",
+                    Samplers = new[] { presentSampler },
+                    SamplingMode = _samplingMode
+                });
+            }
+            catch
+            {
+                if (!finalOwned)
+                {
+                    finalTexture?.Dispose();
+                }
+
+                throw;
+            }
+            finally
+            {
+                for (int s = 0; s < slotTextures.Length; s++)
+                {
+                    slotTextures[s]?.Dispose();
+                }
+            }
+        }
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            {
+                return;
+            }
+
+            Interlocked.Exchange(ref _chromaLease, null)?.Dispose();
+            Interlocked.Exchange(ref _primaryLease, null)?.Dispose();
+        }
+
+        private static float[][] CloneUniformBuffers(float[][] buffers)
+        {
+            var copy = new float[buffers.Length][];
+            for (int i = 0; i < buffers.Length; i++)
+            {
+                copy[i] = (float[])buffers[i].Clone();
+            }
+
+            return copy;
+        }
     }
 }
 
@@ -824,8 +1185,8 @@ public readonly struct MediaVideoEffectGraphOptions
 
 /// <summary>
 /// Bounded, thread-safe structural cache for compiled video <see cref="CompiledEffectGraph"/> instances.
-/// Graphs with identical topology and shader code reuse the compiled entry even when dynamic
-/// uniforms (brightness, contrast, saturation, tint, transition progress, etc.) change every frame.
+/// Graphs with identical topology and shader code reuse the compiled entry without invoking
+/// <see cref="EffectGraphCompiler.Compile"/> even when dynamic uniforms change every frame.
 /// </summary>
 public sealed class MediaVideoEffectGraphCache
 {
@@ -835,6 +1196,7 @@ public sealed class MediaVideoEffectGraphCache
     private readonly int _maxEntries;
     private long _hits;
     private long _misses;
+    private long _compilations;
 
     public static MediaVideoEffectGraphCache Default { get; } = new(64);
 
@@ -861,19 +1223,33 @@ public sealed class MediaVideoEffectGraphCache
 
     public long HitCount => Volatile.Read(ref _hits);
     public long MissCount => Volatile.Read(ref _misses);
+    public long CompilationCount => Volatile.Read(ref _compilations);
 
     public CompiledEffectGraph GetOrCompile(EffectGraphDefinition graph, out bool cacheHit)
     {
         ArgumentNullException.ThrowIfNull(graph);
-        CompiledEffectGraph compiled = EffectGraphCompiler.Compile(graph);
+        string cacheKey = EffectGraphCompiler.ComputeStructuralCacheKey(graph);
 
         lock (_gate)
         {
-            if (_entries.TryGetValue(compiled.PipelineCacheKey, out CompiledEffectGraph? cached))
+            if (_entries.TryGetValue(cacheKey, out CompiledEffectGraph? cached))
             {
                 Interlocked.Increment(ref _hits);
                 cacheHit = true;
                 return cached;
+            }
+        }
+
+        CompiledEffectGraph compiled = EffectGraphCompiler.Compile(graph);
+        Interlocked.Increment(ref _compilations);
+
+        lock (_gate)
+        {
+            if (_entries.TryGetValue(cacheKey, out CompiledEffectGraph? existing))
+            {
+                Interlocked.Increment(ref _hits);
+                cacheHit = true;
+                return existing;
             }
 
             if (_entries.Count >= _maxEntries && _order.Count > 0)
@@ -882,8 +1258,8 @@ public sealed class MediaVideoEffectGraphCache
                 _entries.Remove(oldest);
             }
 
-            _entries[compiled.PipelineCacheKey] = compiled;
-            _order.Enqueue(compiled.PipelineCacheKey);
+            _entries[cacheKey] = compiled;
+            _order.Enqueue(cacheKey);
             Interlocked.Increment(ref _misses);
             cacheHit = false;
             return compiled;
@@ -992,7 +1368,9 @@ public static class MediaVideoEffectGraphBridge
         out MediaVideoEffectOptions mapped)
     {
         mapped = MediaVideoEffectOptions.Identity;
-        if (options.CustomGraph is not null || options.ApplyPqTonemap)
+        if (options.CustomGraph is not null ||
+            options.ApplyPqTonemap ||
+            options.DynamicNodeUniforms is { Count: > 0 })
         {
             return false;
         }
@@ -1048,22 +1426,6 @@ public static class MediaVideoEffectGraphBridge
             luminanceToAlpha: luminanceToAlpha,
             samplingMode: options.SamplingMode);
         return true;
-    }
-
-    internal static string BuildWpfEffectWrapperForPass(CompiledEffectPass pass)
-    {
-        // When a single-pass custom video filter executes inside DrawingContext's WpfShaderEffect
-        // extension, expose wpf_effect_main with access to wpf_constant(i) carrying the packed
-        // pass uniforms, preserving zero-copy GPU execution on the managed scene compositor.
-        _ = pass;
-        return """
-fn wpf_effect_main(uv: vec2<f32>, inputColor: vec4<f32>) -> vec4<f32> {
-    let p1 = wpf_constant(1u);
-    let tint = clamp(p1, vec4<f32>(0.0), vec4<f32>(1.0));
-    let weight = clamp(wpf_constant(2u).x, 0.0, 1.0);
-    return vec4<f32>(mix(inputColor.rgb, tint.rgb, weight * tint.a), inputColor.a);
-}
-""";
     }
 
     private static EffectNode ConvertNode(int id, int inputId, MediaVideoEffectNode node)
