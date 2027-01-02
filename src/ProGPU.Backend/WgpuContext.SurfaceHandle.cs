@@ -21,6 +21,7 @@ public unsafe partial class WgpuContext
             ProGpuSurfaceKind.Win32 or
             ProGpuSurfaceKind.AppKit or
             ProGpuSurfaceKind.UiKit or
+            ProGpuSurfaceKind.MetalLayer or
             ProGpuSurfaceKind.Wayland or
             ProGpuSurfaceKind.Xlib or
             ProGpuSurfaceKind.Xcb or
@@ -201,10 +202,12 @@ public unsafe partial class WgpuContext
 
             case ProGpuSurfaceKind.AppKit:
             case ProGpuSurfaceKind.UiKit:
+            case ProGpuSurfaceKind.MetalLayer:
             {
                 nint metalLayer = surfaceHandle.ExtraHandle != nint.Zero
                     ? surfaceHandle.ExtraHandle
                     : surfaceHandle.WindowHandle;
+                RegisterNativeMetalLayerHandle(metalLayer);
                 var descriptor = new SurfaceDescriptorFromMetalLayer
                 {
                     Chain = new ChainedStruct { SType = SType.SurfaceDescriptorFromMetalLayer },

@@ -246,7 +246,7 @@ public sealed unsafe class GpuTextureLayerCompositor :
                 colorTransform.Blue.Z,
                 colorTransform.Blue.W,
                 placement.Opacity,
-                0f,
+                _destinationFormat is TextureFormat.Rgba16float or TextureFormat.Rgba32float ? 1f : 0f,
                 0f,
                 0f
             };

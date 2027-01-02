@@ -417,11 +417,12 @@ public unsafe partial class Compositor
         // general vector pipeline (not the SolidRounded specialization).
         SwitchBatch(BatchType.Vector);
         float brushIndex = RegisterBrush(_analyticShadowUnitBrush);
+        Vector4 workingShadowColor = ConvertColorToWorkingSpace(shadowColor);
         Vector4 vertexColor = new(
-            shadowColor.X,
-            shadowColor.Y,
-            shadowColor.Z,
-            Math.Clamp(shadowColor.W * sourceAlpha, 0f, 1f));
+            workingShadowColor.X,
+            workingShadowColor.Y,
+            workingShadowColor.Z,
+            Math.Clamp(workingShadowColor.W * sourceAlpha, 0f, 1f));
         Vector2 shapeSize = new(w, h);
 
         uint idxStart = (uint)_vectorVerticesList.Count;

@@ -78,6 +78,39 @@ namespace ProGPU.Scene
     }
 
     /// <summary>
+    /// Color-space, ICC profile, HDR luminance, and tone-mapping configuration for
+    /// single-pass color-managed image and planar YUV video rendering.
+    /// </summary>
+    public readonly struct ImageEffectColorManagement
+    {
+        public ImageEffectColorManagement(
+            ProGpuColorSpace? sourceColorSpace = null,
+            ProGpuColorSpace? targetColorSpace = null,
+            ToneMappingOptions? toneMapping = null,
+            HdrDisplayMetadata? displayMetadata = null,
+            IccColorProfile? sourceIccProfile = null,
+            bool linearLightEffects = true,
+            bool? clampOutputToUnitRange = null)
+        {
+            SourceColorSpace = sourceColorSpace;
+            TargetColorSpace = targetColorSpace;
+            ToneMapping = toneMapping;
+            DisplayMetadata = displayMetadata;
+            SourceIccProfile = sourceIccProfile;
+            LinearLightEffects = linearLightEffects;
+            ClampOutputToUnitRange = clampOutputToUnitRange;
+        }
+
+        public ProGpuColorSpace? SourceColorSpace { get; }
+        public ProGpuColorSpace? TargetColorSpace { get; }
+        public ToneMappingOptions? ToneMapping { get; }
+        public HdrDisplayMetadata? DisplayMetadata { get; }
+        public IccColorProfile? SourceIccProfile { get; }
+        public bool LinearLightEffects { get; }
+        public bool? ClampOutputToUnitRange { get; }
+    }
+
+    /// <summary>
     /// Immutable, inline image-effect state used by retained render commands.
     /// Keeping this value on the command avoids a managed allocation for every
     /// changing image or video frame.
@@ -98,7 +131,8 @@ namespace ProGPU.Scene
             GpuTexture? chromaTexture = null,
             ImageEffectYuvConversion? yuvConversion = null,
             ImageEffectSphericalProjection?
-                sphericalProjection = null)
+                sphericalProjection = null,
+            ImageEffectColorManagement? colorManagement = null)
         {
             Brightness = brightness;
             Contrast = contrast;
@@ -113,6 +147,7 @@ namespace ProGPU.Scene
             ChromaTexture = chromaTexture;
             YuvConversion = yuvConversion;
             SphericalProjection = sphericalProjection;
+            ColorManagement = colorManagement;
         }
 
         public float Brightness { get; }
@@ -129,6 +164,7 @@ namespace ProGPU.Scene
         public ImageEffectYuvConversion? YuvConversion { get; }
         public ImageEffectSphericalProjection?
             SphericalProjection { get; }
+        public ImageEffectColorManagement? ColorManagement { get; }
 
         internal ImageEffectCommandData
             WithRgbSourceWithoutBlur()
@@ -147,7 +183,8 @@ namespace ProGPU.Scene
                 chromaTexture: null,
                 yuvConversion: null,
                 sphericalProjection:
-                    SphericalProjection);
+                    SphericalProjection,
+                colorManagement: ColorManagement);
         }
     }
 
@@ -171,6 +208,7 @@ namespace ProGPU.Scene
         public ImageEffectColorMatrix? ColorMatrix { get; set; }
         public bool LuminanceToAlpha { get; set; }
         public GpuTexture? MaskTexture { get; set; }
+        public ImageEffectColorManagement? ColorManagement { get; set; }
         public string? LastError { get; set; }
     }
 }

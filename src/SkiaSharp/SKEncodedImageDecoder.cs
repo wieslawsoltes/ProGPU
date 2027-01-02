@@ -1,6 +1,9 @@
 using System;
 using System.Buffers.Binary;
+using System.IO;
+using System.IO.Compression;
 using System.Numerics;
+using ProGPU.Backend;
 
 namespace SkiaSharp;
 
@@ -17,7 +20,7 @@ internal static class SKEncodedImageDecoder
         var result = StbImageSharp.ImageResult.FromMemory(
             data,
             StbImageSharp.ColorComponents.RedGreenBlueAlpha);
-        return new DecodedImage(result.Width, result.Height, result.Data, ReadPngColorSpace(data));
+        return new DecodedImage(result.Width, result.Height, result.Data, ReadImageColorSpace(data));
     }
 
     private static bool IsIconOrCursor(ReadOnlySpan<byte> data)
@@ -519,6 +522,120 @@ internal static class SKEncodedImageDecoder
         return (normalized & (normalized + 1u)) == 0;
     }
 
+    private static SKColorSpace? ReadImageColorSpace(ReadOnlySpan<byte> data)
+    {
+        if (data.Length >= 8 &&
+            data[0] == 0x89 && data[1] == 0x50 && data[2] == 0x4e && data[3] == 0x47)
+        {
+            return ReadPngColorSpace(data);
+        }
+
+        if (data.Length >= 4 && data[0] == 0xff && data[1] == 0xd8)
+        {
+            return ReadJpegIccColorSpace(data);
+        }
+
+        return null;
+    }
+
+    private static SKColorSpace? ReadJpegIccColorSpace(ReadOnlySpan<byte> data)
+    {
+        ReadOnlySpan<byte> iccHeader = "ICC_PROFILE\0"u8;
+        byte[][]? chunks = null;
+        int expectedCount = 0;
+        int offset = 2;
+        while (offset + 4 <= data.Length)
+        {
+            if (data[offset] != 0xff)
+            {
+                break;
+            }
+            while (offset < data.Length && data[offset] == 0xff)
+            {
+                offset++;
+            }
+            if (offset >= data.Length)
+            {
+                break;
+            }
+            byte marker = data[offset++];
+            if (marker == 0xda || marker == 0xd9)
+            {
+                break;
+            }
+            if (marker is >= 0xd0 and <= 0xd7 or 0x01)
+            {
+                continue;
+            }
+            if (offset + 2 > data.Length)
+            {
+                break;
+            }
+            int segLen = BinaryPrimitives.ReadUInt16BigEndian(data.Slice(offset, 2));
+            if (segLen < 2 || offset + segLen > data.Length)
+            {
+                break;
+            }
+            var payload = data.Slice(offset + 2, segLen - 2);
+            if (marker == 0xe2 &&
+                payload.Length > 14 &&
+                payload[..12].SequenceEqual(iccHeader))
+            {
+                int seq = payload[12];
+                int count = payload[13];
+                if (seq >= 1 && count >= 1 && seq <= count && count <= 255)
+                {
+                    if (chunks is null)
+                    {
+                        expectedCount = count;
+                        chunks = new byte[count][];
+                    }
+                    if (count == expectedCount)
+                    {
+                        chunks[seq - 1] = payload[14..].ToArray();
+                    }
+                }
+            }
+            offset += segLen;
+        }
+
+        if (chunks is null || expectedCount == 0)
+        {
+            return null;
+        }
+
+        int total = 0;
+        for (int i = 0; i < expectedCount; i++)
+        {
+            if (chunks[i] is null)
+            {
+                return null;
+            }
+            total += chunks[i].Length;
+        }
+
+        byte[] iccBytes = new byte[total];
+        int pos = 0;
+        for (int i = 0; i < expectedCount; i++)
+        {
+            Buffer.BlockCopy(chunks[i], 0, iccBytes, pos, chunks[i].Length);
+            pos += chunks[i].Length;
+        }
+
+        return ParseIccBytesToSkColorSpace(iccBytes);
+    }
+
+    private static SKColorSpace? ParseIccBytesToSkColorSpace(ReadOnlySpan<byte> iccBytes)
+    {
+        if (IccColorProfile.TryParse(iccBytes, out var parsed) &&
+            parsed is not null &&
+            ProGpuColorSpace.FromIccProfile(parsed) is { } proSpace)
+        {
+            return SKColorSpaceBridge.FromProGpuColorSpace(proSpace);
+        }
+        return null;
+    }
+
     private static SKColorSpace? ReadPngColorSpace(ReadOnlySpan<byte> data)
     {
         ReadOnlySpan<byte> signature = stackalloc byte[]
@@ -530,6 +647,9 @@ internal static class SKEncodedImageDecoder
             return null;
         }
 
+        SKColorSpace? cicpColorSpace = null;
+        SKColorSpace? iccpColorSpace = null;
+        SKColorSpace? srgbColorSpace = null;
         float? fileGamma = null;
         var offset = signature.Length;
         while (offset <= data.Length - 12)
@@ -543,12 +663,42 @@ internal static class SKEncodedImageDecoder
 
             var type = data.Slice(offset + 4, 4);
             var payload = data.Slice(offset + 8, (int)chunkLength);
-            if (type.SequenceEqual("sRGB"u8))
+            if (type.SequenceEqual("cICP"u8) && payload.Length >= 4)
             {
-                return SKColorSpace.CreateSrgb();
+                var primaries = (SKColorspacePrimariesCicp)payload[0];
+                var transfer = (SKColorspaceTransferFnCicp)payload[1];
+                cicpColorSpace = SKColorSpace.CreateCicp(primaries, transfer);
+                if (cicpColorSpace is null &&
+                    ProGpuColorSpace.FromCicp(payload[0], payload[1]) is { } proCicp)
+                {
+                    cicpColorSpace = SKColorSpaceBridge.FromProGpuColorSpace(proCicp);
+                }
             }
-
-            if (type.SequenceEqual("gAMA"u8) && payload.Length == 4)
+            else if (type.SequenceEqual("iCCP"u8) && payload.Length > 3 && iccpColorSpace is null)
+            {
+                int nullIndex = payload.IndexOf((byte)0);
+                if (nullIndex >= 1 && nullIndex + 2 < payload.Length && payload[nullIndex + 1] == 0)
+                {
+                    try
+                    {
+                        var compressed = payload[(nullIndex + 2)..];
+                        using var ms = new MemoryStream(compressed.ToArray(), writable: false);
+                        using var zlib = new ZLibStream(ms, CompressionMode.Decompress);
+                        using var decompressed = new MemoryStream();
+                        zlib.CopyTo(decompressed);
+                        iccpColorSpace = ParseIccBytesToSkColorSpace(decompressed.ToArray());
+                    }
+                    catch
+                    {
+                        // Malformed iCCP falls back gracefully to sRGB/gAMA.
+                    }
+                }
+            }
+            else if (type.SequenceEqual("sRGB"u8))
+            {
+                srgbColorSpace = SKColorSpace.CreateSrgb();
+            }
+            else if (type.SequenceEqual("gAMA"u8) && payload.Length == 4)
             {
                 var encodedGamma = BinaryPrimitives.ReadUInt32BigEndian(payload);
                 if (encodedGamma != 0)
@@ -556,13 +706,26 @@ internal static class SKEncodedImageDecoder
                     fileGamma = encodedGamma / 100000f;
                 }
             }
-
-            if (type.SequenceEqual("IEND"u8))
+            else if (type.SequenceEqual("IEND"u8))
             {
                 break;
             }
 
             offset = checked((int)chunkEnd);
+        }
+
+        // PNG 3rd Edition precedence: cICP > iCCP > sRGB > gAMA
+        if (cicpColorSpace is not null)
+        {
+            return cicpColorSpace;
+        }
+        if (iccpColorSpace is not null)
+        {
+            return iccpColorSpace;
+        }
+        if (srgbColorSpace is not null)
+        {
+            return srgbColorSpace;
         }
 
         if (fileGamma is not { } gamma || !float.IsFinite(gamma) || gamma <= 0f)

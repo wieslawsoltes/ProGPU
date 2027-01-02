@@ -44,6 +44,9 @@ public unsafe class GpuTexture : IDisposable
     private bool _tracksContextDisposal;
     private string _label;
     private GpuTextureAlphaMode _alphaMode;
+    private ProGpuColorSpace _colorSpace;
+    private HdrDisplayMetadata? _hdrMetadata;
+    private TextureFormat[]? _viewFormats;
 
     public ulong Id { get; }
     public WgpuContext Context => _context;
@@ -82,6 +85,45 @@ public unsafe class GpuTexture : IDisposable
             }
         }
     }
+
+    /// <summary>
+    /// Gets or sets the color space of pixel values stored in this texture.
+    /// Defaults to <see cref="ProGpuColorSpace.LinearSrgb"/> for floating-point formats
+    /// and <see cref="ProGpuColorSpace.Srgb"/> for integer formats.
+    /// </summary>
+    public ProGpuColorSpace ColorSpace
+    {
+        get => _colorSpace;
+        set
+        {
+            ArgumentNullException.ThrowIfNull(value);
+            if (_colorSpace.Equals(value))
+            {
+                return;
+            }
+
+            _colorSpace = value;
+            if (TexturePtr != null && ViewPtr != null)
+            {
+                AdvanceGeneration();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Optional HDR display or content mastering luminance metadata associated with this texture.
+    /// </summary>
+    public HdrDisplayMetadata? HdrMetadata
+    {
+        get => _hdrMetadata;
+        set => _hdrMetadata = value;
+    }
+
+    private static ProGpuColorSpace DefaultColorSpaceForFormat(TextureFormat format) => format switch
+    {
+        TextureFormat.Rgba16float or TextureFormat.Rgba32float => ProGpuColorSpace.LinearSrgb,
+        _ => ProGpuColorSpace.Srgb
+    };
 
     private int _disposeState;
     public bool IsDisposed => Volatile.Read(ref _disposeState) != 0;
@@ -221,7 +263,9 @@ public unsafe class GpuTexture : IDisposable
         GpuTextureAlphaMode alphaMode = GpuTextureAlphaMode.Straight,
         uint depthOrArrayLayers = 1,
         uint mipLevelCount = 1,
-        GpuTextureDimension dimension = GpuTextureDimension.Dimension2D)
+        GpuTextureDimension dimension = GpuTextureDimension.Dimension2D,
+        ProGpuColorSpace? colorSpace = null,
+        TextureFormat[]? viewFormats = null)
     {
         Id = (ulong)Interlocked.Increment(ref s_idCounter);
         _context = context;
@@ -236,6 +280,8 @@ public unsafe class GpuTexture : IDisposable
         _label = label;
         SampleCount = sampleCount;
         _alphaMode = alphaMode;
+        _colorSpace = colorSpace ?? DefaultColorSpaceForFormat(format);
+        _viewFormats = viewFormats is { Length: > 0 } ? (TextureFormat[])viewFormats.Clone() : null;
 
         ValidateFormatCapability(context, format);
         if (SampleCount != 1 && MipLevelCount != 1)
@@ -265,7 +311,8 @@ public unsafe class GpuTexture : IDisposable
         TextureUsage usage,
         string label = "External GpuTexture",
         GpuTextureAlphaMode alphaMode = GpuTextureAlphaMode.Straight,
-        IDisposable? externalOwner = null)
+        IDisposable? externalOwner = null,
+        ProGpuColorSpace? colorSpace = null)
     {
         ArgumentNullException.ThrowIfNull(context);
         if (texture == null)
@@ -288,7 +335,8 @@ public unsafe class GpuTexture : IDisposable
             usage,
             label,
             alphaMode,
-            externalOwner);
+            externalOwner,
+            colorSpace);
     }
 
     private GpuTexture(
@@ -300,7 +348,8 @@ public unsafe class GpuTexture : IDisposable
         TextureUsage usage,
         string label,
         GpuTextureAlphaMode alphaMode,
-        IDisposable? externalOwner)
+        IDisposable? externalOwner,
+        ProGpuColorSpace? colorSpace = null)
     {
         Id = (ulong)Interlocked.Increment(ref s_idCounter);
         _context = context;
@@ -312,6 +361,7 @@ public unsafe class GpuTexture : IDisposable
         Usage = usage;
         _label = label;
         _alphaMode = alphaMode;
+        _colorSpace = colorSpace ?? DefaultColorSpaceForFormat(format);
         _externalOwner = externalOwner;
 
         ValidateFormatCapability(context, format);
@@ -354,27 +404,65 @@ public unsafe class GpuTexture : IDisposable
         AdvanceGeneration(viewChanged: true);
     }
 
+    /// <summary>
+    /// Creates an additional <see cref="TextureView"/> with an aliased format
+    /// (for example <c>Rgba8UnormSrgb</c> over an <c>Rgba8Unorm</c> texture allocated with that view format).
+    /// Caller owns the returned view and must release it via <c>Context.Api.TextureViewRelease</c>.
+    /// </summary>
+    public TextureView* CreateAlternateFormatView(TextureFormat viewFormat)
+    {
+        ObjectDisposedException.ThrowIf(IsDisposed, this);
+        var viewDesc = new TextureViewDescriptor
+        {
+            Format = viewFormat,
+            Dimension = Dimension == GpuTextureDimension.Dimension3D
+                ? TextureViewDimension.Dimension3D
+                : DepthOrArrayLayers > 1
+                ? TextureViewDimension.Dimension2DArray
+                : TextureViewDimension.Dimension2D,
+            BaseMipLevel = 0,
+            MipLevelCount = MipLevelCount,
+            BaseArrayLayer = 0,
+            ArrayLayerCount = DepthOrArrayLayers,
+            Aspect = TextureAspect.All
+        };
+        var view = _context.Api.TextureCreateView(TexturePtr, &viewDesc);
+        if (view == null)
+        {
+            throw new InvalidOperationException($"Failed to create alternate TextureView ({viewFormat}) for GPU Texture {Width}x{Height}.");
+        }
+        return view;
+    }
+
     private void Allocate()
     {
         var labelPtr = SilkMarshal.StringToPtr(_label);
-        
-        var desc = new TextureDescriptor
+        try
         {
-            Label = (byte*)labelPtr,
-            Usage = Usage,
-            Dimension = Dimension == GpuTextureDimension.Dimension3D
-                ? TextureDimension.Dimension3D
-                : TextureDimension.Dimension2D,
-            Size = new Extent3D { Width = Width, Height = Height, DepthOrArrayLayers = DepthOrArrayLayers },
-            Format = Format,
-            MipLevelCount = MipLevelCount,
-            SampleCount = SampleCount,
-            ViewFormatCount = 0,
-            ViewFormats = null
-        };
+            fixed (TextureFormat* viewFormatsPtr = _viewFormats)
+            {
+                var desc = new TextureDescriptor
+                {
+                    Label = (byte*)labelPtr,
+                    Usage = Usage,
+                    Dimension = Dimension == GpuTextureDimension.Dimension3D
+                        ? TextureDimension.Dimension3D
+                        : TextureDimension.Dimension2D,
+                    Size = new Extent3D { Width = Width, Height = Height, DepthOrArrayLayers = DepthOrArrayLayers },
+                    Format = Format,
+                    MipLevelCount = MipLevelCount,
+                    SampleCount = SampleCount,
+                    ViewFormatCount = _viewFormats is { Length: > 0 } ? (nuint)_viewFormats.Length : 0u,
+                    ViewFormats = _viewFormats is { Length: > 0 } ? viewFormatsPtr : null
+                };
 
-        TexturePtr = _context.Api.DeviceCreateTexture(_context.Device, &desc);
-        SilkMarshal.Free(labelPtr);
+                TexturePtr = _context.Api.DeviceCreateTexture(_context.Device, &desc);
+            }
+        }
+        finally
+        {
+            SilkMarshal.Free(labelPtr);
+        }
 
         if (TexturePtr == null)
         {
@@ -1547,7 +1635,9 @@ public unsafe class GpuTexture : IDisposable
             TextureFormat.Rgba8Unorm or
             TextureFormat.Rgba8UnormSrgb or
             TextureFormat.Bgra8Unorm or
-            TextureFormat.Bgra8UnormSrgb;
+            TextureFormat.Bgra8UnormSrgb or
+            TextureFormat.Rgba16float or
+            TextureFormat.Rgb10A2Unorm;
     }
 
     private static uint GetBytesPerPixel(TextureFormat format)

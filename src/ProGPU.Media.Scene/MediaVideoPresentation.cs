@@ -112,7 +112,13 @@ public readonly struct MediaVideoEffectOptions
         float blurSigma = 0f,
         ImageEffectColorMatrix? colorMatrix = null,
         bool luminanceToAlpha = false,
-        TextureSamplingMode samplingMode = TextureSamplingMode.Linear)
+        TextureSamplingMode samplingMode = TextureSamplingMode.Linear,
+        ToneMappingOptions? toneMapping = null,
+        ProGpuColorSpace? sourceColorSpaceOverride = null,
+        ProGpuColorSpace? targetColorSpace = null,
+        HdrDisplayMetadata? displayMetadata = null,
+        IccColorProfile? sourceIccProfile = null,
+        bool linearLightEffects = false)
     {
         Brightness = brightness;
         Contrast = contrast;
@@ -124,6 +130,12 @@ public readonly struct MediaVideoEffectOptions
         ColorMatrix = colorMatrix;
         LuminanceToAlpha = luminanceToAlpha;
         SamplingMode = samplingMode;
+        ToneMapping = toneMapping;
+        SourceColorSpaceOverride = sourceColorSpaceOverride;
+        TargetColorSpace = targetColorSpace;
+        DisplayMetadata = displayMetadata;
+        SourceIccProfile = sourceIccProfile;
+        LinearLightEffects = linearLightEffects;
     }
 
     public static MediaVideoEffectOptions Identity => new();
@@ -138,6 +150,20 @@ public readonly struct MediaVideoEffectOptions
     public ImageEffectColorMatrix? ColorMatrix { get; }
     public bool LuminanceToAlpha { get; }
     public TextureSamplingMode SamplingMode { get; }
+    public ToneMappingOptions? ToneMapping { get; }
+    public ProGpuColorSpace? SourceColorSpaceOverride { get; }
+    public ProGpuColorSpace? TargetColorSpace { get; }
+    public HdrDisplayMetadata? DisplayMetadata { get; }
+    public IccColorProfile? SourceIccProfile { get; }
+    public bool LinearLightEffects { get; }
+
+    public bool HasColorManagement =>
+        ToneMapping.HasValue ||
+        SourceColorSpaceOverride is not null ||
+        TargetColorSpace is not null ||
+        DisplayMetadata.HasValue ||
+        SourceIccProfile is not null ||
+        LinearLightEffects;
 
     public bool IsIdentity =>
         Brightness == 0f &&
@@ -148,7 +174,8 @@ public readonly struct MediaVideoEffectOptions
         Invert == 0f &&
         BlurSigma == 0f &&
         ColorMatrix is null &&
-        !LuminanceToAlpha;
+        !LuminanceToAlpha &&
+        !HasColorManagement;
 }
 
 /// <summary>
@@ -306,6 +333,8 @@ public static class MediaGpuSurfaceDrawingExtensions
                             float.Epsilon),
                         float.Epsilon))
                 : null;
+        ImageEffectColorManagement? colorManagement =
+            ResolveFrameColorManagement(descriptor, in effects);
         if (isPlanar)
         {
             ImageEffectYuvConversion conversion =
@@ -329,10 +358,13 @@ public static class MediaGpuSurfaceDrawingExtensions
                     effects.LuminanceToAlpha,
                 transform: transform,
                 sphericalProjection:
-                    sphericalProjection);
+                    sphericalProjection,
+                colorManagement:
+                    colorManagement);
         }
         else if (effects.IsIdentity &&
-                 !sphericalProjection.HasValue)
+                 !sphericalProjection.HasValue &&
+                 !colorManagement.HasValue)
         {
             context.DrawTexture(
                 texture,
@@ -358,7 +390,9 @@ public static class MediaGpuSurfaceDrawingExtensions
                 luminanceToAlpha: effects.LuminanceToAlpha,
                 transform: transform,
                 sphericalProjection:
-                    sphericalProjection);
+                    sphericalProjection,
+                colorManagement:
+                    colorManagement);
         }
 
         if (clip)
@@ -366,6 +400,37 @@ public static class MediaGpuSurfaceDrawingExtensions
             context.PopClip();
         }
         return true;
+    }
+
+    public static ImageEffectColorManagement? ResolveFrameColorManagement(
+        MediaGpuFrameDescriptor descriptor,
+        in MediaVideoEffectOptions effects)
+    {
+        bool frameNeedsCm = descriptor.ColorInfo.RequiresColorManagement;
+        if (!frameNeedsCm && !effects.HasColorManagement)
+        {
+            return null;
+        }
+
+        ProGpuColorSpace? srcSpace = effects.SourceColorSpaceOverride ??
+            (frameNeedsCm ? descriptor.ColorInfo.ToProGpuColorSpace() : null);
+        HdrDisplayMetadata? meta = effects.DisplayMetadata ??
+            descriptor.ColorInfo.ToHdrDisplayMetadata();
+        IccColorProfile? srcIcc = effects.SourceIccProfile;
+        if (srcIcc is null &&
+            descriptor.ColorInfo.IccProfile is { Length: > 0 } iccBytes &&
+            IccColorProfile.TryParse(iccBytes, out var parsed))
+        {
+            srcIcc = parsed;
+        }
+
+        return new ImageEffectColorManagement(
+            sourceColorSpace: srcSpace,
+            targetColorSpace: effects.TargetColorSpace,
+            toneMapping: effects.ToneMapping,
+            displayMetadata: meta,
+            sourceIccProfile: srcIcc,
+            linearLightEffects: effects.LinearLightEffects || descriptor.ColorInfo.IsHdr);
     }
 
     public static ImageEffectYuvConversion GetYuvConversion(

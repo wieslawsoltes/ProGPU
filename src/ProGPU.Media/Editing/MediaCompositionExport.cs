@@ -1,3 +1,6 @@
+using System.Numerics;
+using ProGPU.Backend;
+
 namespace ProGPU.Media.Editing;
 
 /// <summary>
@@ -77,7 +80,38 @@ public sealed record MediaCompositionEncodingProfile(
     uint FrameRateDenominator,
     uint AudioBitrate,
     uint AudioSampleRate,
-    uint AudioChannelCount);
+    uint AudioChannelCount)
+{
+    /// <summary>
+    /// Output color space for encoded video (for example sRGB/BT.709, Display P3, HDR10 PQ Rec.2020, or HLG Rec.2020).
+    /// </summary>
+    public ProGpuColorSpace? ColorSpace { get; init; }
+
+    /// <summary>
+    /// Optional HDR display mastering and content light level metadata to embed in output streams.
+    /// </summary>
+    public HdrDisplayMetadata? HdrMetadata { get; init; }
+
+    /// <summary>
+    /// Optional tone mapping applied when resolving linear HDR compositions into SDR or lower-peak HDR outputs.
+    /// </summary>
+    public ToneMappingOptions? ToneMapping { get; init; }
+
+    /// <summary>
+    /// Enables linear-light FP16 compositing during composition export.
+    /// </summary>
+    public bool EnableLinearCompositing { get; init; }
+
+    /// <summary>
+    /// Target encoded color bit depth per channel (8, 10, or 16).
+    /// </summary>
+    public uint BitDepth { get; init; } = 8;
+
+    /// <summary>
+    /// Optional raw ICC profile bytes to embed or target during export.
+    /// </summary>
+    public byte[]? OutputIccProfile { get; init; }
+}
 
 /// <summary>
 /// Immutable clip snapshot. Providers never retain or inspect framework
@@ -129,6 +163,26 @@ public sealed record MediaCompositionExportClip(
     /// Gets the selected source audio channel count when it is known.
     /// </summary>
     public uint SourceAudioChannelCount { get; init; }
+
+    /// <summary>
+    /// Optional source clip color space (for wide-gamut / HDR / ICC color-managed pipelines).
+    /// </summary>
+    public ProGpuColorSpace? SourceColorSpace { get; init; }
+
+    /// <summary>
+    /// Optional source clip HDR mastering/content luminance metadata.
+    /// </summary>
+    public HdrDisplayMetadata? SourceHdrMetadata { get; init; }
+
+    /// <summary>
+    /// Optional embedded source ICC profile bytes.
+    /// </summary>
+    public byte[]? SourceIccProfile { get; init; }
+
+    /// <summary>
+    /// Optional extended-range floating-point RGBA solid color for HDR color clips.
+    /// </summary>
+    public Vector4? HdrSolidColor { get; init; }
 
     public IReadOnlyList<MediaCompositionEffectDefinition>
         AudioEffectDefinitions
@@ -208,6 +262,26 @@ public sealed record MediaCompositionExportRequest(
     public IReadOnlyList<MediaCompositionExportOverlayLayer>
         OverlayLayers
     { get; init; } = [];
+
+    /// <summary>
+    /// Working linear color space for the composition timeline.
+    /// </summary>
+    public ProGpuColorSpace? WorkingColorSpace { get; init; }
+
+    /// <summary>
+    /// Whether composition blending, transitions, and effects execute in linear light.
+    /// </summary>
+    public bool EnableLinearCompositing { get; init; }
+
+    /// <summary>
+    /// Optional composition-level tone mapping applied before output encoding.
+    /// </summary>
+    public ToneMappingOptions? ToneMapping { get; init; }
+
+    /// <summary>
+    /// Optional target display metadata for tone-mapping headroom calculations.
+    /// </summary>
+    public HdrDisplayMetadata? DisplayMetadata { get; init; }
 }
 
 /// <summary>

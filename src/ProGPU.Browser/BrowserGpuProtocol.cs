@@ -26,6 +26,7 @@ public enum BrowserGpuOpcode : ushort
     CreateCommandEncoder = 24,
     FinishCommandEncoder = 25,
     CreateSurfaceTexture = 26,
+    ConfigureSurfaceColor = 27,
     BeginRenderPass = 30,
     EndRenderPass = 31,
     SetRenderPipeline = 32,

@@ -24,7 +24,9 @@ namespace ProGPU.Scene
             bool luminanceToAlpha = false,
             Matrix4x4 transform = default,
             ImageEffectSphericalProjection?
-                sphericalProjection = null)
+                sphericalProjection = null,
+            ImageEffectColorManagement?
+                colorManagement = null)
         {
             if (texture == null) return;
 
@@ -50,7 +52,9 @@ namespace ProGPU.Scene
                 colorMatrix,
                 luminanceToAlpha,
                 sphericalProjection:
-                    sphericalProjection);
+                    sphericalProjection,
+                colorManagement:
+                    colorManagement);
             context.AddImageEffectCommand(command, in effect);
         }
 
@@ -80,7 +84,9 @@ namespace ProGPU.Scene
             bool luminanceToAlpha = false,
             Matrix4x4 transform = default,
             ImageEffectSphericalProjection?
-                sphericalProjection = null)
+                sphericalProjection = null,
+            ImageEffectColorManagement?
+                colorManagement = null)
         {
             ArgumentNullException.ThrowIfNull(context);
             ArgumentNullException.ThrowIfNull(lumaTexture);
@@ -110,7 +116,8 @@ namespace ProGPU.Scene
                 luminanceToAlpha,
                 chromaTexture,
                 conversion,
-                sphericalProjection);
+                sphericalProjection,
+                colorManagement);
             context.AddImageEffectCommand(command, in effect);
         }
     }

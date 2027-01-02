@@ -1209,19 +1209,42 @@ public class SKCanvas : SKObject
         GpuTexture texture,
         SKColorSpace? sourceColorSpace)
     {
-        if (sourceColorSpace == null ||
-            sourceColorSpace.TransferFunction == SKColorSpaceTransferFn.Srgb)
+        if (sourceColorSpace == null || sourceColorSpace.IsSrgb)
         {
             return texture;
         }
 
-        var table = s_toSrgbTables.GetValue(sourceColorSpace, CreateToSrgbColorTable);
-        using var colorFilter = SKColorFilter.CreateTable(
-            s_identityColorTable,
-            table,
-            table,
-            table);
-        return RenderColorFilter(texture, colorFilter, cropRect: null);
+        var srcProSpace = SKColorSpaceBridge.ToProGpuColorSpace(sourceColorSpace);
+        var dstProSpace = _surface?.ColorSpace is { } surfaceCs
+            ? SKColorSpaceBridge.ToProGpuColorSpace(surfaceCs)
+            : ProGpuColorSpace.Srgb;
+        if (srcProSpace.Equals(dstProSpace))
+        {
+            return texture;
+        }
+
+        var dstFormat = texture.Format is TextureFormat.Rgba16float or TextureFormat.Rgba32float
+            ? texture.Format
+            : TextureFormat.Rgba8Unorm;
+        var converted = new GpuTexture(
+            texture.Context,
+            texture.Width,
+            texture.Height,
+            dstFormat,
+            TextureUsage.RenderAttachment | TextureUsage.TextureBinding | TextureUsage.CopySrc,
+            "SKCanvas Color-Managed Texture",
+            alphaMode: texture.AlphaMode,
+            colorSpace: dstProSpace);
+        var resolveRequest = ColorManagementResolveRequest.Create(
+            srcProSpace,
+            dstProSpace,
+            dstFormat,
+            toneMapping: ToneMappingOptions.None,
+            displayMetadata: HdrDisplayMetadata.Sdr,
+            sourceIsPremultiplied: texture.AlphaMode == GpuTextureAlphaMode.Premultiplied,
+            outputPremultiplied: texture.AlphaMode == GpuTextureAlphaMode.Premultiplied);
+        GpuColorManagementProcessor.Resolve(texture, converted, in resolveRequest);
+        return converted;
     }
 
     private GpuTexture ConvertImageTextureToSrgb(

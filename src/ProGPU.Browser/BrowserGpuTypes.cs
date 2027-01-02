@@ -38,6 +38,10 @@ public sealed record BrowserGpuCapabilities
     public bool IsSupported { get; init; }
     public string AdapterName { get; init; } = string.Empty;
     public string CanvasFormat { get; init; } = "bgra8unorm";
+    public string ColorSpace { get; init; } = "srgb";
+    public string ToneMappingMode { get; init; } = "standard";
+    public bool SupportsHdr { get; init; }
+    public bool SupportsDisplayP3 { get; init; }
     public BrowserExecutionMode ExecutionMode { get; init; }
     public BrowserGpuProfile RequestedProfile { get; init; }
     public BrowserGpuProfile ActiveProfile { get; init; }

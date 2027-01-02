@@ -248,7 +248,10 @@ public unsafe partial class Compositor
     {
         bool sharedStyle = paintIndex is null && ActiveCompilationContext is null;
         float style = sharedStyle ? RegisterTextStyle(command.Brush, command.TextRenderingMode) : -1f;
-        Vector4 color = (command.Brush as SolidColorBrush)?.Color ?? Vector4.One;
+        var solidBrush = command.Brush as SolidColorBrush;
+        Vector4 color = solidBrush is not null
+            ? ConvertColorToWorkingSpace(solidBrush.Color, solidBrush.ColorSpace)
+            : Vector4.One;
         if (!sharedStyle && paintIndex is null) color.W *= (command.Brush?.Opacity ?? 1f) * _activeOpacity;
         EnsureTextVertexCapacity(count);
         ReadOnlySpan<GpuGlyphRecord> outlines = geometry.RenderOutlines;

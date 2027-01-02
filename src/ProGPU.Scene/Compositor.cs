@@ -2047,9 +2047,10 @@ public unsafe partial class Compositor : IDisposable
             WgpuContext context,
             uint width,
             uint height,
-            TextureFormat format)
+            TextureFormat format,
+            TextureUsage usage = TextureUsage.TextureBinding | TextureUsage.StorageBinding)
         {
-            if (Temporary != null && Temporary.Format != format)
+            if (Temporary != null && (Temporary.Format != format || Temporary.Usage != usage))
             {
                 Temporary.Dispose();
                 Temporary = null;
@@ -2060,7 +2061,7 @@ public unsafe partial class Compositor : IDisposable
                 width,
                 height,
                 format,
-                TextureUsage.TextureBinding | TextureUsage.StorageBinding,
+                usage,
                 format == TextureFormat.R8Unorm
                     ? "Effect Alpha Temporary"
                     : "Effect Color Temporary",
@@ -2069,14 +2070,25 @@ public unsafe partial class Compositor : IDisposable
             return Temporary;
         }
 
-        public GpuTexture EnsureDestination(WgpuContext context, uint width, uint height)
+        public GpuTexture EnsureDestination(
+            WgpuContext context,
+            uint width,
+            uint height,
+            TextureFormat format = TextureFormat.Rgba8Unorm,
+            TextureUsage usage = TextureUsage.TextureBinding | TextureUsage.StorageBinding)
         {
+            if (Destination != null && (Destination.Format != format || Destination.Usage != usage))
+            {
+                Destination.Dispose();
+                Destination = null;
+            }
+
             Destination ??= new GpuTexture(
                 context,
                 width,
                 height,
-                TextureFormat.Rgba8Unorm,
-                TextureUsage.TextureBinding | TextureUsage.StorageBinding,
+                format,
+                usage,
                 "Effect Destination",
                 alphaMode: GpuTextureAlphaMode.Premultiplied);
             Destination.Resize(width, height);
@@ -2086,13 +2098,20 @@ public unsafe partial class Compositor : IDisposable
         public GpuTexture EnsureMaskSource(
             WgpuContext context,
             uint width,
-            uint height)
+            uint height,
+            TextureFormat format = TextureFormat.Rgba8Unorm)
         {
+            if (MaskSource != null && MaskSource.Format != format)
+            {
+                MaskSource.Dispose();
+                MaskSource = null;
+            }
+
             MaskSource ??= new GpuTexture(
                 context,
                 width,
                 height,
-                TextureFormat.Rgba8Unorm,
+                format,
                 TextureUsage.RenderAttachment |
                 TextureUsage.TextureBinding,
                 "Effect Mask Source",
@@ -2320,7 +2339,7 @@ public unsafe partial class Compositor : IDisposable
     private Vector4 ResolveDrawCallBrushColor(Brush? brush)
     {
         Vector4 color = brush is SolidColorBrush solid
-            ? solid.Color
+            ? ConvertColorToWorkingSpace(solid.Color, solid.ColorSpace)
             : new Vector4(1f, 1f, 1f, 1f);
         color.W *= (brush?.Opacity ?? 1f) * _activeOpacity;
         return color;
@@ -2344,7 +2363,7 @@ public unsafe partial class Compositor : IDisposable
         _context = context;
         _imageSamplingPath = context.ImageSamplingPath;
         Options = options;
-        RenderFormat = renderFormat ?? _context.SwapChainFormat;
+        InitializeColorManagement(renderFormat, options);
         _pipelineCache = new RenderPipelineCache(_context);
         _compute = new ComputeAccelerator(_context);
 
@@ -3445,6 +3464,12 @@ public unsafe partial class Compositor : IDisposable
 
     public void RenderScene(Visual root, uint width, uint height, TextureView* targetView)
     {
+        if (RequiresColorManagedPresentationResolve(_presentationFormat))
+        {
+            RenderSceneColorManaged(root, width, height, targetView, _presentationFormat);
+            return;
+        }
+
         var retriedAfterPathAtlasReset = false;
         var retriedWithAtlas = false;
         while (true)
@@ -3575,6 +3600,20 @@ public unsafe partial class Compositor : IDisposable
             loadExistingContents: false,
             includeRootTransform: true,
             includeRootVisualState: true);
+
+        if (RequiresColorManagedPresentationResolve(_presentationFormat))
+        {
+            ResolveWorkingTextureToTargetView(
+                _rasterPresentationTexture,
+                targetView,
+                _presentationFormat,
+                new GpuTextureBlitViewport(
+                    viewport.X,
+                    viewport.Y,
+                    viewport.Width,
+                    viewport.Height));
+            return;
+        }
 
         Vector4 clear = ClearColor;
         GpuTextureBlitter.Blit(
@@ -4351,9 +4390,10 @@ SceneStateUploadComplete:
             renderHeight,
             targetView,
             wavefrontEnabled);
+        Vector4 workingClearColor = ConvertColorToWorkingSpace(ClearColor);
         if (changedAreaPlan.Mode == ChangedAreaMode.Partial)
         {
-            PrepareChangedAreaClearQuad(width, height, ClearColor);
+            PrepareChangedAreaClearQuad(width, height, workingClearColor);
         }
 
         // 5. WebGPU Command Encoder and Render Pass Execution
@@ -4376,7 +4416,7 @@ SceneStateUploadComplete:
             _retainedMsaaValid = false;
         }
 
-        var bgColor = ClearColor;
+        var bgColor = workingClearColor;
         if (changedAreaPlan.Mode != ChangedAreaMode.Unchanged)
         {
         var colorAttachment = new RenderPassColorAttachment
@@ -5017,6 +5057,7 @@ SceneStateUploadComplete:
         if (hasDynamicDiagnostics) return MissCompiledSceneCache("Dynamic diagnostics active");
         if (!ReferenceEquals(_compiledSceneRoot, root)) return MissCompiledSceneCache("Root changed");
         if (_compiledSceneRootVersion != root.ChangeVersion) return MissCompiledSceneCache("Root version changed");
+        if (_compiledSceneColorManagementVersion != _colorManagementVersion) return MissCompiledSceneCache("Color management changed");
         if (_compiledSceneWidth != width || _compiledSceneHeight != height)
             return MissCompiledSceneCache("Logical target changed");
         GetRootRenderTargetSize(width, height, out uint renderWidth, out uint renderHeight);
@@ -5138,6 +5179,7 @@ SceneStateUploadComplete:
 
         _compiledSceneRoot = root;
         _compiledSceneRootVersion = root.ChangeVersion;
+        _compiledSceneColorManagementVersion = _colorManagementVersion;
         _compiledSceneWidth = width;
         _compiledSceneHeight = height;
         _compiledSceneRenderTargetWidth = _explicitRenderTargetWidth;
@@ -13157,7 +13199,7 @@ CompilePathStroke:
         for (var index = 0; index < positions.Length; index++)
         {
             var localPosition = positions[index];
-            var color = colors.Length > 0 ? colors[index] : Vector4.One;
+            var color = colors.Length > 0 ? ConvertColorToWorkingSpace(colors[index]) : Vector4.One;
             color.X *= color.W;
             color.Y *= color.W;
             color.Z *= color.W;
@@ -13810,7 +13852,7 @@ CompilePathStroke:
         if (brush is SolidColorBrush solid)
         {
             gpuBrush.Type = 0;
-            gpuBrush.Color0 = solid.Color;
+            gpuBrush.Color0 = ConvertColorToWorkingSpace(solid.Color, solid.ColorSpace);
         }
         else if (brush is LinearGradientBrush linear)
         {
@@ -13819,8 +13861,8 @@ CompilePathStroke:
             gpuBrush.EndPoint = linear.EndPoint;
             SetBrushCoordinateTransform(ref gpuBrush, linear.CoordinateTransform);
             gpuBrush.SpreadMethod = (uint)linear.SpreadMethod;
-            gpuBrush.ColorInterpolationMode = (uint)linear.ColorInterpolationMode;
-            ApplyGradientStops(ref gpuBrush, linear.Stops);
+            gpuBrush.ColorInterpolationMode = IsLinearBlendingEnabled ? 0u : (uint)linear.ColorInterpolationMode;
+            ApplyGradientStops(ref gpuBrush, linear.Stops, linear.ColorSpace);
         }
         else if (brush is RadialGradientBrush radial)
         {
@@ -13831,19 +13873,19 @@ CompilePathStroke:
             gpuBrush.RadiusY = radial.RadiusY;
             SetBrushCoordinateTransform(ref gpuBrush, radial.CoordinateTransform);
             gpuBrush.SpreadMethod = (uint)radial.SpreadMethod;
-            gpuBrush.ColorInterpolationMode = (uint)radial.ColorInterpolationMode;
-            ApplyGradientStops(ref gpuBrush, radial.Stops);
+            gpuBrush.ColorInterpolationMode = IsLinearBlendingEnabled ? 0u : (uint)radial.ColorInterpolationMode;
+            ApplyGradientStops(ref gpuBrush, radial.Stops, radial.ColorSpace);
         }
         else if (brush is PathGradientBrush pathGradient)
         {
             gpuBrush.Type = 10;
             gpuBrush.Center = pathGradient.Center;
             gpuBrush.EndPoint = pathGradient.FocusScales;
-            gpuBrush.Color0 = pathGradient.CenterColor;
+            gpuBrush.Color0 = ConvertColorToWorkingSpace(pathGradient.CenterColor, pathGradient.ColorSpace);
             gpuBrush.Color1 = new Vector4(pathGradient.UsesPresetColors ? 1f : 0f, 0f, 0f, 0f);
             SetBrushCoordinateTransform(ref gpuBrush, pathGradient.CoordinateTransform);
             gpuBrush.SpreadMethod = (uint)pathGradient.SpreadMethod;
-            gpuBrush.ColorInterpolationMode = (uint)pathGradient.ColorInterpolationMode;
+            gpuBrush.ColorInterpolationMode = IsLinearBlendingEnabled ? 0u : (uint)pathGradient.ColorInterpolationMode;
             if (!ApplyPathGradientRecords(ref gpuBrush, pathGradient))
             {
                 gpuBrush = new GpuBrush
@@ -13864,12 +13906,12 @@ CompilePathStroke:
             gpuBrush.RadiusY = conical.EndRadius;
             SetBrushCoordinateTransform(ref gpuBrush, conical.CoordinateTransform);
             gpuBrush.SpreadMethod = (uint)conical.SpreadMethod;
-            gpuBrush.ColorInterpolationMode = (uint)conical.ColorInterpolationMode;
-            ApplyGradientStops(ref gpuBrush, conical.Stops);
+            gpuBrush.ColorInterpolationMode = IsLinearBlendingEnabled ? 0u : (uint)conical.ColorInterpolationMode;
+            ApplyGradientStops(ref gpuBrush, conical.Stops, conical.ColorSpace);
             if (conical.OutsideColor is { } outsideColor)
             {
                 gpuBrush.SpreadMethod |= 0x80000000u;
-                gpuBrush.Color0 = outsideColor;
+                gpuBrush.Color0 = ConvertColorToWorkingSpace(outsideColor, conical.ColorSpace);
             }
         }
         else if (brush is SweepGradientBrush sweep)
@@ -13879,8 +13921,8 @@ CompilePathStroke:
             gpuBrush.StartPoint = new Vector2(sweep.StartAngle, sweep.EndAngle);
             SetBrushCoordinateTransform(ref gpuBrush, sweep.CoordinateTransform);
             gpuBrush.SpreadMethod = (uint)sweep.SpreadMethod;
-            gpuBrush.ColorInterpolationMode = (uint)sweep.ColorInterpolationMode;
-            ApplyGradientStops(ref gpuBrush, sweep.Stops);
+            gpuBrush.ColorInterpolationMode = IsLinearBlendingEnabled ? 0u : (uint)sweep.ColorInterpolationMode;
+            ApplyGradientStops(ref gpuBrush, sweep.Stops, sweep.ColorSpace);
         }
         else if (brush is PerlinNoiseBrush perlin)
         {
@@ -13900,7 +13942,7 @@ CompilePathStroke:
             gpuBrush.Type = 3;
             gpuBrush.Radius = hatch.Angle;
             gpuBrush.Center = new Vector2(hatch.Spacing, hatch.Thickness);
-            gpuBrush.Color0 = hatch.Color;
+            gpuBrush.Color0 = ConvertColorToWorkingSpace(hatch.Color, hatch.ColorSpace);
             gpuBrush.StopCount = 1;
             SetBrushCoordinateTransform(ref gpuBrush, hatch.CoordinateTransform);
         }
@@ -13909,7 +13951,7 @@ CompilePathStroke:
             gpuBrush.Type = 4;
             gpuBrush.Radius = crossHatch.Angle;
             gpuBrush.Center = new Vector2(crossHatch.Spacing, crossHatch.Thickness);
-            gpuBrush.Color0 = crossHatch.Color;
+            gpuBrush.Color0 = ConvertColorToWorkingSpace(crossHatch.Color, crossHatch.ColorSpace);
             gpuBrush.StopCount = 1;
             SetBrushCoordinateTransform(ref gpuBrush, crossHatch.CoordinateTransform);
         }
@@ -13917,7 +13959,7 @@ CompilePathStroke:
         {
             gpuBrush.Type = 8;
             gpuBrush.Radius = hatchSet.Thickness;
-            gpuBrush.Color0 = hatchSet.Color;
+            gpuBrush.Color0 = ConvertColorToWorkingSpace(hatchSet.Color, hatchSet.ColorSpace);
             gpuBrush.SpreadMethod = checked((uint)hatchSet.Families.Length);
             SetBrushCoordinateTransform(ref gpuBrush, hatchSet.CoordinateTransform);
             if (!ApplyHatchPatternSet(ref gpuBrush, hatchSet))
@@ -13931,8 +13973,8 @@ CompilePathStroke:
             gpuBrush.Type = 9;
             gpuBrush.StopCount = (uint)tilePattern.Pattern;
             gpuBrush.StopOffset = (uint)(tilePattern.Pattern >> 32);
-            gpuBrush.Color0 = tilePattern.ForegroundColor;
-            gpuBrush.Color1 = tilePattern.BackgroundColor;
+            gpuBrush.Color0 = ConvertColorToWorkingSpace(tilePattern.ForegroundColor, tilePattern.ColorSpace);
+            gpuBrush.Color1 = ConvertColorToWorkingSpace(tilePattern.BackgroundColor, tilePattern.ColorSpace);
             SetBrushCoordinateTransform(
                 ref gpuBrush,
                 Matrix4x4.CreateTranslation(-tilePattern.Origin.X, -tilePattern.Origin.Y, 0f));
@@ -14071,7 +14113,9 @@ CompilePathStroke:
         TextRenderingMode textRenderingMode)
     {
         var solid = brush as SolidColorBrush;
-        Vector4 color = solid?.Color ?? Vector4.One;
+        Vector4 color = solid is not null
+            ? ConvertColorToWorkingSpace(solid.Color, solid.ColorSpace)
+            : Vector4.One;
         color.W *= (brush?.Opacity ?? 1f) * _activeOpacity;
         uint mode = (uint)textRenderingMode;
         var span = CollectionsMarshal.AsSpan(_activeTextStyles);
@@ -14354,7 +14398,10 @@ CompilePathStroke:
             MathF.Floor(tileSize.Y * frequency.Y + 0.5f));
     }
 
-    private void ApplyGradientStops(ref GpuBrush gpuBrush, GradientStop[]? stops)
+    private void ApplyGradientStops(
+        ref GpuBrush gpuBrush,
+        GradientStop[]? stops,
+        ProGpuColorSpace? sourceColorSpace = null)
     {
         if (stops == null)
         {
@@ -14367,21 +14414,24 @@ CompilePathStroke:
         gpuBrush.StopCount = (uint)stopCount;
         for (var i = 0; i < stopCount; i++)
         {
+            Vector4 stopColor = ConvertColorToWorkingSpace(stops[i].Color, sourceColorSpace);
             _activeGradientStops.Add(new GpuGradientStop
             {
-                Color = stops[i].Color,
+                Color = stopColor,
                 Offset = stops[i].Offset
             });
+            switch (i)
+            {
+                case 0: gpuBrush.Color0 = stopColor; break;
+                case 1: gpuBrush.Color1 = stopColor; break;
+                case 2: gpuBrush.Color2 = stopColor; break;
+                case 3: gpuBrush.Color3 = stopColor; break;
+                case 4: gpuBrush.Color4 = stopColor; break;
+                case 5: gpuBrush.Color5 = stopColor; break;
+                case 6: gpuBrush.Color6 = stopColor; break;
+                case 7: gpuBrush.Color7 = stopColor; break;
+            }
         }
-
-        if (stopCount > 0) gpuBrush.Color0 = stops[0].Color;
-        if (stopCount > 1) gpuBrush.Color1 = stops[1].Color;
-        if (stopCount > 2) gpuBrush.Color2 = stops[2].Color;
-        if (stopCount > 3) gpuBrush.Color3 = stops[3].Color;
-        if (stopCount > 4) gpuBrush.Color4 = stops[4].Color;
-        if (stopCount > 5) gpuBrush.Color5 = stops[5].Color;
-        if (stopCount > 6) gpuBrush.Color6 = stops[6].Color;
-        if (stopCount > 7) gpuBrush.Color7 = stops[7].Color;
 
         var o0 = stopCount > 0 ? stops[0].Offset : 0f;
         var o1 = stopCount > 1 ? stops[1].Offset : 1f;
@@ -14465,7 +14515,7 @@ CompilePathStroke:
             });
             _activeGradientStops.Add(new GpuGradientStop
             {
-                Color = colors[index]
+                Color = ConvertColorToWorkingSpace(colors[index], brush.ColorSpace)
             });
         }
 
@@ -14475,7 +14525,7 @@ CompilePathStroke:
             {
                 _activeGradientStops.Add(new GpuGradientStop
                 {
-                    Color = stop.Color,
+                    Color = ConvertColorToWorkingSpace(stop.Color, brush.ColorSpace),
                     Offset = stop.Offset
                 });
             }
@@ -14675,7 +14725,9 @@ CompilePathStroke:
                 cmd.TextRenderingMode)
             : -1f;
         var brush = cmd.Brush as SolidColorBrush;
-        var color = brush?.Color ?? new Vector4(1f, 1f, 1f, 1f);
+        var color = brush is not null
+            ? ConvertColorToWorkingSpace(brush.Color, brush.ColorSpace)
+            : new Vector4(1f, 1f, 1f, 1f);
         var effectiveColor = color;
         effectiveColor.W *=
             (cmd.Brush?.Opacity ?? 1f) * _activeOpacity;
@@ -14950,7 +15002,9 @@ CompilePathStroke:
                 cmd.TextRenderingMode)
             : -1f;
         var brush = cmd.Brush as SolidColorBrush;
-        var color = brush?.Color ?? new Vector4(1f, 1f, 1f, 1f);
+        var color = brush is not null
+            ? ConvertColorToWorkingSpace(brush.Color, brush.ColorSpace)
+            : new Vector4(1f, 1f, 1f, 1f);
         var effectiveColor = color;
         effectiveColor.W *=
             (cmd.Brush?.Opacity ?? 1f) * _activeOpacity;
@@ -15711,6 +15765,8 @@ CompilePathStroke:
 
         CommitPendingDrawCalls();
 
+        GpuTexture effectiveTexture = ResolveTextureForWorkingSpace(cmd.Texture);
+
         float commandOpacity = cmd.HasTextureOpacity
             ? cmd.TextureOpacity
             : 1f;
@@ -15723,7 +15779,7 @@ CompilePathStroke:
         var textureOpacity = cmd.TextureSamplingMode == TextureSamplingMode.Cubic
             ? -effectiveOpacity
             : effectiveOpacity;
-        var isPremultiplied = cmd.Texture.AlphaMode == GpuTextureAlphaMode.Premultiplied;
+        var isPremultiplied = effectiveTexture.AlphaMode == GpuTextureAlphaMode.Premultiplied;
         var premultipliedOpacityScale = isPremultiplied ? effectiveOpacity : 1f;
         var color = new Vector4(
             premultipliedOpacityScale,
@@ -15750,7 +15806,7 @@ CompilePathStroke:
         if (patches == null)
         {
             AppendTextureQuad(
-                cmd.Texture,
+                effectiveTexture,
                 cmd.SrcRect,
                 cmd.Rect,
                 color,
@@ -15776,16 +15832,17 @@ CompilePathStroke:
                 var patch = patches[patchIndex];
                 if (patch.Kind == TexturePatchKind.FixedColor)
                 {
-                    var alpha = patch.Color.W * _activeOpacity;
+                    var patchWorkingColor = ConvertColorToWorkingSpace(patch.Color);
+                    var alpha = patchWorkingColor.W * _activeOpacity;
                     var fixedColor = isPremultiplied
                         ? new Vector4(
-                            patch.Color.X * alpha,
-                            patch.Color.Y * alpha,
-                            patch.Color.Z * alpha,
+                            patchWorkingColor.X * alpha,
+                            patchWorkingColor.Y * alpha,
+                            patchWorkingColor.Z * alpha,
                             alpha)
-                        : new Vector4(patch.Color.X, patch.Color.Y, patch.Color.Z, alpha);
+                        : new Vector4(patchWorkingColor.X, patchWorkingColor.Y, patchWorkingColor.Z, alpha);
                     AppendTextureQuad(
-                        cmd.Texture,
+                        effectiveTexture,
                         default,
                         patch.Destination,
                         fixedColor,
@@ -15800,14 +15857,15 @@ CompilePathStroke:
                 }
                 else if (patch.Kind == TexturePatchKind.AtlasColor)
                 {
-                    var alpha = patch.Color.W;
+                    var patchWorkingColor = ConvertColorToWorkingSpace(patch.Color);
+                    var alpha = patchWorkingColor.W;
                     var atlasColor = new Vector4(
-                        patch.Color.X * alpha,
-                        patch.Color.Y * alpha,
-                        patch.Color.Z * alpha,
+                        patchWorkingColor.X * alpha,
+                        patchWorkingColor.Y * alpha,
+                        patchWorkingColor.Z * alpha,
                         alpha);
                     AppendTextureQuad(
-                        cmd.Texture,
+                        effectiveTexture,
                         patch.Source,
                         patch.Destination,
                         atlasColor,
@@ -15825,7 +15883,7 @@ CompilePathStroke:
                 else
                 {
                     AppendTextureQuad(
-                        cmd.Texture,
+                        effectiveTexture,
                         patch.Source,
                         patch.Destination,
                         color,
@@ -15852,7 +15910,7 @@ CompilePathStroke:
             Type = DrawCallType.Texture,
             IndexStart = (uint)indexStart,
             IndexCount = (uint)indexCount,
-            Texture = cmd.Texture,
+            Texture = effectiveTexture,
             ClipRect = _activeClipRect,
             MaskTexture = _maskStack.Count > 0 ? _maskStack.Peek().Texture : null,
             MaskBindGroupOverride = GetActiveMaskBindGroupOverride(),
@@ -15861,7 +15919,7 @@ CompilePathStroke:
             TextureMaxAnisotropy = cmd.TextureMaxAnisotropy,
             TextureAddressModeU = cmd.TextureAddressModeU,
             TextureAddressModeV = cmd.TextureAddressModeV,
-            TextureAlphaMode = cmd.Texture.AlphaMode,
+            TextureAlphaMode = effectiveTexture.AlphaMode,
             RasterOperation = cmd.RasterOperation
         };
         AppendOrMergeTextureDrawCall(drawCall);
@@ -16568,6 +16626,7 @@ CompilePathStroke:
             ReleaseMsaaResources();
             _rasterPresentationTexture?.Dispose();
             _rasterPresentationTexture = null;
+            DisposeColorManagementResources();
             DisposeRetainedPresentationResources();
             DisposeAutoLayerCache();
             DisposeParallelBanding();
@@ -17340,10 +17399,10 @@ CompilePathStroke:
                 PatternMaskHigh = patternBrush is null
                     ? 0u
                     : (uint)(patternBrush.Pattern >> 32),
-                PatternFlags = patternBrush is not null &&
+                PatternFlags = (patternBrush is not null &&
                     patternBrush.BackgroundColor.W <= 0f
                     ? 1u
-                    : 0u,
+                    : 0u) | (IsLinearBlendingEnabled ? 4u : 0u),
                 PatternTextureExtent = texturePattern is null
                     ? default
                     : new Vector2(
@@ -18149,10 +18208,29 @@ CompilePathStroke:
             // Only a fully rendered and filtered result may qualify for reuse.
             activeTextures.SuppressesClearType = null;
             activeTextures.CaptureFrame = null;
+            bool useFloatBlur = RenderFormat is TextureFormat.Rgba16float or TextureFormat.Rgba32float;
             if (effect is BlurEffect blurResources && blurResources.BlurRadius > 0.01f)
             {
-                activeTextures.EnsureTemporary(_context, w, h, TextureFormat.Rgba8Unorm);
-                activeTextures.EnsureDestination(_context, w, h);
+                if (useFloatBlur)
+                {
+                    activeTextures.EnsureTemporary(
+                        _context,
+                        w,
+                        h,
+                        RenderFormat,
+                        TextureUsage.RenderAttachment | TextureUsage.TextureBinding);
+                    activeTextures.EnsureDestination(
+                        _context,
+                        w,
+                        h,
+                        RenderFormat,
+                        TextureUsage.RenderAttachment | TextureUsage.TextureBinding);
+                }
+                else
+                {
+                    activeTextures.EnsureTemporary(_context, w, h, TextureFormat.Rgba8Unorm);
+                    activeTextures.EnsureDestination(_context, w, h);
+                }
             }
             else if (effect is DropShadowEffect shadowResources)
             {
@@ -18162,7 +18240,8 @@ CompilePathStroke:
                     activeTextures.EnsureMaskSource(
                         _context,
                         w,
-                        h);
+                        h,
+                        RenderFormat);
                 }
                 else
                 {
@@ -18211,12 +18290,28 @@ CompilePathStroke:
                 _elementsRenderingEffects.Remove(fe);
             }
 
-            // 2. Apply compute shader accelerator filter
+            // 2. Apply compute shader accelerator filter (or FP16 render-pass Gaussian blur for HDR/linear)
             if (fe.Effect is BlurEffect blurEffect)
             {
                 if (blurEffect.BlurRadius > 0.01f)
                 {
-                    if (blurEffect.KernelType == BlurKernelType.Box)
+                    if (useFloatBlur)
+                    {
+                        float sigma = blurEffect.KernelType == BlurKernelType.Box
+                            ? blurEffect.BlurRadius * 0.57735027f * dpiScale
+                            : blurEffect.BlurRadius * dpiScale;
+                        sigma = Math.Clamp(sigma, 0.01f, GpuTextureGaussianBlur.MaximumStandardDeviation);
+                        GpuTextureGaussianBlur.Blur(
+                            activeTextures.Source,
+                            activeTextures.Temporary!,
+                            activeTextures.Destination!.ViewPtr,
+                            activeTextures.Destination.Format,
+                            sigma,
+                            GpuTextureColorTransform.Identity);
+                        activeTextures.Destination.ColorSpace = WorkingColorSpace;
+                        activeTextures.Destination.MarkContentsDirty();
+                    }
+                    else if (blurEffect.KernelType == BlurKernelType.Box)
                     {
                         _compute.ApplyBoxBlur(
                             activeTextures.Source,
@@ -18271,6 +18366,10 @@ CompilePathStroke:
                         Vector2.Zero,
                         shadowEffect.Color);
                 }
+                activeTextures.Destination!.ColorSpace = IsLinearBlendingEnabled
+                    ? _colorManagement.InputColorSpace
+                    : ProGpuColorSpace.Srgb;
+                activeTextures.Destination.MarkContentsDirty();
             }
 
             _effectCacheKeys[fe] = effectCacheKey;
@@ -18440,7 +18539,7 @@ CompilePathStroke:
         uint h = (uint)MathF.Max(1f, MathF.Ceiling(node.Size.Y * rasterScale));
 
         if (node.LayerTexture != null
-            && (node.LayerTexture.IsDisposed || !ReferenceEquals(node.LayerTexture.Context, _context)))
+            && (node.LayerTexture.IsDisposed || !ReferenceEquals(node.LayerTexture.Context, _context) || node.LayerTexture.Format != RenderFormat))
         {
             ReleaseLayerTexture(node, node.LayerTexture);
         }
@@ -19181,6 +19280,24 @@ CompilePathStroke:
         Vector2? logicalExtent = null,
         bool includeRootOpacityOnly = false)
     {
+        if (IsLinearBlendingEnabled && targetTexture.Format != RenderFormat)
+        {
+            RenderOffscreenColorManagedResolve(
+                node,
+                width,
+                height,
+                targetTexture,
+                rootTranslation,
+                dpiScale,
+                clearColor,
+                loadExistingContents,
+                includeRootTransform,
+                includeRootVisualState,
+                logicalExtent,
+                includeRootOpacityOnly);
+            return;
+        }
+
         _compiledSceneReusable = false;
         lock (_offscreenRenderLock)
         {
@@ -19527,7 +19644,8 @@ CompilePathStroke:
         var clearVal = new Color { R = 0, G = 0, B = 0, A = 0 };
         if (clearColor.HasValue)
         {
-            clearVal = new Color { R = clearColor.Value.X, G = clearColor.Value.Y, B = clearColor.Value.Z, A = clearColor.Value.W };
+            Vector4 effectiveClear = ConvertColorToWorkingSpace(clearColor.Value);
+            clearVal = new Color { R = effectiveClear.X, G = effectiveClear.Y, B = effectiveClear.Z, A = effectiveClear.W };
         }
 
         var colorAttachment = new RenderPassColorAttachment
@@ -19965,6 +20083,7 @@ CompilePathStroke:
         _context.Api.CommandBufferRelease(cmdBuffer);
         _context.Api.CommandEncoderRelease(encoder);
         targetTexture.AlphaMode = GpuTextureAlphaMode.Premultiplied;
+        targetTexture.ColorSpace = IsLinearBlendingEnabled ? WorkingColorSpace : ProGpuColorSpace.Srgb;
         targetTexture.MarkContentsDirty();
         long renderEndTimestamp = System.Diagnostics.Stopwatch.GetTimestamp();
 

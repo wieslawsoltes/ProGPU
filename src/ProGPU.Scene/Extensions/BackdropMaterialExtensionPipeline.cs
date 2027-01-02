@@ -37,7 +37,7 @@ public sealed unsafe class BackdropMaterialExtensionPipeline : ICompositorExtens
         public nint BindGroupPtr;
     }
 
-    private readonly Dictionary<(bool IsOffscreen, GpuBlendMode BlendMode), nint> _cachedPipelines = new();
+    private readonly Dictionary<(bool IsOffscreen, GpuBlendMode BlendMode, TextureFormat TargetFormat), nint> _cachedPipelines = new();
     private readonly Dictionary<Compositor.TextureCacheKey, Compositor.CachedBindGroup> _textureBindGroups = new();
     private readonly List<MaterialGpuResources> _pool = new();
     private WgpuContext? _contextRef;
@@ -200,7 +200,10 @@ public sealed unsafe class BackdropMaterialExtensionPipeline : ICompositorExtens
             parameters.LastError = null;
         }
 
-        var sourceTexture = requestedTexture ?? _transparentTexture!;
+        var effectiveRequestedTexture = requestedTexture != null && capturedHostBackdrop == null
+            ? compositor.ResolveTextureForWorkingSpace(requestedTexture)
+            : requestedTexture;
+        var sourceTexture = effectiveRequestedTexture ?? _transparentTexture!;
         var hasSource = requestedTexture != null && parameters.Source != BackdropMaterialSource.None;
         var useFallback = parameters.UseFallback ||
             (parameters.Source == BackdropMaterialSource.Texture && requestedTexture == null);
@@ -208,12 +211,24 @@ public sealed unsafe class BackdropMaterialExtensionPipeline : ICompositorExtens
         var sourceUvRect = GetSourceUvRect(parameters, sourceTexture);
 
         var gpuResources = GetGpuResources(compositor);
+        var tintColor = compositor.IsLinearBlendingEnabled
+            ? compositor.ConvertColorToWorkingSpace(parameters.TintColor)
+            : ClampColor(parameters.TintColor);
+        var luminosityColor = compositor.IsLinearBlendingEnabled
+            ? compositor.ConvertColorToWorkingSpace(parameters.LuminosityColor)
+            : ClampColor(parameters.LuminosityColor);
+        var fallbackColor = compositor.IsLinearBlendingEnabled
+            ? compositor.ConvertColorToWorkingSpace(parameters.FallbackColor)
+            : ClampColor(parameters.FallbackColor);
+        var noiseColor = compositor.IsLinearBlendingEnabled
+            ? compositor.ConvertColorToWorkingSpace(parameters.NoiseColor)
+            : ClampColor(parameters.NoiseColor);
         gpuResources.UniformBuffer.WriteSingle(new MaterialUniforms
         {
-            TintColor = ClampColor(parameters.TintColor),
-            LuminosityColor = ClampColor(parameters.LuminosityColor),
-            FallbackColor = ClampColor(parameters.FallbackColor),
-            NoiseColor = ClampColor(parameters.NoiseColor),
+            TintColor = tintColor,
+            LuminosityColor = luminosityColor,
+            FallbackColor = fallbackColor,
+            NoiseColor = noiseColor,
             Material0 = new Vector4(
                 Clamp01(parameters.TintOpacity),
                 Clamp01(parameters.LuminosityOpacity),
@@ -247,7 +262,7 @@ public sealed unsafe class BackdropMaterialExtensionPipeline : ICompositorExtens
         var effectiveBlendMode = capturedHostBackdrop != null
             ? GpuBlendMode.Src
             : drawCall.BlendMode;
-        var pipelineKey = (isOffscreen, effectiveBlendMode);
+        var pipelineKey = (isOffscreen, effectiveBlendMode, compositor.RenderFormat);
         if (!_cachedPipelines.TryGetValue(pipelineKey, out var pipelinePointer))
         {
             pipelinePointer = (nint)CreatePipeline(compositor, isOffscreen, effectiveBlendMode);
@@ -455,8 +470,8 @@ public sealed unsafe class BackdropMaterialExtensionPipeline : ICompositorExtens
             };
             return compositor.PipelineCache.GetOrCreateRenderPipeline(
                 isOffscreen
-                    ? $"BackdropMaterialPipeline_Offscreen_{blendMode}"
-                    : $"BackdropMaterialPipeline_{blendMode}",
+                    ? $"BackdropMaterialPipeline_Offscreen_{blendMode}_{compositor.RenderFormat}"
+                    : $"BackdropMaterialPipeline_{blendMode}_{compositor.RenderFormat}",
                 shader,
                 new ReadOnlySpan<VertexBufferLayout>(&layout, 1),
                 topology: PrimitiveTopology.TriangleList,

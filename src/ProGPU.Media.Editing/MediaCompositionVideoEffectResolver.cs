@@ -57,6 +57,9 @@ public static class MediaCompositionVideoEffectResolver
         MediaVideoColorTransform transform =
             MediaVideoColorTransform.Identity;
         double blurVariance = 0d;
+        MediaVideoColorManagementNode? colorManagement = null;
+        MediaVideoToneMappingNode? toneMapping = null;
+        MediaVideoIccProfileNode? iccProfile = null;
         plan = MediaVideoEffectPlan.Identity;
         for (int index = 0;
              index < definitions.Count;
@@ -108,6 +111,18 @@ public static class MediaCompositionVideoEffectResolver
                             return false;
                         }
                         break;
+                    case MediaVideoGraphEffectKind.ColorManagement
+                        when allowSpatialEffects && state.ColorManagement.HasValue:
+                        colorManagement = state.ColorManagement.Value;
+                        break;
+                    case MediaVideoGraphEffectKind.ToneMapping
+                        when allowSpatialEffects && state.ToneMapping.HasValue:
+                        toneMapping = state.ToneMapping.Value;
+                        break;
+                    case MediaVideoGraphEffectKind.IccProfile
+                        when allowSpatialEffects && state.IccProfile.HasValue:
+                        iccProfile = state.IccProfile.Value;
+                        break;
                     default:
                         plan =
                             MediaVideoEffectPlan.Identity;
@@ -127,7 +142,10 @@ public static class MediaCompositionVideoEffectResolver
 
         plan = new MediaVideoEffectPlan(
             transform,
-            (float)Math.Sqrt(blurVariance));
+            (float)Math.Sqrt(blurVariance),
+            colorManagement,
+            toneMapping,
+            iccProfile);
         return true;
     }
 }

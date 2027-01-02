@@ -171,6 +171,14 @@ public sealed record CompositorOptions
 
     public uint PrimarySampleCount { get; init; } = 4;
 
+    /// <summary>
+    /// End-to-end linear-light compositing, wide-gamut working space, ICC profiling,
+    /// HDR display headroom, and shader-based tone mapping options.
+    /// Defaults to <see cref="CompositorColorManagementOptions.LegacySrgb"/>.
+    /// </summary>
+    public CompositorColorManagementOptions ColorManagement { get; init; } =
+        CompositorColorManagementOptions.LegacySrgb;
+
     internal void Validate()
     {
         if (GlyphAtlasSize == 0)
@@ -285,5 +293,7 @@ public sealed record CompositorOptions
             throw new ArgumentOutOfRangeException(
                 nameof(ParallelBandingMinVisuals));
         }
+        ArgumentNullException.ThrowIfNull(ColorManagement);
+        ColorManagement.Validate();
     }
 }

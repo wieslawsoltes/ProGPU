@@ -85,6 +85,9 @@ internal sealed class MetalRenderView : UIView
 
     public nint MetalLayerHandle => (nint)_metalLayer.Handle;
 
+    public bool ConfigureColorManagement(ProGPU.Backend.SwapChainColorState colorState) =>
+        ProGPU.Backend.AppleMetalLayerColorManagement.TryConfigureMetalLayer(MetalLayerHandle, in colorState);
+
     public MetalViewMetrics Metrics
     {
         get
