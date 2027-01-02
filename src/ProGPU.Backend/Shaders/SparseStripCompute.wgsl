@@ -832,38 +832,40 @@ fn cs_scatter_active_tiles(@builtin(global_invocation_id) global_id: vec3<u32>) 
     }
 }
 
+fn eval_col_trapezoid(px0: f32, xa: f32, xb: f32, x_min: f32, x_max: f32, dx: f32, dy: f32, dir: f32) -> f32 {
+    let px1 = px0 + 1.0;
+    var contrib = 0.0;
+    if (x_max <= px0) {
+        contrib = dy;
+    } else if (x_min < px1) {
+        if (abs(dx) < 1.0e-6) {
+            let cx = clamp(0.5 * (xa + xb), px0, px1);
+            contrib = dy * (px1 - cx);
+        } else {
+            let inv_dx = 1.0 / abs(dx);
+            let left_span = max(0.0, px0 - x_min);
+            let dy_left = dy * (left_span * inv_dx);
+            let c0 = clamp(x_min, px0, px1);
+            let c1 = clamp(x_max, px0, px1);
+            let dy_in = dy * ((c1 - c0) * inv_dx);
+            let area_in = dy_in * (px1 - 0.5 * (c0 + c1));
+            contrib = dy_left + area_in;
+        }
+    }
+    return dir * contrib;
+}
+
 // Exact Green's Theorem analytical 4-column signed area contribution for one clipped
 // line sub-segment inside a single pixel row y in [row_y, row_y + 1].
 fn accumulate_row_trapezoid(xa: f32, xb: f32, dy: f32, dir: f32) -> vec4<f32> {
     let x_min = min(xa, xb);
     let x_max = max(xa, xb);
     let dx = xb - xa;
-    var row_area = vec4<f32>(0.0);
-
-    for (var col = 0u; col < 4u; col = col + 1u) {
-        let px0 = f32(col);
-        let px1 = px0 + 1.0;
-        var contrib = 0.0;
-        if (x_max <= px0) {
-            contrib = dy;
-        } else if (x_min < px1) {
-            if (abs(dx) < 1.0e-6) {
-                let cx = clamp(0.5 * (xa + xb), px0, px1);
-                contrib = dy * (px1 - cx);
-            } else {
-                let inv_dx = 1.0 / abs(dx);
-                let left_span = max(0.0, px0 - x_min);
-                let dy_left = dy * (left_span * inv_dx);
-                let c0 = clamp(x_min, px0, px1);
-                let c1 = clamp(x_max, px0, px1);
-                let dy_in = dy * ((c1 - c0) * inv_dx);
-                let area_in = dy_in * (px1 - 0.5 * (c0 + c1));
-                contrib = dy_left + area_in;
-            }
-        }
-        row_area[col] = dir * contrib;
-    }
-    return row_area;
+    return vec4<f32>(
+        eval_col_trapezoid(0.0, xa, xb, x_min, x_max, dx, dy, dir),
+        eval_col_trapezoid(1.0, xa, xb, x_min, x_max, dx, dy, dir),
+        eval_col_trapezoid(2.0, xa, xb, x_min, x_max, dx, dy, dir),
+        eval_col_trapezoid(3.0, xa, xb, x_min, x_max, dx, dy, dir));
 }
 
 // Stage 4d: Evaluate exact analytical 4x4 coverage and right-edge row winding delta per active tile.
@@ -875,8 +877,14 @@ fn cs_rasterize_active_tiles(@builtin(global_invocation_id) global_id: vec3<u32>
     }
 
     let tile = active_tiles[tile_id];
-    var areas = array<vec4<f32>, 4>(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
-    var delta = vec4<f32>(0.0);
+    var area0 = vec4<f32>(0.0);
+    var area1 = vec4<f32>(0.0);
+    var area2 = vec4<f32>(0.0);
+    var area3 = vec4<f32>(0.0);
+    var d0 = 0.0;
+    var d1 = 0.0;
+    var d2 = 0.0;
+    var d3 = 0.0;
 
     for (var s = tile.seg_start; s < tile.seg_end; s = s + 1u) {
         let seg_idx = sort_entries[s].seg_index;
@@ -890,28 +898,53 @@ fn cs_rasterize_active_tiles(@builtin(global_invocation_id) global_id: vec3<u32>
         let dir = select(-1.0, 1.0, seg.dir_flag != 0u);
         let inv_seg_dy = 1.0 / seg_dy;
 
-        for (var row = 0u; row < 4u; row = row + 1u) {
-            let ry0 = f32(row);
-            let ry1 = ry0 + 1.0;
-            let ya = max(p0.y, ry0);
-            let yb = min(p1.y, ry1);
-            let dy = yb - ya;
-            if (dy <= 0.0) {
-                continue;
-            }
-            let xa = mix(p0.x, p1.x, (ya - p0.y) * inv_seg_dy);
-            let xb = mix(p0.x, p1.x, (yb - p0.y) * inv_seg_dy);
-            areas[row] = areas[row] + accumulate_row_trapezoid(xa, xb, dy, dir);
-            delta[row] = delta[row] + dir * dy;
+        let ya0 = max(p0.y, 0.0);
+        let yb0 = min(p1.y, 1.0);
+        let dy0 = yb0 - ya0;
+        if (dy0 > 0.0) {
+            let xa = mix(p0.x, p1.x, (ya0 - p0.y) * inv_seg_dy);
+            let xb = mix(p0.x, p1.x, (yb0 - p0.y) * inv_seg_dy);
+            area0 = area0 + accumulate_row_trapezoid(xa, xb, dy0, dir);
+            d0 = d0 + dir * dy0;
+        }
+
+        let ya1 = max(p0.y, 1.0);
+        let yb1 = min(p1.y, 2.0);
+        let dy1 = yb1 - ya1;
+        if (dy1 > 0.0) {
+            let xa = mix(p0.x, p1.x, (ya1 - p0.y) * inv_seg_dy);
+            let xb = mix(p0.x, p1.x, (yb1 - p0.y) * inv_seg_dy);
+            area1 = area1 + accumulate_row_trapezoid(xa, xb, dy1, dir);
+            d1 = d1 + dir * dy1;
+        }
+
+        let ya2 = max(p0.y, 2.0);
+        let yb2 = min(p1.y, 3.0);
+        let dy2 = yb2 - ya2;
+        if (dy2 > 0.0) {
+            let xa = mix(p0.x, p1.x, (ya2 - p0.y) * inv_seg_dy);
+            let xb = mix(p0.x, p1.x, (yb2 - p0.y) * inv_seg_dy);
+            area2 = area2 + accumulate_row_trapezoid(xa, xb, dy2, dir);
+            d2 = d2 + dir * dy2;
+        }
+
+        let ya3 = max(p0.y, 3.0);
+        let yb3 = min(p1.y, 4.0);
+        let dy3 = yb3 - ya3;
+        if (dy3 > 0.0) {
+            let xa = mix(p0.x, p1.x, (ya3 - p0.y) * inv_seg_dy);
+            let xb = mix(p0.x, p1.x, (yb3 - p0.y) * inv_seg_dy);
+            area3 = area3 + accumulate_row_trapezoid(xa, xb, dy3, dir);
+            d3 = d3 + dir * dy3;
         }
     }
 
-    active_tiles[tile_id].row_delta = delta;
+    active_tiles[tile_id].row_delta = vec4<f32>(d0, d1, d2, d3);
     let base = tile_id * 4u;
-    tile_local_areas[base + 0u] = areas[0];
-    tile_local_areas[base + 1u] = areas[1];
-    tile_local_areas[base + 2u] = areas[2];
-    tile_local_areas[base + 3u] = areas[3];
+    tile_local_areas[base + 0u] = area0;
+    tile_local_areas[base + 1u] = area1;
+    tile_local_areas[base + 2u] = area2;
+    tile_local_areas[base + 3u] = area3;
 }
 
 fn fill_rule_cov4(winding: vec4<f32>, fill_rule: u32) -> vec4<f32> {
@@ -1130,14 +1163,20 @@ fn cs_emit_sparse_strips(@builtin(global_invocation_id) global_id: vec3<u32>) {
             let cov2 = fill_rule_cov4(row2, fill_rule);
             let cov3 = fill_rule_cov4(row3, fill_rule);
 
-            // Pack each 4-pixel-tall column (rows 0..3) into one u32 word.
-            for (var col = 0u; col < 4u; col = col + 1u) {
-                let col_cov = vec4<f32>(cov0[col], cov1[col], cov2[col], cov3[col]);
-                if (out_col < uniforms.max_alpha_cols) {
-                    strip_alphas[out_col] = pack_cov4_u8(col_cov);
-                }
-                out_col = out_col + 1u;
+            // Pack each 4-pixel-tall column (rows 0..3) into one u32 word without dynamic vector indexing.
+            if (out_col < uniforms.max_alpha_cols) {
+                strip_alphas[out_col] = pack_cov4_u8(vec4<f32>(cov0.x, cov1.x, cov2.x, cov3.x));
             }
+            if (out_col + 1u < uniforms.max_alpha_cols) {
+                strip_alphas[out_col + 1u] = pack_cov4_u8(vec4<f32>(cov0.y, cov1.y, cov2.y, cov3.y));
+            }
+            if (out_col + 2u < uniforms.max_alpha_cols) {
+                strip_alphas[out_col + 2u] = pack_cov4_u8(vec4<f32>(cov0.z, cov1.z, cov2.z, cov3.z));
+            }
+            if (out_col + 3u < uniforms.max_alpha_cols) {
+                strip_alphas[out_col + 3u] = pack_cov4_u8(vec4<f32>(cov0.w, cov1.w, cov2.w, cov3.w));
+            }
+            out_col = out_col + 4u;
 
             backdrop = backdrop + cur_tile.row_delta;
             prev_tx = cur_tx;

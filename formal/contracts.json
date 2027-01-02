@@ -24698,8 +24698,8 @@
       "id": "rust_browser.canonical_shader_inventory",
       "file": "src/ProGPU.Rust/browser/test.mjs",
       "law": "ProGpuLean.Src.ProGPURust.Browser.Root.rust_browser_canonical_shader_inventory_count",
-      "pattern": "check\\(shaders\\s*===\\s*56,",
-      "description": "Browser WebGPU shader validation verifies all 56 canonical WGSL modules (including NativeVectorGradientBox and NativeVectorSolidPath)."
+      "pattern": "check\\(shaders\\s*===\\s*59,",
+      "description": "Browser WebGPU shader validation verifies all 59 canonical WGSL modules (including SparseStripCompute, SparseStripComposite, and SlugGlyph)."
     },
     {
       "id": "rust_bindings.hdr_fsr_color_vision_setters",

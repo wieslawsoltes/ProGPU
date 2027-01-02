@@ -1609,12 +1609,12 @@ struct progpu_native_sparse_strip_context final {
         std::uint32_t width,
         std::uint32_t height,
         const float clear_color[4],
-        WGPUBuffer comp_uniforms_buf,
-        WGPUBuffer paths_buf,
-        WGPUBuffer strips_buf,
-        WGPUBuffer alphas_buf,
-        WGPUBuffer stops_buf,
-        WGPUBuffer draw_indirect_buf,
+        WGPUBuffer p_comp_uniforms_buf,
+        WGPUBuffer p_paths_buf,
+        WGPUBuffer p_strips_buf,
+        WGPUBuffer p_alphas_buf,
+        WGPUBuffer p_stops_buf,
+        WGPUBuffer p_draw_indirect_buf,
         std::uint32_t direct_instance_count,
         std::uint32_t* out_rgba) noexcept {
         using namespace progpu::native;
@@ -1640,11 +1640,11 @@ struct progpu_native_sparse_strip_context final {
         }
 
         std::array<WGPUBindGroupEntry, 5U> bg_entries{};
-        bg_entries[0].binding = 0U; bg_entries[0].buffer = comp_uniforms_buf; bg_entries[0].size = sizeof(SparseCompositeUniforms);
-        bg_entries[1].binding = 1U; bg_entries[1].buffer = paths_buf; bg_entries[1].size = WGPU_WHOLE_SIZE;
-        bg_entries[2].binding = 2U; bg_entries[2].buffer = strips_buf; bg_entries[2].size = WGPU_WHOLE_SIZE;
-        bg_entries[3].binding = 3U; bg_entries[3].buffer = alphas_buf; bg_entries[3].size = WGPU_WHOLE_SIZE;
-        bg_entries[4].binding = 4U; bg_entries[4].buffer = stops_buf; bg_entries[4].size = WGPU_WHOLE_SIZE;
+        bg_entries[0].binding = 0U; bg_entries[0].buffer = p_comp_uniforms_buf; bg_entries[0].size = sizeof(SparseCompositeUniforms);
+        bg_entries[1].binding = 1U; bg_entries[1].buffer = p_paths_buf; bg_entries[1].size = WGPU_WHOLE_SIZE;
+        bg_entries[2].binding = 2U; bg_entries[2].buffer = p_strips_buf; bg_entries[2].size = WGPU_WHOLE_SIZE;
+        bg_entries[3].binding = 3U; bg_entries[3].buffer = p_alphas_buf; bg_entries[3].size = WGPU_WHOLE_SIZE;
+        bg_entries[4].binding = 4U; bg_entries[4].buffer = p_stops_buf; bg_entries[4].size = WGPU_WHOLE_SIZE;
 
         WGPUBindGroupDescriptor bg_desc{};
         bg_desc.layout = composite_bgl;
@@ -1703,9 +1703,9 @@ struct progpu_native_sparse_strip_context final {
         if (rp != nullptr) {
             wgpuRenderPassEncoderSetPipeline(rp, composite_pipeline);
             wgpuRenderPassEncoderSetBindGroup(rp, 0U, bg, 0U, nullptr);
-            if (draw_indirect_buf != nullptr) {
+            if (p_draw_indirect_buf != nullptr) {
 #if !defined(PROGPU_NATIVE_DAWN_ABI)
-                wgpuRenderPassEncoderDrawIndirect(rp, draw_indirect_buf, 0U);
+                wgpuRenderPassEncoderDrawIndirect(rp, p_draw_indirect_buf, 0U);
 #else
                 if (direct_instance_count > 0U) {
                     wgpuRenderPassEncoderDraw(rp, 6U, direct_instance_count, 0U, 0U);
