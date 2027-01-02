@@ -101,6 +101,12 @@ on:
       - src/ProGPU.Text/UnicodeGraphemeData.Generated.cs
       - src/ProGPU.Native/src/Text/Metadata/progpu_native_sfnt_standalone.cpp
       - tests/Shared/ProGPU-Authored-*.ttf
+      - bindings/rust/**
+      - src/ProGPU.Native/CMakeLists.txt
+      - src/ProGPU.Native/include/**
+      - src/ProGPU.Native/src/Text/Font/progpu_native_system_font_catalog.cpp
+      - src/ProGPU.Native/src/Scene/progpu_native_group_tree.hpp
+      - src/ProGPU.Native/src/Scene/progpu_native_semantic_group_pages.cpp
       - .github/workflows/rust.yml
       - eng/progpu-test-rust-browser.sh
       - eng/native-freetype.json
@@ -118,6 +124,12 @@ on:
       - src/ProGPU.Backend/Shaders/**
       - src/ProGPU.Native/Shaders/**
       - src/ProGPU.Scene/Shaders/**
+      - bindings/rust/**
+      - src/ProGPU.Native/CMakeLists.txt
+      - src/ProGPU.Native/include/**
+      - src/ProGPU.Native/src/Text/Font/progpu_native_system_font_catalog.cpp
+      - src/ProGPU.Native/src/Scene/progpu_native_group_tree.hpp
+      - src/ProGPU.Native/src/Scene/progpu_native_semantic_group_pages.cpp
       - .github/workflows/rust.yml
       - eng/progpu-test-rust-browser.sh
       - eng/native-freetype.json
@@ -454,3 +466,29 @@ jobs:
             cargo test --locked --test gpu_rendering retained_analytic_pixels_and_lifetimes -- --ignored --exact --nocapture
           test -s artifacts/vrooom-rust.pftrace
 
+  native-sys-bindings:
+    name: Rust native C ABI bindings (progpu-native-sys & progpu-native)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Linux native build tools
+        run: ./eng/progpu-install-linux-packages.sh clang cmake ninja-build fonts-dejavu-core
+      - name: Install the minimum supported Rust toolchain
+        run: |
+          rustup toolchain install 1.90.0 --profile minimal
+          rustup override set 1.90.0
+      - name: Check progpu-native-sys and progpu-native bindings
+        run: |
+          set -euo pipefail
+          bindings_ws="$(mktemp -d "${RUNNER_TEMP}/progpu-native-bindings.XXXXXXXX")"
+          cp -a bindings/rust/progpu-native-sys bindings/rust/progpu-native "$bindings_ws/"
+          cat > "$bindings_ws/Cargo.toml" <<'EOF'
+          [workspace]
+          members = ["progpu-native-sys", "progpu-native"]
+          resolver = "2"
+          EOF
+          export PROGPU_SOURCE_DIR="${GITHUB_WORKSPACE}"
+          cargo check --manifest-path "$bindings_ws/Cargo.toml" -p progpu-native-sys --all-targets
+          cargo check --manifest-path "$bindings_ws/Cargo.toml" -p progpu-native --all-targets
+          cargo test --manifest-path "$bindings_ws/Cargo.toml" -p progpu-native --test stable_frame

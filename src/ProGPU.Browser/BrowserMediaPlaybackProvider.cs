@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Runtime.InteropServices.JavaScript;
 using System.Text.Json;
@@ -15,6 +16,106 @@ using Windows.Media.Core;
 using Windows.Media.Playback;
 
 namespace ProGPU.Browser;
+
+/// <summary>
+/// PGPU binary protocol helpers for zero-copy WebGPU <c>GPUExternalTexture</c>
+/// video frame import (opcode 75) with automatic fallback to opcode 74
+/// (<c>copyExternalImageToTexture</c>) on WebGL2 or unsupported WebGPU hosts.
+/// </summary>
+public static class BrowserExternalVideoProtocol
+{
+    public const ushort ImportExternalVideoFrameOpcode = 75;
+    public const uint ColorSpaceSrgb = 0u;
+    public const uint ColorSpaceDisplayP3 = 1u;
+    public const uint FlagFlipY = 1u << 8;
+    public const uint FlagAllowCopyFallback = 1u << 9;
+    public const uint FlagRequireZeroCopy = 1u << 10;
+
+    /// <summary>
+    /// Encodes a 16-byte PGPU opcode 75 (<c>ImportExternalVideoFrame</c>) command into
+    /// <paramref name="encoder"/> matching <c>progpu_native_browser_bridge_import_external_video_frame</c>.
+    /// </summary>
+    public static void EncodeImportExternalVideoFrame(
+        BrowserGpuCommandEncoder encoder,
+        uint frameId,
+        BrowserGpuHandle externalTextureHandle,
+        uint colorSpaceFlags = ColorSpaceSrgb | FlagAllowCopyFallback,
+        BrowserGpuHandle fallbackTextureHandle = default)
+    {
+        ArgumentNullException.ThrowIfNull(encoder);
+        if (frameId == 0u)
+        {
+            throw new ArgumentOutOfRangeException(nameof(frameId), "Frame id must be non-zero.");
+        }
+        if (externalTextureHandle.IsNull)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(externalTextureHandle),
+                "External texture handle must be non-zero.");
+        }
+        if ((colorSpaceFlags & 0xFFu) > ColorSpaceDisplayP3)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(colorSpaceFlags),
+                "Unsupported browser external video color space selector.");
+        }
+
+        Span<byte> payload = stackalloc byte[16];
+        BinaryPrimitives.WriteUInt32LittleEndian(payload[0..4], frameId);
+        BinaryPrimitives.WriteUInt32LittleEndian(payload[4..8], externalTextureHandle.Value);
+        BinaryPrimitives.WriteUInt32LittleEndian(payload[8..12], colorSpaceFlags);
+        BinaryPrimitives.WriteUInt32LittleEndian(payload[12..16], fallbackTextureHandle.Value);
+        encoder.WriteRaw((BrowserGpuOpcode)ImportExternalVideoFrameOpcode, payload);
+    }
+
+    /// <summary>
+    /// Decodes a PGPU opcode 75 (<c>ImportExternalVideoFrame</c>) command payload.
+    /// </summary>
+    public static bool TryDecodeImportExternalVideoFrame(
+        BrowserGpuCommand command,
+        out uint frameId,
+        out uint externalTextureHandle,
+        out uint colorSpaceFlags,
+        out uint fallbackTextureHandle)
+    {
+        if ((ushort)command.Opcode != ImportExternalVideoFrameOpcode ||
+            command.Payload.Length < 12)
+        {
+            frameId = 0u;
+            externalTextureHandle = 0u;
+            colorSpaceFlags = 0u;
+            fallbackTextureHandle = 0u;
+            return false;
+        }
+
+        frameId = BinaryPrimitives.ReadUInt32LittleEndian(command.Payload[0..4]);
+        externalTextureHandle = BinaryPrimitives.ReadUInt32LittleEndian(command.Payload[4..8]);
+        colorSpaceFlags = BinaryPrimitives.ReadUInt32LittleEndian(command.Payload[8..12]);
+        fallbackTextureHandle = command.Payload.Length >= 16
+            ? BinaryPrimitives.ReadUInt32LittleEndian(command.Payload[12..16])
+            : 0u;
+        return frameId != 0u && externalTextureHandle != 0u;
+    }
+
+    /// <summary>
+    /// Resolves the active browser media transfer mode: <see cref="MediaTransferMode.NativeZeroCopy"/>
+    /// when running on WebGPU with <c>GPUDevice.importExternalTexture</c>, falling back cleanly to
+    /// <see cref="MediaTransferMode.GpuCopy"/> on WebGL2 or when zero-copy external textures are unavailable.
+    /// </summary>
+    public static MediaTransferMode ResolveTransferMode(
+        BrowserGpuCapabilities? capabilities,
+        bool supportsExternalTexture)
+    {
+        if (supportsExternalTexture &&
+            capabilities is { IsSupported: true } &&
+            string.Equals(capabilities.BackendKind, "webgpu", StringComparison.OrdinalIgnoreCase))
+        {
+            return MediaTransferMode.NativeZeroCopy;
+        }
+
+        return MediaTransferMode.GpuCopy;
+    }
+}
 
 public static class BrowserMedia
 {
@@ -145,6 +246,7 @@ internal sealed partial class BrowserMediaPlaybackProvider :
     private bool _hasPendingSeek;
     private bool _muted;
     private bool _looping;
+    private bool _usesZeroCopyExternalTexture;
     private MediaPlaybackSnapshot _snapshot =
         MediaPlaybackSnapshot.Empty;
     private MediaPlaybackTracksSnapshot _tracks =
@@ -244,16 +346,28 @@ internal sealed partial class BrowserMediaPlaybackProvider :
             _sink.UpdateTracks(_tracks);
             PublishTimedMetadataCues(timedMetadataCues);
             _sink.Opened(in _snapshot);
+            bool supportsZeroCopy =
+                OperatingSystem.IsBrowser() &&
+                BrowserExternalVideoProtocol.ResolveTransferMode(
+                    BrowserGpuRuntime.Capabilities,
+                    SupportsExternalTextureCore()) ==
+                MediaTransferMode.NativeZeroCopy;
+            Volatile.Write(
+                ref _usesZeroCopyExternalTexture,
+                supportsZeroCopy);
             _sink.UpdateDiagnostics(
                 new MediaProviderDiagnostics(
-                    HardwareDecoded: false,
-                    TransferMode: MediaTransferMode.GpuCopy,
+                    HardwareDecoded: supportsZeroCopy,
+                    TransferMode: supportsZeroCopy
+                        ? MediaTransferMode.NativeZeroCopy
+                        : MediaTransferMode.GpuCopy,
                     DroppedFrames: 0,
                     VideoQueueDepth: 1,
                     AudioQueueDepth: 0,
                     AudioLatency: TimeSpan.Zero,
-                    LastFallbackReason:
-                        "Browser WebGPU imports video through copyExternalImageToTexture; GPUExternalTexture is not exposed by the portable wgpu texture contract."));
+                    LastFallbackReason: supportsZeroCopy
+                        ? null
+                        : "Browser GPUDevice.importExternalTexture is unavailable (WebGL2 fallback or uninitialized WebGPU device); using copyExternalImageToTexture (PGPU opcode 74)."));
         }
         catch
         {
@@ -522,6 +636,10 @@ internal sealed partial class BrowserMediaPlaybackProvider :
         if (kind == 1 && width > 0 && height > 0)
         {
             long sequence = Interlocked.Increment(ref _sequence);
+            MediaTransferMode transferMode =
+                Volatile.Read(ref _usesZeroCopyExternalTexture)
+                    ? MediaTransferMode.NativeZeroCopy
+                    : MediaTransferMode.GpuCopy;
             _sink.Present(new BrowserMediaGpuFrame(
                 this,
                 new MediaGpuFrameDescriptor(
@@ -531,7 +649,7 @@ internal sealed partial class BrowserMediaPlaybackProvider :
                     (uint)width,
                     (uint)height,
                     MediaVideoPixelFormat.Rgba8,
-                    MediaTransferMode.GpuCopy,
+                    transferMode,
                     new MediaColorInfo(
                         MediaColorPrimaries.Bt709,
                         MediaTransferFunction.Srgb,
@@ -1009,6 +1127,9 @@ internal sealed partial class BrowserMediaPlaybackProvider :
         int width,
         int height);
 
+    [JSImport("supportsBrowserMediaExternalTexture", "progpu-browser")]
+    private static partial bool SupportsExternalTextureCore();
+
     [JSImport("disposeBrowserMedia", "progpu-browser")]
     private static partial void DisposeCore(int id);
 
@@ -1380,18 +1501,18 @@ public static partial class BrowserMediaPlaybackSmokeTest
             player.GetProGpuSurface().CurrentDescriptor;
         MediaPlaybackDiagnosticsSnapshot diagnostics =
             player.GetProGpuDiagnostics();
+        bool validTransferMode =
+            descriptor.TransferMode is MediaTransferMode.NativeZeroCopy or MediaTransferMode.GpuCopy &&
+            diagnostics.TransferMode == descriptor.TransferMode;
         if (descriptor.Width == 0 ||
             descriptor.Height == 0 ||
-            descriptor.TransferMode !=
-                MediaTransferMode.GpuCopy ||
+            !validTransferMode ||
             diagnostics.ProviderId !=
                 "progpu.browser.html-media" ||
-            diagnostics.TransferMode !=
-                MediaTransferMode.GpuCopy ||
             diagnostics.PresentedFrames == 0)
         {
             throw new InvalidOperationException(
-                "Browser playback did not retain a decoded GPU-copy frame with matching provider diagnostics.");
+                "Browser playback did not retain a decoded GPU frame with matching provider diagnostics.");
         }
 
         player.RemoveAllEffects();

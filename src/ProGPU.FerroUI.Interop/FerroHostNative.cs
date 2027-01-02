@@ -99,6 +99,7 @@ public enum FerroHostCapabilities : ulong
     DisplayLists = 1UL << 28,
     InlinePathBatch = 1UL << 29,
     ScrollBlit = 1UL << 30,
+    ExternalTextures = 1UL << 31,
 }
 
 public enum FerroHostWindowBackend : uint
@@ -913,6 +914,136 @@ public struct FerroHostUiQuad
     };
 }
 
+// ============================================================================
+// Host C ABI v1.5 Zero-Copy External Texture Types
+// ============================================================================
+
+/// <summary>Native external texture handle kind matching <c>progpu_native_external_texture_handle_kind</c>.</summary>
+public enum FerroHostExternalTextureHandleKind : uint
+{
+    None = 0,
+    IOSurface = 1,
+    DmaBuf = 2,
+    AHardwareBuffer = 3,
+    DxgiSharedHandle = 4,
+    DawnSharedMemory = 5,
+    SameDeviceView = 6,
+    WebGpuVideoFrame = 7,
+}
+
+/// <summary>External texture pixel format matching <c>progpu_native_external_pixel_format</c>.</summary>
+public enum FerroHostExternalPixelFormat : uint
+{
+    Unknown = 0,
+    Rgba8 = 1,
+    Bgra8 = 2,
+    Nv12 = 3,
+    P010 = 4,
+    Rgba16F = 5,
+}
+
+/// <summary>External texture color space &amp; transfer metadata matching <c>progpu_native_external_color_space</c>.</summary>
+public enum FerroHostExternalColorSpace : uint
+{
+    Srgb = 0,
+    Bt601Limited = 1,
+    Bt601Full = 2,
+    Bt709Limited = 3,
+    Bt709Full = 4,
+    Bt2020PqLimited = 5,
+    Bt2020PqFull = 6,
+}
+
+/// <summary>External GPU synchronization fence kind matching <c>progpu_native_external_fence_kind</c>.</summary>
+public enum FerroHostExternalFenceKind : uint
+{
+    None = 0,
+    MetalSharedEvent = 1,
+    SyncFd = 2,
+    DxgiKeyedMutex = 3,
+    D3D12FenceNtHandle = 4,
+    DawnSharedFence = 5,
+}
+
+/// <summary>Bitflags carried in <see cref="FerroHostExternalTextureDesc.Flags"/>.</summary>
+[Flags]
+public enum FerroHostExternalTextureFlags : uint
+{
+    None = 0,
+    PremultipliedAlpha = 1u << 0,
+    IsInitialized = 1u << 1,
+    UsesKeyedMutex = 1u << 2,
+    UnfilterablePlanar = 1u << 3,
+    OriginBottomLeft = 1u << 4,
+    FlipX = 1u << 5,
+    FlipY = 1u << 6,
+    Rotation90 = 1u << 7,
+    Rotation180 = 2u << 7,
+    Rotation270 = 3u << 7,
+    RotationMask = 3u << 7,
+}
+
+/// <summary>Standard DRM fourcc codes for Linux DMA-BUF external texture import.</summary>
+public static class FerroHostDrmFormats
+{
+    public const uint Xrgb8888 = 0x34325258u; // 'XR24'
+    public const uint Argb8888 = 0x34325241u; // 'AR24'
+    public const uint Xbgr8888 = 0x34324258u; // 'XB24'
+    public const uint Abgr8888 = 0x34324241u; // 'AB24'
+    public const uint Nv12 = 0x3231564Eu; // 'NV12'
+    public const uint P010 = 0x30313050u; // 'P010'
+    public const uint Abgr16161616F = 0x48344241u; // 'AB4H'
+}
+
+/// <summary>
+/// 96-byte, 8-byte aligned, zero-padding blittable descriptor for Host C ABI v1.5 zero-copy
+/// external texture import (<c>ferro_host_external_texture_import</c> / <c>update_lease</c>).
+/// Byte layout is frozen across C, C++, Rust (<c>#[repr(C)]</c>), and C# (<c>LayoutKind.Sequential</c>).
+/// </summary>
+[StructLayout(LayoutKind.Sequential)]
+public struct FerroHostExternalTextureDesc
+{
+    /// <summary>Exact struct size in bytes (96).</summary>
+    public const uint ExpectedStructSize = 96u;
+
+    public uint StructSize;                               // offset 0  (4)
+    public FerroHostExternalTextureHandleKind HandleKind; // offset 4  (4)
+    public FerroHostExternalPixelFormat PixelFormat;      // offset 8  (4)
+    public FerroHostExternalColorSpace ColorSpace;        // offset 12 (4)
+    public uint Width;                                    // offset 16 (4)
+    public uint Height;                                   // offset 20 (4)
+    public ulong PrimaryHandle;                           // offset 24 (8)
+    public ulong SecondaryHandle;                         // offset 32 (8)
+    public uint PrimaryStride;                            // offset 40 (4)
+    public uint SecondaryStride;                          // offset 44 (4)
+    public uint DrmFourcc;                                // offset 48 (4)
+    public FerroHostExternalFenceKind FenceKind;          // offset 52 (4)
+    public ulong DrmModifier;                             // offset 56 (8)
+    public ulong FenceHandle;                             // offset 64 (8)
+    public ulong AcquireKey;                              // offset 72 (8)
+    public ulong ReleaseKey;                              // offset 80 (8)
+    public float HdrMaxLuminanceNits;                     // offset 88 (4)
+    public FerroHostExternalTextureFlags Flags;           // offset 92 (4)
+
+    public static FerroHostExternalTextureDesc CreateDefault(
+        FerroHostExternalTextureHandleKind handleKind,
+        FerroHostExternalPixelFormat pixelFormat,
+        uint width,
+        uint height,
+        ulong primaryHandle,
+        FerroHostExternalColorSpace colorSpace = FerroHostExternalColorSpace.Srgb) => new()
+    {
+        StructSize = ExpectedStructSize,
+        HandleKind = handleKind,
+        PixelFormat = pixelFormat,
+        ColorSpace = colorSpace,
+        Width = width,
+        Height = height,
+        PrimaryHandle = primaryHandle,
+        Flags = FerroHostExternalTextureFlags.PremultipliedAlpha | FerroHostExternalTextureFlags.IsInitialized,
+    };
+}
+
 /// <summary>
 /// Versioned C ABI function-pointer table returned by <c>ferro_host_get_api(1)</c>.
 /// Field ordering and signatures MUST match <c>include/ferroui_host.h</c> exactly.
@@ -1019,6 +1150,12 @@ public unsafe struct FerroHostApi
     // 75..76: Additive In-Place Bitmap Update & Retained DisplayList Extensions (v1.4)
     public delegate* unmanaged[Cdecl]<ulong, ulong, uint, uint, uint, uint, uint, byte*, uint, int> BitmapUpdateRgba;
     public delegate* unmanaged[Cdecl]<ulong, byte*, uint, ulong*, int> DisplayListCreateFromRing;
+
+    // 77..80: Additive Zero-Copy External Texture (slots 77..79) & Marquee Hit-Test Rect (slot 80) Extensions (v1.5)
+    public delegate* unmanaged[Cdecl]<ulong, FerroHostExternalTextureDesc*, ulong*, int> ExternalTextureImport;
+    public delegate* unmanaged[Cdecl]<ulong, ulong, FerroHostExternalTextureDesc*, int> ExternalTextureUpdateLease;
+    public delegate* unmanaged[Cdecl]<ulong, ulong, int> ExternalTextureRelease;
+    public delegate* unmanaged[Cdecl]<ulong, float, float, float, float, uint, FerroHostHitResult*, uint, uint*, int> TargetHitTestRect;
 }
 
 /// <summary>
@@ -1049,6 +1186,27 @@ public static unsafe partial class FerroHostNative
     [LibraryImport(LibraryName, EntryPoint = "ferro_host_last_error_utf8")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial uint LastErrorUtf8(byte* outBuf, uint capacity);
+
+    // Host C ABI v1.5 direct entry points for zero-copy external texture compositing.
+    [LibraryImport(LibraryName, EntryPoint = "ferro_host_external_texture_import")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int ExternalTextureImport(
+        ulong renderer,
+        in FerroHostExternalTextureDesc desc,
+        out ulong outBitmapHandle);
+
+    [LibraryImport(LibraryName, EntryPoint = "ferro_host_external_texture_update_lease")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int ExternalTextureUpdateLease(
+        ulong renderer,
+        ulong bitmapHandle,
+        in FerroHostExternalTextureDesc desc);
+
+    [LibraryImport(LibraryName, EntryPoint = "ferro_host_external_texture_release")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int ExternalTextureRelease(
+        ulong renderer,
+        ulong bitmapHandle);
 
     /// <summary>
     /// Static-linked Apple (<c>__Internal</c>) bootstrap entry point for iOS / MacCatalyst
@@ -1538,6 +1696,64 @@ public static unsafe class FerroHostLibraryLoader
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static bool HasExtendedSlots(FerroHostApi* api)
         => HasSlot(api, 61);
+
+    /// <summary>
+    /// Returns <see langword="true"/> when the loaded <see cref="FerroHostApi"/> table includes
+    /// the additive Host C ABI v1.5 external texture slots (slots 77..79) with non-null pointers.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool HasExternalTextureSlots(FerroHostApi* api)
+        => HasSlot(api, 79)
+            && api->ExternalTextureImport != null
+            && api->ExternalTextureUpdateLease != null
+            && api->ExternalTextureRelease != null;
+
+    /// <summary>
+    /// Returns <see langword="true"/> when the currently loaded <c>ferroui_host_capi</c>
+    /// supports zero-copy external texture import/lease/release (v1.5 slots or direct C exports).
+    /// Never throws.
+    /// </summary>
+    public static bool SupportsExternalTextures
+        => TryGetApi(out FerroHostApi* api)
+            && TryResolveExternalTextureFunctions(api, out _, out _, out _);
+
+    /// <summary>
+    /// Resolves v1.5 external texture function pointers either from the <see cref="FerroHostApi"/>
+    /// table (slots 77..79) or via <see cref="NativeLibrary.TryGetExport"/> on the loaded handle.
+    /// Returns <see langword="false"/> cleanly on older v1.0..v1.4 native libraries without throwing.
+    /// </summary>
+    internal static bool TryResolveExternalTextureFunctions(
+        FerroHostApi* api,
+        out delegate* unmanaged[Cdecl]<ulong, FerroHostExternalTextureDesc*, ulong*, int> importFn,
+        out delegate* unmanaged[Cdecl]<ulong, ulong, FerroHostExternalTextureDesc*, int> updateLeaseFn,
+        out delegate* unmanaged[Cdecl]<ulong, ulong, int> releaseFn)
+    {
+        if (HasExternalTextureSlots(api))
+        {
+            importFn = api->ExternalTextureImport;
+            updateLeaseFn = api->ExternalTextureUpdateLease;
+            releaseFn = api->ExternalTextureRelease;
+            return true;
+        }
+
+        nint lib = s_libraryHandle;
+        if (lib != nint.Zero
+            && !OperatingSystem.IsBrowser()
+            && NativeLibrary.TryGetExport(lib, "ferro_host_external_texture_import", out nint impPtr)
+            && NativeLibrary.TryGetExport(lib, "ferro_host_external_texture_update_lease", out nint updPtr)
+            && NativeLibrary.TryGetExport(lib, "ferro_host_external_texture_release", out nint relPtr))
+        {
+            importFn = (delegate* unmanaged[Cdecl]<ulong, FerroHostExternalTextureDesc*, ulong*, int>)impPtr;
+            updateLeaseFn = (delegate* unmanaged[Cdecl]<ulong, ulong, FerroHostExternalTextureDesc*, int>)updPtr;
+            releaseFn = (delegate* unmanaged[Cdecl]<ulong, ulong, int>)relPtr;
+            return true;
+        }
+
+        importFn = null;
+        updateLeaseFn = null;
+        releaseFn = null;
+        return false;
+    }
 
     private static bool BindHandleLocked(nint handle, string sourcePath, bool ownsHandle, out string? error)
     {

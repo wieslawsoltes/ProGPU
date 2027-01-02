@@ -66,6 +66,21 @@ pub mod gaming {
     include!("gaming.rs");
 }
 
+/// Persistent GPU-resident spatial index & compute hit-testing C ABI (`progpu_native_spatial_index.h`).
+pub mod spatial_index {
+    include!("spatial_index.rs");
+}
+
+/// Unified WGSL Effect Graph & Material System C ABI (`progpu_native_effect_graph.h`).
+pub mod effect_graph {
+    include!("effect_graph.rs");
+}
+
+/// Zero-copy OS external texture & synchronization fence C ABI (`progpu_native_external_texture.h`).
+pub mod external_texture {
+    include!("external_texture.rs");
+}
+
 /// The JS-WebGPU binary bridge and canvas swap chain on wasm32-unknown-emscripten
 /// (zero `wgpu` crate, zero `emdawnwebgpu`).
 #[cfg(target_os = "emscripten")]
@@ -79,7 +94,7 @@ pub mod webgpu {
 }
 
 /// The version of the ProGPU native SDK these bindings are generated from.
-pub const SDK_VERSION: &str = "0.1.0-preview.70";
+pub const SDK_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The procedure resolver of `progpu_native_dawn_engine_create` (`resolve_proc`): the WebGPU
 /// procedures of the linked wgpu-native, by name (`wgpuGetProcAddress`). The context is unused.

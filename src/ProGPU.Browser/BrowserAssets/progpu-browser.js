@@ -43,6 +43,8 @@ const state = {
   directoryHandles: new Map(),
   mediaElements: new Map(),
   pendingMediaFrames: new Map(),
+  activeExternalVideoFrames: new Map(),
+  supportsExternalTexture: false,
   dispatchMediaEvent: null,
   dispatchMediaTimedMetadata: null,
   audioWorkletNodeCreationCount: 0,
@@ -2922,6 +2924,11 @@ async function initializeGpu(request, canvas, executionMode, diagnostics,
   }
   state.context.configure({ device: state.device, format: state.format, alphaMode: 'premultiplied' });
   publishTextureLimitsDevice(state.device, deviceGeneration);
+  const supportsExternalTexture =
+    webGpu.backendKind === 'webgpu' &&
+    !state.device.isWebGL2 &&
+    typeof state.device.importExternalTexture === 'function';
+  state.supportsExternalTexture = supportsExternalTexture;
 
   const adapterInfo = state.adapter.info;
   return {
@@ -2936,6 +2943,7 @@ async function initializeGpu(request, canvas, executionMode, diagnostics,
     supportsOffscreenCanvas: typeof OffscreenCanvas !== 'undefined',
     supportsBgra8UnormStorage: supportsBgraStorage,
     supportsCompute: webGpu.supportsCompute,
+    supportsExternalTexture,
     backendKind: webGpu.backendKind,
     maxBufferSize: state.device.limits.maxBufferSize,
     computeLimits: {
@@ -3072,6 +3080,7 @@ async function initialize(requestJson) {
       height: state.framebufferHeight,
       diagnostics
     }, [offscreen]);
+    state.supportsExternalTexture = Boolean(response.capabilities?.supportsExternalTexture);
     return JSON.stringify(response.capabilities);
   }
 
@@ -3504,6 +3513,16 @@ function copyBrowserMediaFrame(id, width, height) {
   return true;
 }
 
+function supportsBrowserMediaExternalTexture() {
+  if (state.worker) {
+    return Boolean(state.supportsExternalTexture);
+  }
+  return Boolean(
+    state.device &&
+    !state.device.isWebGL2 &&
+    typeof state.device.importExternalTexture === 'function');
+}
+
 function disposeBrowserMedia(id) {
   const entry = state.mediaElements.get(id);
   if (!entry) return;
@@ -3773,8 +3792,15 @@ function execute(opcode, view, payload, payloadLength, absoluteBase) {
           const bufferBinding = { buffer: resource, offset: Number(view.getBigUint64(offset + 16, true)) };
           if (size !== undefined) bufferBinding.size = size;
           entries.push({ binding, resource: bufferBinding });
-        } else if (kind === 2 || kind === 3) {
-          entries.push({ binding, resource });
+        } else if (kind === 2 || kind === 3 || kind === 4) {
+          const bound =
+            kind === 3 &&
+            resource &&
+            typeof resource.createView === 'function' &&
+            state.resourceMetadata.get(view.getUint32(offset + 8, true))?.kind === 'texture'
+              ? resource.createView()
+              : resource;
+          entries.push({ binding, resource: bound });
         } else {
           throw new Error(`Unsupported bind-group resource kind ${kind}.`);
         }
@@ -3839,6 +3865,11 @@ function execute(opcode, view, payload, payloadLength, absoluteBase) {
       const resource = state.resources.get(handle);
       state.resources.delete(handle);
       state.resourceMetadata.delete(handle);
+      const retainedFrame = state.activeExternalVideoFrames.get(handle);
+      if (retainedFrame) {
+        state.activeExternalVideoFrames.delete(handle);
+        retainedFrame.close?.();
+      }
       if (state.device?.isWebGL2 && resource) {
         state.device.retireResource(resource);
       }
@@ -4037,6 +4068,12 @@ function execute(opcode, view, payload, payloadLength, absoluteBase) {
         for (let index = 0; index < count; index++) commandBuffers.push(requireResource(view.getUint32(payload + 4 + index * 4, true)));
         state.device.queue.submit(commandBuffers);
       }
+      if (state.activeExternalVideoFrames.size !== 0) {
+        for (const frame of state.activeExternalVideoFrames.values()) {
+          frame?.close?.();
+        }
+        state.activeExternalVideoFrames.clear();
+      }
       break;
     }
     case 71: {
@@ -4077,6 +4114,99 @@ function execute(opcode, view, payload, payloadLength, absoluteBase) {
           { width, height, depthOrArrayLayers: 1 });
       } finally {
         if (isDispatcherWorker) source.close();
+      }
+      break;
+    }
+    case 75: {
+      if (payloadLength < 12) throw new Error('Truncated ImportExternalVideoFrame (opcode 75) payload.');
+      const mediaId = view.getUint32(payload, true);
+      const externalTextureHandle = view.getUint32(payload + 4, true);
+      const colorSpaceFlags = view.getUint32(payload + 8, true);
+      const fallbackTextureHandle = payloadLength >= 16 ? view.getUint32(payload + 12, true) : 0;
+      const source = isDispatcherWorker
+        ? state.pendingMediaFrames.get(mediaId)
+        : requireMediaElement(mediaId).video;
+      if (!source) throw new Error(`No decoded browser media frame is ready for ${mediaId}.`);
+      if (isDispatcherWorker) state.pendingMediaFrames.delete(mediaId);
+
+      const previousFrame = state.activeExternalVideoFrames.get(externalTextureHandle);
+      if (previousFrame && previousFrame !== source) {
+        previousFrame.close?.();
+        state.activeExternalVideoFrames.delete(externalTextureHandle);
+      }
+
+      const colorSpace = (colorSpaceFlags & 0xff) === 1 ? 'display-p3' : 'srgb';
+      const flipY = (colorSpaceFlags & 0x100) !== 0;
+      const requireZeroCopy = (colorSpaceFlags & 0x400) !== 0 && (colorSpaceFlags & 0x200) === 0;
+      const canNativeZeroCopy =
+        !state.device.isWebGL2 &&
+        typeof state.device.importExternalTexture === 'function';
+
+      let importedZeroCopy = false;
+      if (canNativeZeroCopy) {
+        try {
+          const externalTexture = state.device.importExternalTexture({ source, colorSpace });
+          state.resources.set(externalTextureHandle, externalTexture);
+          state.resourceMetadata.set(externalTextureHandle, {
+            kind: 'external-texture',
+            mediaId,
+            colorSpace,
+            zeroCopy: true
+          });
+          if (isDispatcherWorker) {
+            state.activeExternalVideoFrames.set(externalTextureHandle, source);
+          }
+          importedZeroCopy = true;
+        } catch (error) {
+          if (requireZeroCopy) {
+            if (isDispatcherWorker) source.close?.();
+            throw error;
+          }
+        }
+      } else if (requireZeroCopy) {
+        if (isDispatcherWorker) source.close?.();
+        throw new Error('Zero-copy GPUDevice.importExternalTexture is unavailable on this browser backend.');
+      }
+
+      if (!importedZeroCopy) {
+        // Graceful fallback to opcode 74 copyExternalImageToTexture (WebGL2 or unsupported import).
+        const width = Math.max(1, source.videoWidth || source.displayWidth || source.codedWidth || source.naturalWidth || source.width || 1);
+        const height = Math.max(1, source.videoHeight || source.displayHeight || source.codedHeight || source.naturalHeight || source.height || 1);
+        const existingMeta = state.resourceMetadata.get(externalTextureHandle);
+        const existing = fallbackTextureHandle !== 0
+          ? state.resources.get(fallbackTextureHandle)
+          : state.resources.get(externalTextureHandle);
+        const canReuse = existing &&
+          existingMeta?.kind === 'texture' &&
+          existingMeta.width === width &&
+          existingMeta.height === height;
+        const targetTexture = fallbackTextureHandle !== 0 && existing
+          ? existing
+          : (canReuse
+            ? existing
+            : state.device.createTexture({
+                size: { width, height, depthOrArrayLayers: 1 },
+                format: 'rgba8unorm',
+                usage: 0x04 | 0x02 | 0x10
+              }));
+        try {
+          state.device.queue.copyExternalImageToTexture(
+            { source, flipY },
+            { texture: targetTexture },
+            { width, height, depthOrArrayLayers: 1 });
+          state.resources.set(externalTextureHandle, targetTexture);
+          state.resourceMetadata.set(externalTextureHandle, {
+            kind: 'texture',
+            dimension: '2d',
+            width,
+            height,
+            mediaId,
+            colorSpace,
+            zeroCopy: false
+          });
+        } finally {
+          if (isDispatcherWorker) source.close?.();
+        }
       }
       break;
     }
@@ -4300,6 +4430,12 @@ async function handleDispatcherWorkerMessage(event) {
         const pending = state.pendingMediaFrames.get(message.mediaId);
         pending?.close();
         state.pendingMediaFrames.delete(message.mediaId);
+        for (const [handle, frame] of state.activeExternalVideoFrames.entries()) {
+          if (state.resourceMetadata.get(handle)?.mediaId === message.mediaId) {
+            frame?.close?.();
+            state.activeExternalVideoFrames.delete(handle);
+          }
+        }
         break;
       }
     }
@@ -4318,7 +4454,7 @@ if (isDispatcherWorker) {
   initializeDiagnosticsVisibility();
   publishBrowserMediaCapabilities();
   runtime = await dotnet.withEnvironmentVariables(readBenchmarkEnvironment()).create();
-  runtime.setModuleImports('progpu-browser', { initialize, getTextureLimitsGeneration, getTextureDimension2D, dispatch, dispatchUpload, mapBuffer, copyMappedBuffer, writeMappedBuffer, releaseMappedBuffer, nextAnimationFrame, writeCanvasMetrics, drainInputEvents, setCanvasCursor, requestCanvasPointerLock, exitCanvasPointerLock, configureTextInput, hideTextInput, setClipboardText, getClipboardText, setClipboardRichText, getClipboardRtf, getClipboardHtml, pickStorage, usesNativeSaveStoragePicker, getPickedStorageLength, copyPickedStorage, clearPickedStorage, writePickedStorageText, writePickedStorageBytes, downloadText, downloadBytes, startStageBrowserMediaSource, copyStagedBrowserMediaSource, clearStagedBrowserMediaSource, cancelStagedBrowserMediaSource, startBrowserMediaCompositionExport, startBrowserMediaCompositionThumbnails, copyBrowserMediaCompositionThumbnail, clearBrowserMediaCompositionThumbnails, cancelBrowserMediaCompositionExport, createBrowserMedia, playBrowserMedia, pauseBrowserMedia, seekBrowserMedia, setBrowserMediaRate, setBrowserMediaLooping, setBrowserMediaAudio, setBrowserMediaTimedMetadataMode, configureBrowserMediaAudioEffect, configureBrowserMediaAudioWorkletEffect, removeAllBrowserMediaAudioEffects, copyBrowserMediaFrame, disposeBrowserMedia, getBrowserMediaElementCount, getBrowserMediaAudioWorkletNodeCreationCount, runBrowserMediaAudioWorkletSignalSmoke, getBrowserMediaAudioWorkletSignalMaximumError, getDiagnosticsVisible, setDiagnosticsVisible, setStatus, updateCounters });
+  runtime.setModuleImports('progpu-browser', { initialize, getTextureLimitsGeneration, getTextureDimension2D, dispatch, dispatchUpload, mapBuffer, copyMappedBuffer, writeMappedBuffer, releaseMappedBuffer, nextAnimationFrame, writeCanvasMetrics, drainInputEvents, setCanvasCursor, requestCanvasPointerLock, exitCanvasPointerLock, configureTextInput, hideTextInput, setClipboardText, getClipboardText, setClipboardRichText, getClipboardRtf, getClipboardHtml, pickStorage, usesNativeSaveStoragePicker, getPickedStorageLength, copyPickedStorage, clearPickedStorage, writePickedStorageText, writePickedStorageBytes, downloadText, downloadBytes, startStageBrowserMediaSource, copyStagedBrowserMediaSource, clearStagedBrowserMediaSource, cancelStagedBrowserMediaSource, startBrowserMediaCompositionExport, startBrowserMediaCompositionThumbnails, copyBrowserMediaCompositionThumbnail, clearBrowserMediaCompositionThumbnails, cancelBrowserMediaCompositionExport, createBrowserMedia, playBrowserMedia, pauseBrowserMedia, seekBrowserMedia, setBrowserMediaRate, setBrowserMediaLooping, setBrowserMediaAudio, setBrowserMediaTimedMetadataMode, configureBrowserMediaAudioEffect, configureBrowserMediaAudioWorkletEffect, removeAllBrowserMediaAudioEffects, copyBrowserMediaFrame, supportsBrowserMediaExternalTexture, disposeBrowserMedia, getBrowserMediaElementCount, getBrowserMediaAudioWorkletNodeCreationCount, runBrowserMediaAudioWorkletSignalSmoke, getBrowserMediaAudioWorkletSignalMaximumError, getDiagnosticsVisible, setDiagnosticsVisible, setStatus, updateCounters });
   const browserExports = await runtime.getAssemblyExports('ProGPU.Browser.dll');
   state.dispatchImmediatePointer = browserExports.ProGPU.Browser.BrowserInputDispatcher.DispatchImmediatePointer;
   state.dispatchTextInput = browserExports.ProGPU.Browser.BrowserInputDispatcher.DispatchTextInput;

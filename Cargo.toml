@@ -5,6 +5,10 @@ members = [
     "src/ProGPU.Rust/freetype",
     "src/ProGPU.Rust/windows-path",
 ]
+exclude = [
+    "bindings/rust/progpu-native-sys",
+    "bindings/rust/progpu-native",
+]
 default-members = ["."]
 resolver = "3"
 
@@ -68,6 +72,7 @@ include = [
     "/src/ProGPU.Compute/Shaders/GaussianBlurHorizontal.wgsl",
     "/src/ProGPU.Compute/Shaders/GaussianBlurVertical.wgsl",
     "/src/ProGPU.Compute/Shaders/GroupDropShadowCompose.wgsl",
+    "/src/ProGPU.Compute/Shaders/GpuSpatialIndex.wgsl",
     "/src/ProGPU.Compute/Shaders/DropShadow.wgsl",
     "/src/ProGPU.Compute/Shaders/ShadowBlurHorizontal.wgsl",
     "/src/ProGPU.Compute/Shaders/ShadowBlurVertical.wgsl",

@@ -65,6 +65,11 @@ EM_JS(int, progpu_browser_js_supports_compute, (), {
     return (bridge && typeof bridge.supportsCompute === 'function')
         ? (bridge.supportsCompute() ? 1 : 0) : 1;
 });
+EM_JS(int, progpu_browser_js_supports_external_texture, (), {
+    var bridge = globalThis.__ferrouiProGpuBridge;
+    return (bridge && typeof bridge.supportsExternalTexture === 'function')
+        ? (bridge.supportsExternalTexture() ? 1 : 0) : 0;
+});
 #elif defined(__EMSCRIPTEN__)
 extern "C" {
 int progpu_browser_submit_packet(uint32_t target_id, const uint8_t* data, size_t length);
@@ -81,6 +86,7 @@ uint32_t progpu_browser_js_max_buffer_mb(void);
 uint32_t progpu_browser_js_max_storage_mb(void);
 uint32_t progpu_browser_js_max_bind_groups(void);
 int progpu_browser_js_supports_compute(void);
+int progpu_browser_js_supports_external_texture(void);
 }
 #else
 static int progpu_browser_submit_packet(
@@ -106,6 +112,7 @@ static uint32_t progpu_browser_js_max_buffer_mb(void) { return 256U; }
 static uint32_t progpu_browser_js_max_storage_mb(void) { return 128U; }
 static uint32_t progpu_browser_js_max_bind_groups(void) { return 4U; }
 static int progpu_browser_js_supports_compute(void) { return 1; }
+static int progpu_browser_js_supports_external_texture(void) { return 0; }
 #endif
 
 namespace {
@@ -355,6 +362,7 @@ struct BridgeState {
     uint64_t max_storage_buffer_binding_size = 128ULL * 1024ULL * 1024ULL;
     uint32_t max_bind_groups = 4U;
     int supports_compute_override = -1;
+    int supports_external_texture_override = -1;
 
     BridgeState() {
         packet.reserve_initial(kPacketInitialCapacity);
@@ -757,6 +765,7 @@ void progpu_native_browser_bridge_reset(void) {
     st.pending_commit_handles.clear();
     st.reset_packet();
     st.supports_compute_override = -1;
+    st.supports_external_texture_override = -1;
 }
 
 uint64_t progpu_native_browser_bridge_generation(void) {
@@ -812,6 +821,44 @@ int progpu_native_browser_bridge_copy_external_video_frame(
         append_u32(cmd.buf(), flip_y != 0U ? 1U : 0U);
     }
     return flush_packet(target_id);
+}
+
+void progpu_native_browser_bridge_set_supports_external_texture(int supported) {
+    bridge().supports_external_texture_override = supported != 0 ? 1 : 0;
+}
+
+int progpu_native_browser_bridge_supports_external_texture(void) {
+    const int override_val = bridge().supports_external_texture_override;
+    if (override_val >= 0) {
+        return override_val;
+    }
+    return progpu_browser_js_supports_external_texture();
+}
+
+int progpu_native_browser_bridge_import_external_video_frame(
+    uintptr_t device,
+    uint32_t frame_id,
+    uint32_t external_texture_id,
+    uint32_t color_space_flags) {
+    if (device == 0U || frame_id == 0U || external_texture_id == 0U) {
+        return 0;
+    }
+    const uint32_t color_space = color_space_flags & 0xFFU;
+    if (color_space > PROGPU_BROWSER_EXTERNAL_VIDEO_COLOR_DISPLAY_P3) {
+        return 0;
+    }
+    auto& st = bridge();
+    {
+        CommandWriter cmd(75U); // ImportExternalVideoFrame
+        append_u32(cmd.buf(), frame_id);
+        append_u32(cmd.buf(), external_texture_id);
+        append_u32(cmd.buf(), color_space_flags);
+        append_u32(cmd.buf(), 0U); // optional fallback texture handle (0 = auto-managed)
+    }
+    if (!st.in_frame) {
+        return flush_packet(st.active_target_id);
+    }
+    return 1;
 }
 
 /* --- WebGPU C ABI implementations backed by the PGPU packet stream --- */

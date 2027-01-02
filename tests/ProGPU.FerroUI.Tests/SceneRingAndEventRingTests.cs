@@ -33,7 +33,8 @@ public sealed unsafe class SceneRingAndEventRingTests
         Assert.Equal(8, sizeof(FerroHostChildOrder));
         Assert.Equal(120, sizeof(FerroHostUiQuad));
         Assert.Equal(120, sizeof(ProGpuUiQuad));
-        Assert.Equal(8 + 76 * sizeof(nint), sizeof(FerroHostApi));
+        Assert.Equal(96, sizeof(FerroHostExternalTextureDesc));
+        Assert.Equal(8 + 80 * sizeof(nint), sizeof(FerroHostApi));
     }
 
     [Fact]

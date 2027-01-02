@@ -1,4 +1,5 @@
 #include "progpu_native_dx12.h"
+#include "progpu_native_external_texture.h"
 #include "progpu_native_rhi.hpp"
 
 #include <algorithm>
@@ -18,6 +19,118 @@
 #    include <d3d12.h>
 #  endif
 #endif
+
+namespace {
+
+constexpr std::uint32_t kDxgiFormatR8Unorm = 61U;
+constexpr std::uint32_t kDxgiFormatR8G8Unorm = 49U;
+constexpr std::uint32_t kDxgiFormatR16Unorm = 56U;
+constexpr std::uint32_t kDxgiFormatR16G16Unorm = 35U;
+constexpr std::uint32_t kDx12KnownVideoFlags =
+    PROGPU_NATIVE_EXTERNAL_TEXTURE_FLAG_PREMULTIPLIED_ALPHA |
+    PROGPU_NATIVE_EXTERNAL_TEXTURE_FLAG_IS_INITIALIZED |
+    PROGPU_NATIVE_EXTERNAL_TEXTURE_FLAG_USES_KEYED_MUTEX |
+    PROGPU_NATIVE_EXTERNAL_TEXTURE_FLAG_UNFILTERABLE_PLANAR |
+    PROGPU_NATIVE_EXTERNAL_TEXTURE_FLAG_ORIGIN_BOTTOM_LEFT |
+    PROGPU_NATIVE_EXTERNAL_TEXTURE_FLAG_FLIP_X |
+    PROGPU_NATIVE_EXTERNAL_TEXTURE_FLAG_FLIP_Y;
+
+struct dx12_imported_video_surface final {
+    progpu_native_video_surface_desc desc{};
+    progpu_native_dx12_external_resource luma_plane{};
+    progpu_native_dx12_external_resource chroma_plane{};
+    progpu_native_scene_image_effect image_effect{};
+    std::uint32_t sync_flags = 0U;
+    bool uses_shared_nt_handle = false;
+    bool uses_keyed_mutex = false;
+    bool requires_hdr_pq = false;
+};
+
+progpu_native_scene_image_effect build_video_image_effect(
+    const progpu_native_video_surface_desc& video) noexcept {
+    progpu_native_scene_image_effect effect{};
+    effect.struct_size = sizeof(progpu_native_scene_image_effect);
+    effect.color_matrix_red[0] = 1.0F;
+    effect.color_matrix_green[1] = 1.0F;
+    effect.color_matrix_blue[2] = 1.0F;
+    effect.color_matrix_alpha[3] = 1.0F;
+    effect.effects0[1] = 1.0F;
+    effect.effects0[2] = 1.0F;
+    effect.texture0[0] = static_cast<float>(video.width);
+    effect.texture0[1] = static_cast<float>(video.height);
+    effect.flags0[0] = 1.0F;
+    effect.flags0[1] = video.transfer_function == PROGPU_NATIVE_VIDEO_TRANSFER_ST2084_PQ ? 1.0F : 0.0F;
+    if ((video.flags & PROGPU_NATIVE_EXTERNAL_TEXTURE_FLAG_UNFILTERABLE_PLANAR) != 0U) {
+        effect.flags |= PROGPU_NATIVE_SCENE_IMAGE_EFFECT_UNFILTERABLE_PLANAR;
+    }
+
+    const bool full_range = video.full_range != 0U;
+    if (video.pixel_format == PROGPU_NATIVE_VIDEO_FORMAT_P010) {
+        constexpr float kDenom = 65535.0F;
+        if (full_range) {
+            effect.yuv_range[0] = 0.0F;
+            effect.yuv_range[1] = kDenom / (1023.0F * 64.0F);
+            effect.yuv_range[2] = (512.0F * 64.0F) / kDenom;
+            effect.yuv_range[3] = kDenom / (1023.0F * 64.0F);
+        } else {
+            effect.yuv_range[0] = (64.0F * 64.0F) / kDenom;
+            effect.yuv_range[1] = kDenom / (876.0F * 64.0F);
+            effect.yuv_range[2] = (512.0F * 64.0F) / kDenom;
+            effect.yuv_range[3] = kDenom / (896.0F * 64.0F);
+        }
+    } else if (full_range) {
+        effect.yuv_range[0] = 0.0F;
+        effect.yuv_range[1] = 1.0F;
+        effect.yuv_range[2] = 128.0F / 255.0F;
+        effect.yuv_range[3] = 1.0F;
+    } else {
+        effect.yuv_range[0] = 16.0F / 255.0F;
+        effect.yuv_range[1] = 255.0F / 219.0F;
+        effect.yuv_range[2] = 128.0F / 255.0F;
+        effect.yuv_range[3] = 255.0F / 224.0F;
+    }
+
+    switch (video.color_matrix) {
+        case PROGPU_NATIVE_VIDEO_MATRIX_BT601:
+            effect.yuv_red[0] = 1.0F;
+            effect.yuv_red[2] = 1.402F;
+            effect.yuv_green[0] = 1.0F;
+            effect.yuv_green[1] = -0.344136F;
+            effect.yuv_green[2] = -0.714136F;
+            effect.yuv_blue[0] = 1.0F;
+            effect.yuv_blue[1] = 1.772F;
+            break;
+        case PROGPU_NATIVE_VIDEO_MATRIX_BT2020:
+            effect.yuv_red[0] = 1.0F;
+            effect.yuv_red[2] = 1.4746F;
+            effect.yuv_green[0] = 1.0F;
+            effect.yuv_green[1] = -0.164553F;
+            effect.yuv_green[2] = -0.571353F;
+            effect.yuv_blue[0] = 1.0F;
+            effect.yuv_blue[1] = 1.8814F;
+            break;
+        case PROGPU_NATIVE_VIDEO_MATRIX_BT709:
+        default:
+            effect.yuv_red[0] = 1.0F;
+            effect.yuv_red[2] = 1.5748F;
+            effect.yuv_green[0] = 1.0F;
+            effect.yuv_green[1] = -0.187324F;
+            effect.yuv_green[2] = -0.468124F;
+            effect.yuv_blue[0] = 1.0F;
+            effect.yuv_blue[1] = 1.8556F;
+            break;
+    }
+
+    const bool hdr_transfer =
+        video.transfer_function == PROGPU_NATIVE_VIDEO_TRANSFER_ST2084_PQ ||
+        video.transfer_function == PROGPU_NATIVE_VIDEO_TRANSFER_HLG;
+    effect.yuv_red[3] = video.max_cll_nits > 0.0F ? video.max_cll_nits : (hdr_transfer ? 1000.0F : 0.0F);
+    effect.yuv_green[3] = video.max_fall_nits > 0.0F ? video.max_fall_nits : (hdr_transfer ? 400.0F : 0.0F);
+    effect.yuv_blue[3] = 0.0F;
+    return effect;
+}
+
+} // namespace
 
 struct progpu_native_dx12_engine final {
     bool is_external = false;
@@ -76,7 +189,7 @@ struct progpu_native_dx12_engine final {
         1.0F,
         0U};
     std::uint64_t last_rendered_hud_generation = 0U;
-    std::unordered_map<std::uint64_t, progpu_native_video_surface_desc> video_surfaces;
+    std::unordered_map<std::uint64_t, dx12_imported_video_surface> video_surfaces;
 };
 
 namespace {
@@ -275,6 +388,26 @@ progpu_native_status progpu_native_dx12_render_into_command_list(
                 PROGPU_NATIVE_DX12_STATE_PIXEL_SHADER_RESOURCE);
         }
     }
+    for (const auto& entry : engine->video_surfaces) {
+        const auto& surf = entry.second;
+        if (surf.luma_plane.d3d12_resource != 0U &&
+            surf.luma_plane.current_state != PROGPU_NATIVE_DX12_STATE_PIXEL_SHADER_RESOURCE) {
+            engine->barriers.transition(
+                surf.luma_plane.d3d12_resource,
+                surf.luma_plane.current_state,
+                PROGPU_NATIVE_DX12_STATE_PIXEL_SHADER_RESOURCE,
+                0U);
+        }
+        if (surf.chroma_plane.d3d12_resource != 0U &&
+            surf.chroma_plane.d3d12_resource != surf.luma_plane.d3d12_resource &&
+            surf.chroma_plane.current_state != PROGPU_NATIVE_DX12_STATE_PIXEL_SHADER_RESOURCE) {
+            engine->barriers.transition(
+                surf.chroma_plane.d3d12_resource,
+                surf.chroma_plane.current_state,
+                PROGPU_NATIVE_DX12_STATE_PIXEL_SHADER_RESOURCE,
+                1U);
+        }
+    }
     // Pre-pass barriers are emitted before entering the render pass; clear the
     // pending batch so post-pass restoration barriers cannot coalesce across draws.
     engine->barriers.clear();
@@ -419,7 +552,8 @@ progpu_native_status progpu_native_dx12_get_rhi_diagnostics(
     diagnostics->upload_ring_capacity_bytes = engine->upload_ring.total_capacity_bytes();
     diagnostics->upload_ring_used_bytes = engine->upload_ring.current_used_bytes();
     diagnostics->descriptor_watermark = engine->descriptors.watermark();
-    diagnostics->bound_external_resources = engine->external_resources.size();
+    diagnostics->bound_external_resources =
+        engine->external_resources.size() + engine->video_surfaces.size();
     diagnostics->presentx_tokens_submitted = engine->presentx_tokens_submitted;
     return PROGPU_NATIVE_STATUS_SUCCESS;
 }
@@ -735,21 +869,80 @@ progpu_native_status progpu_native_dx12_import_shared_video_surface(
     if (engine == nullptr || video == nullptr ||
         video->struct_size < sizeof(progpu_native_video_surface_desc) ||
         video->resource_id == 0U ||
+        video->generation == 0U ||
         (video->pixel_format != PROGPU_NATIVE_VIDEO_FORMAT_NV12 &&
          video->pixel_format != PROGPU_NATIVE_VIDEO_FORMAT_P010) ||
         video->color_matrix > PROGPU_NATIVE_VIDEO_MATRIX_BT2020 ||
         video->transfer_function > PROGPU_NATIVE_VIDEO_TRANSFER_HLG ||
         video->full_range > 1U ||
+        (video->flags & ~kDx12KnownVideoFlags) != 0U ||
         video->width < 2U || video->height < 2U ||
+        video->width > PROGPU_NATIVE_EXTERNAL_TEXTURE_MAX_DIMENSION ||
+        video->height > PROGPU_NATIVE_EXTERNAL_TEXTURE_MAX_DIMENSION ||
         (video->width & 1U) != 0U || (video->height & 1U) != 0U ||
         !std::isfinite(video->max_cll_nits) || !std::isfinite(video->max_fall_nits) ||
-        video->max_cll_nits < 0.0F || video->max_fall_nits < 0.0F ||
-        (video->shared_handle_or_fd == 0U &&
-         (video->y_plane_handle == 0U || video->uv_plane_handle == 0U))) {
+        video->max_cll_nits < 0.0F || video->max_cll_nits > 10000.0F ||
+        video->max_fall_nits < 0.0F || video->max_fall_nits > 10000.0F ||
+        (video->max_cll_nits > 0.0F && video->max_fall_nits > video->max_cll_nits) ||
+        ((video->transfer_function == PROGPU_NATIVE_VIDEO_TRANSFER_ST2084_PQ ||
+          video->transfer_function == PROGPU_NATIVE_VIDEO_TRANSFER_HLG) &&
+         video->color_matrix == PROGPU_NATIVE_VIDEO_MATRIX_BT601)) {
         return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
     }
+
+    const bool has_shared = video->shared_handle_or_fd != 0U;
+    const bool has_y = video->y_plane_handle != 0U;
+    const bool has_uv = video->uv_plane_handle != 0U;
+    if (!has_shared) {
+        if (!has_y || !has_uv || video->y_plane_handle == video->uv_plane_handle) {
+            return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+        }
+    } else if (has_y != has_uv) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+
+    dx12_imported_video_surface imported{};
+    imported.desc = *video;
+    imported.desc.struct_size = sizeof(progpu_native_video_surface_desc);
+    imported.sync_flags = video->flags;
+    imported.uses_shared_nt_handle = has_shared;
+    imported.uses_keyed_mutex =
+        (video->flags & PROGPU_NATIVE_EXTERNAL_TEXTURE_FLAG_USES_KEYED_MUTEX) != 0U;
+    imported.requires_hdr_pq =
+        video->transfer_function == PROGPU_NATIVE_VIDEO_TRANSFER_ST2084_PQ;
+
+    const bool p010 = video->pixel_format == PROGPU_NATIVE_VIDEO_FORMAT_P010;
+    const std::uintptr_t y_res = static_cast<std::uintptr_t>(
+        has_y ? video->y_plane_handle : video->shared_handle_or_fd);
+    const std::uintptr_t uv_res = static_cast<std::uintptr_t>(
+        has_uv ? video->uv_plane_handle : video->shared_handle_or_fd);
+
+    imported.luma_plane.struct_size = sizeof(progpu_native_dx12_external_resource);
+    imported.luma_plane.role = PROGPU_NATIVE_SCENE_EXTERNAL_IMAGE_PRIMARY;
+    imported.luma_plane.resource_id = video->resource_id;
+    imported.luma_plane.generation = video->generation;
+    imported.luma_plane.d3d12_resource = y_res;
+    imported.luma_plane.srv_cpu_descriptor = 0U;
+    imported.luma_plane.width = video->width;
+    imported.luma_plane.height = video->height;
+    imported.luma_plane.dxgi_format = p010 ? kDxgiFormatR16Unorm : kDxgiFormatR8Unorm;
+    imported.luma_plane.current_state = PROGPU_NATIVE_DX12_STATE_COMMON;
+
+    imported.chroma_plane.struct_size = sizeof(progpu_native_dx12_external_resource);
+    imported.chroma_plane.role = PROGPU_NATIVE_SCENE_EXTERNAL_IMAGE_CHROMA;
+    imported.chroma_plane.resource_id = video->resource_id;
+    imported.chroma_plane.generation = video->generation;
+    imported.chroma_plane.d3d12_resource = uv_res;
+    imported.chroma_plane.srv_cpu_descriptor = 0U;
+    imported.chroma_plane.width = video->width / 2U;
+    imported.chroma_plane.height = video->height / 2U;
+    imported.chroma_plane.dxgi_format = p010 ? kDxgiFormatR16G16Unorm : kDxgiFormatR8G8Unorm;
+    imported.chroma_plane.current_state = PROGPU_NATIVE_DX12_STATE_COMMON;
+
+    imported.image_effect = build_video_image_effect(imported.desc);
+
     try {
-        engine->video_surfaces[video->resource_id] = *video;
+        engine->video_surfaces[video->resource_id] = imported;
     } catch (const std::bad_alloc&) {
         return PROGPU_NATIVE_STATUS_OUT_OF_MEMORY;
     }

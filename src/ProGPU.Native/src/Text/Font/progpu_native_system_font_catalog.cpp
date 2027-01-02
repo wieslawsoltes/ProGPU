@@ -629,6 +629,316 @@ bool entry_matches_family(const Entry& value, std::string_view family) noexcept 
     return equal_normalized(value.family_name, family) || equal_normalized(value.full_name, family);
 }
 
+std::span<const std::string_view> resolve_family_aliases(std::string_view family) noexcept {
+    using sv = std::string_view;
+
+    // Generic CSS / UI font families: ordered platform-appropriate candidate chains.
+#if defined(__APPLE__)
+    static constexpr std::array<sv, 12> generic_sans{
+        "SF Pro", "SF Pro Text", "SF Pro Display", ".SF NS", ".SFNS-Regular",
+        "Helvetica Neue", "Helvetica", "Arial", "Inter", "DejaVu Sans",
+        "Liberation Sans", "Noto Sans"};
+    static constexpr std::array<sv, 7> generic_serif{
+        "New York", "Times New Roman", "Georgia", "Times",
+        "DejaVu Serif", "Liberation Serif", "Noto Serif"};
+    static constexpr std::array<sv, 9> generic_mono{
+        "SF Mono", "Menlo", "Monaco", "Courier New", "Courier",
+        "DejaVu Sans Mono", "Liberation Mono", "Noto Sans Mono", "JetBrains Mono"};
+    static constexpr std::array<sv, 7> generic_cursive{
+        "Apple Chancery", "Snell Roundhand", "Bradley Hand", "Marker Felt",
+        "Comic Sans MS", "DejaVu Serif", "Liberation Serif"};
+    static constexpr std::array<sv, 5> generic_fantasy{
+        "Papyrus", "Copperplate", "Impact", "Helvetica Neue", "DejaVu Sans"};
+    static constexpr std::array<sv, 4> generic_emoji{
+        "Apple Color Emoji", "Noto Color Emoji", "Noto Emoji", "Segoe UI Emoji"};
+    static constexpr std::array<sv, 5> generic_rounded{
+        "SF Pro Rounded", "SF Pro", "Helvetica Neue", "Inter", "DejaVu Sans"};
+#elif defined(_WIN32)
+    static constexpr std::array<sv, 9> generic_sans{
+        "Segoe UI", "Segoe UI Variable", "Arial", "Tahoma", "Calibri",
+        "Inter", "DejaVu Sans", "Liberation Sans", "Noto Sans"};
+    static constexpr std::array<sv, 7> generic_serif{
+        "Georgia", "Times New Roman", "Cambria", "Constantia",
+        "DejaVu Serif", "Liberation Serif", "Noto Serif"};
+    static constexpr std::array<sv, 9> generic_mono{
+        "Cascadia Mono", "Cascadia Code", "Consolas", "Courier New", "Lucida Console",
+        "DejaVu Sans Mono", "Liberation Mono", "Noto Sans Mono", "JetBrains Mono"};
+    static constexpr std::array<sv, 6> generic_cursive{
+        "Segoe Script", "Segoe Print", "Comic Sans MS", "Gabriola",
+        "Georgia", "DejaVu Serif"};
+    static constexpr std::array<sv, 6> generic_fantasy{
+        "Impact", "Copperplate Gothic Bold", "Copperplate Gothic", "Papyrus",
+        "Segoe UI", "DejaVu Sans"};
+    static constexpr std::array<sv, 4> generic_emoji{
+        "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji", "Noto Emoji"};
+    static constexpr std::array<sv, 7> generic_rounded{
+        "Nunito", "Quicksand", "Inter", "Segoe UI",
+        "DejaVu Sans", "Liberation Sans", "Noto Sans"};
+#elif defined(__ANDROID__)
+    static constexpr std::array<sv, 6> generic_sans{
+        "Roboto", "Noto Sans", "Droid Sans", "Inter", "DejaVu Sans", "Liberation Sans"};
+    static constexpr std::array<sv, 6> generic_serif{
+        "Noto Serif", "Droid Serif", "DejaVu Serif", "Liberation Serif",
+        "Times New Roman", "Georgia"};
+    static constexpr std::array<sv, 6> generic_mono{
+        "Droid Sans Mono", "Roboto Mono", "Noto Sans Mono",
+        "DejaVu Sans Mono", "Liberation Mono", "Courier New"};
+    static constexpr std::array<sv, 5> generic_cursive{
+        "Dancing Script", "Carrois Gothic SC", "Noto Serif", "Roboto", "DejaVu Serif"};
+    static constexpr std::array<sv, 4> generic_fantasy{
+        "Coming Soon", "Roboto", "Noto Sans", "DejaVu Sans"};
+    static constexpr std::array<sv, 3> generic_emoji{
+        "Noto Color Emoji", "Android Emoji", "Noto Emoji"};
+    static constexpr std::array<sv, 6> generic_rounded{
+        "Nunito", "Quicksand", "Roboto", "Inter", "DejaVu Sans", "Noto Sans"};
+#else
+    static constexpr std::array<sv, 12> generic_sans{
+        "DejaVu Sans", "Liberation Sans", "Noto Sans", "Ubuntu", "Inter", "Cantarell",
+        "Roboto", "Helvetica Neue", "Helvetica", "Arial", "Segoe UI", "SF Pro"};
+    static constexpr std::array<sv, 8> generic_serif{
+        "DejaVu Serif", "Liberation Serif", "Noto Serif", "FreeSerif",
+        "Georgia", "Times New Roman", "Cambria", "New York"};
+    static constexpr std::array<sv, 11> generic_mono{
+        "DejaVu Sans Mono", "Liberation Mono", "Noto Sans Mono", "JetBrains Mono",
+        "Ubuntu Mono", "Fira Code", "Cascadia Mono", "Consolas", "Menlo",
+        "SF Mono", "Courier New"};
+    static constexpr std::array<sv, 9> generic_cursive{
+        "Z003", "URW Chancery L", "Comic Sans MS", "Segoe Script", "Apple Chancery",
+        "Dancing Script", "DejaVu Serif", "Liberation Serif", "Noto Serif"};
+    static constexpr std::array<sv, 8> generic_fantasy{
+        "Impact", "URW Bookman", "C059", "Papyrus", "Copperplate",
+        "DejaVu Sans", "Liberation Sans", "Noto Sans"};
+    static constexpr std::array<sv, 8> generic_emoji{
+        "Noto Color Emoji", "Noto Emoji", "Twemoji", "EmojiOne Color", "Symbola",
+        "Apple Color Emoji", "Segoe UI Emoji", "DejaVu Sans"};
+    static constexpr std::array<sv, 8> generic_rounded{
+        "SF Pro Rounded", "Nunito", "Quicksand", "Inter",
+        "DejaVu Sans", "Liberation Sans", "Noto Sans", "Segoe UI"};
+#endif
+
+    if (equal_normalized(family, "sans-serif") || equal_normalized(family, "system-ui") ||
+        equal_normalized(family, "ui-sans-serif")) {
+        return generic_sans;
+    }
+    if (equal_normalized(family, "serif") || equal_normalized(family, "ui-serif")) {
+        return generic_serif;
+    }
+    if (equal_normalized(family, "monospace") || equal_normalized(family, "ui-monospace")) {
+        return generic_mono;
+    }
+    if (equal_normalized(family, "cursive")) {
+        return generic_cursive;
+    }
+    if (equal_normalized(family, "fantasy")) {
+        return generic_fantasy;
+    }
+    if (equal_normalized(family, "emoji")) {
+        return generic_emoji;
+    }
+    if (equal_normalized(family, "ui-rounded")) {
+        return generic_rounded;
+    }
+
+    // Cross-platform UI and web family aliases (consulted only when exact match is absent).
+#if defined(__APPLE__)
+    static constexpr std::array<sv, 10> alias_segoe_ui{
+        "SF Pro", "SF Pro Text", "Helvetica Neue", "Inter", "DejaVu Sans",
+        "Liberation Sans", "Helvetica", "Arial", "Noto Sans", "Roboto"};
+    static constexpr std::array<sv, 12> alias_sf_pro{
+        "SF Pro", "SF Pro Text", "SF Pro Display", ".SF NS", ".SFNS-Regular",
+        "Helvetica Neue", "Inter", "Segoe UI", "DejaVu Sans", "Liberation Sans",
+        "Helvetica", "Arial"};
+    static constexpr std::array<sv, 9> alias_inter{
+        "SF Pro", "SF Pro Text", "Helvetica Neue", "Segoe UI",
+        "DejaVu Sans", "Liberation Sans", "Noto Sans", "Helvetica", "Arial"};
+    static constexpr std::array<sv, 9> alias_consolas{
+        "Menlo", "SF Mono", "Monaco", "DejaVu Sans Mono", "Liberation Mono",
+        "Noto Sans Mono", "JetBrains Mono", "Cascadia Mono", "Courier New"};
+    static constexpr std::array<sv, 9> alias_menlo{
+        "SF Mono", "Menlo", "Monaco", "Consolas", "DejaVu Sans Mono",
+        "Liberation Mono", "Noto Sans Mono", "JetBrains Mono", "Courier New"};
+#elif defined(_WIN32)
+    static constexpr std::array<sv, 9> alias_segoe_ui{
+        "Segoe UI", "Inter", "Arial", "Tahoma", "DejaVu Sans",
+        "Liberation Sans", "SF Pro", "Helvetica Neue", "Noto Sans"};
+    static constexpr std::array<sv, 8> alias_sf_pro{
+        "Segoe UI", "Inter", "Helvetica Neue", "Arial",
+        "DejaVu Sans", "Liberation Sans", "Noto Sans", "Helvetica"};
+    static constexpr std::array<sv, 8> alias_inter{
+        "Segoe UI", "Arial", "Tahoma", "DejaVu Sans",
+        "Liberation Sans", "SF Pro", "Helvetica Neue", "Noto Sans"};
+    static constexpr std::array<sv, 8> alias_consolas{
+        "Cascadia Mono", "Courier New", "Lucida Console", "Menlo",
+        "DejaVu Sans Mono", "Liberation Mono", "Noto Sans Mono", "JetBrains Mono"};
+    static constexpr std::array<sv, 9> alias_menlo{
+        "Consolas", "Cascadia Mono", "Courier New", "SF Mono", "Monaco",
+        "DejaVu Sans Mono", "Liberation Mono", "Noto Sans Mono", "JetBrains Mono"};
+#elif defined(__ANDROID__)
+    static constexpr std::array<sv, 7> alias_segoe_ui{
+        "Roboto", "Noto Sans", "Inter", "DejaVu Sans",
+        "Liberation Sans", "SF Pro", "Helvetica Neue"};
+    static constexpr std::array<sv, 7> alias_sf_pro{
+        "Roboto", "Noto Sans", "Inter", "Helvetica Neue",
+        "Segoe UI", "DejaVu Sans", "Liberation Sans"};
+    static constexpr std::array<sv, 7> alias_inter{
+        "Roboto", "Noto Sans", "DejaVu Sans", "Liberation Sans",
+        "Segoe UI", "SF Pro", "Helvetica Neue"};
+    static constexpr std::array<sv, 8> alias_consolas{
+        "Droid Sans Mono", "Roboto Mono", "DejaVu Sans Mono", "Liberation Mono",
+        "Noto Sans Mono", "Menlo", "JetBrains Mono", "Courier New"};
+    static constexpr std::array<sv, 8> alias_menlo{
+        "Droid Sans Mono", "Roboto Mono", "DejaVu Sans Mono", "Liberation Mono",
+        "Consolas", "Noto Sans Mono", "JetBrains Mono", "Courier New"};
+#else
+    static constexpr std::array<sv, 10> alias_segoe_ui{
+        "Inter", "DejaVu Sans", "Liberation Sans", "SF Pro", "Helvetica Neue",
+        "Noto Sans", "Ubuntu", "Roboto", "Helvetica", "Arial"};
+    static constexpr std::array<sv, 10> alias_sf_pro{
+        "Helvetica Neue", "Inter", "Segoe UI", "DejaVu Sans", "Liberation Sans",
+        "Noto Sans", "Ubuntu", "Helvetica", "Arial", "Roboto"};
+    static constexpr std::array<sv, 9> alias_inter{
+        "DejaVu Sans", "Liberation Sans", "Noto Sans", "Ubuntu",
+        "Segoe UI", "SF Pro", "Helvetica Neue", "Roboto", "Arial"};
+    static constexpr std::array<sv, 9> alias_consolas{
+        "Menlo", "DejaVu Sans Mono", "Liberation Mono", "Noto Sans Mono",
+        "JetBrains Mono", "Cascadia Mono", "SF Mono", "Monaco", "Courier New"};
+    static constexpr std::array<sv, 9> alias_menlo{
+        "Consolas", "DejaVu Sans Mono", "Liberation Mono", "Noto Sans Mono",
+        "JetBrains Mono", "SF Mono", "Monaco", "Cascadia Mono", "Courier New"};
+#endif
+
+    static constexpr std::array<sv, 9> alias_helvetica_neue{
+        "Helvetica", "Arial", "Liberation Sans", "DejaVu Sans",
+        "Noto Sans", "Inter", "SF Pro", "Segoe UI", "Roboto"};
+    static constexpr std::array<sv, 9> alias_helvetica{
+        "Helvetica Neue", "Arial", "Liberation Sans", "DejaVu Sans",
+        "Noto Sans", "Inter", "SF Pro", "Segoe UI", "Roboto"};
+    static constexpr std::array<sv, 9> alias_arial{
+        "Liberation Sans", "Helvetica Neue", "Helvetica", "DejaVu Sans",
+        "Noto Sans", "Inter", "Segoe UI", "SF Pro", "Roboto"};
+    static constexpr std::array<sv, 9> alias_dejavu_sans{
+        "Liberation Sans", "Noto Sans", "Inter", "Ubuntu",
+        "Segoe UI", "SF Pro", "Helvetica Neue", "Arial", "Roboto"};
+    static constexpr std::array<sv, 9> alias_liberation_sans{
+        "DejaVu Sans", "Arial", "Noto Sans", "Inter",
+        "Helvetica Neue", "Helvetica", "Segoe UI", "SF Pro", "Roboto"};
+    static constexpr std::array<sv, 8> alias_noto_sans{
+        "DejaVu Sans", "Liberation Sans", "Inter", "Roboto",
+        "Segoe UI", "SF Pro", "Helvetica Neue", "Arial"};
+    static constexpr std::array<sv, 8> alias_roboto{
+        "Noto Sans", "Inter", "DejaVu Sans", "Liberation Sans",
+        "Segoe UI", "SF Pro", "Helvetica Neue", "Arial"};
+    static constexpr std::array<sv, 8> alias_cascadia_mono{
+        "Consolas", "Menlo", "SF Mono", "JetBrains Mono",
+        "DejaVu Sans Mono", "Liberation Mono", "Noto Sans Mono", "Courier New"};
+    static constexpr std::array<sv, 8> alias_dejavu_sans_mono{
+        "Liberation Mono", "Noto Sans Mono", "JetBrains Mono", "Consolas",
+        "Menlo", "SF Mono", "Cascadia Mono", "Courier New"};
+    static constexpr std::array<sv, 8> alias_liberation_mono{
+        "DejaVu Sans Mono", "Courier New", "Noto Sans Mono", "Consolas",
+        "Menlo", "SF Mono", "JetBrains Mono", "Cascadia Mono"};
+    static constexpr std::array<sv, 8> alias_courier{
+        "Courier New", "Courier", "Liberation Mono", "DejaVu Sans Mono",
+        "Noto Sans Mono", "Consolas", "Menlo", "SF Mono"};
+    static constexpr std::array<sv, 8> alias_times_new_roman{
+        "Times New Roman", "Times", "Liberation Serif", "DejaVu Serif",
+        "Noto Serif", "Georgia", "New York", "Cambria"};
+    static constexpr std::array<sv, 6> alias_liberation_serif{
+        "Times New Roman", "DejaVu Serif", "Noto Serif",
+        "Georgia", "New York", "Cambria"};
+    static constexpr std::array<sv, 6> alias_dejavu_serif{
+        "Liberation Serif", "Times New Roman", "Noto Serif",
+        "Georgia", "New York", "Cambria"};
+    static constexpr std::array<sv, 7> alias_other_serif{
+        "Georgia", "Times New Roman", "New York", "Cambria",
+        "Liberation Serif", "DejaVu Serif", "Noto Serif"};
+
+    if (equal_normalized(family, "segoe ui") || equal_normalized(family, "segoe ui variable")) {
+        return alias_segoe_ui;
+    }
+    if (equal_normalized(family, "sf pro") || equal_normalized(family, "sf pro text") ||
+        equal_normalized(family, "sf pro display") || equal_normalized(family, ".applesystemuifont") ||
+        equal_normalized(family, "-apple-system") || equal_normalized(family, "blinkmacsystemfont") ||
+        equal_normalized(family, ".sf ns") || equal_normalized(family, ".sfns-regular")) {
+        return alias_sf_pro;
+    }
+    if (equal_normalized(family, "inter")) {
+        return alias_inter;
+    }
+    if (equal_normalized(family, "helvetica neue")) {
+        return alias_helvetica_neue;
+    }
+    if (equal_normalized(family, "helvetica")) {
+        return alias_helvetica;
+    }
+    if (equal_normalized(family, "arial")) {
+        return alias_arial;
+    }
+    if (equal_normalized(family, "dejavu sans")) {
+        return alias_dejavu_sans;
+    }
+    if (equal_normalized(family, "liberation sans")) {
+        return alias_liberation_sans;
+    }
+    if (equal_normalized(family, "noto sans")) {
+        return alias_noto_sans;
+    }
+    if (equal_normalized(family, "roboto")) {
+        return alias_roboto;
+    }
+    if (equal_normalized(family, "consolas")) {
+        return alias_consolas;
+    }
+    if (equal_normalized(family, "menlo") || equal_normalized(family, "sf mono") ||
+        equal_normalized(family, "monaco")) {
+        return alias_menlo;
+    }
+    if (equal_normalized(family, "cascadia mono") || equal_normalized(family, "cascadia code")) {
+        return alias_cascadia_mono;
+    }
+    if (equal_normalized(family, "dejavu sans mono")) {
+        return alias_dejavu_sans_mono;
+    }
+    if (equal_normalized(family, "liberation mono")) {
+        return alias_liberation_mono;
+    }
+    if (equal_normalized(family, "courier new") || equal_normalized(family, "courier")) {
+        return alias_courier;
+    }
+    if (equal_normalized(family, "times new roman") || equal_normalized(family, "times")) {
+        return alias_times_new_roman;
+    }
+    if (equal_normalized(family, "liberation serif")) {
+        return alias_liberation_serif;
+    }
+    if (equal_normalized(family, "dejavu serif")) {
+        return alias_dejavu_serif;
+    }
+    if (equal_normalized(family, "noto serif") || equal_normalized(family, "georgia") ||
+        equal_normalized(family, "new york") || equal_normalized(family, "cambria")) {
+        return alias_other_serif;
+    }
+    return {};
+}
+
+template <typename Entry>
+bool try_match_family_exact(const std::vector<Entry>& entries, std::string_view family_name,
+                            font_style_request style, std::uint32_t& catalog_index) noexcept {
+    auto best_distance = std::numeric_limits<std::uint32_t>::max();
+    bool found = false;
+    for (std::uint32_t index = 0U; index < entries.size(); ++index) {
+        const auto& value = entries[index];
+        if (!entry_matches_family(value, family_name)) continue;
+        const auto distance = style_distance(value.info(), style);
+        if (!found || distance < best_distance) {
+            found = true;
+            best_distance = distance;
+            catalog_index = index;
+        }
+    }
+    return found;
+}
+
 } // namespace
 
 bool system_font_catalog::implementation::read_font_entries(const std::filesystem::path& path,
@@ -933,19 +1243,15 @@ bool system_font_catalog::try_match_family(std::string_view family_name, font_st
         return false;
     }
     style = normalize_style(style);
-    auto best_distance = std::numeric_limits<std::uint32_t>::max();
-    bool found = false;
-    for (std::uint32_t index = 0U; index < implementation_->entries.size(); ++index) {
-        const auto& value = implementation_->entries[index];
-        if (!entry_matches_family(value, family_name)) continue;
-        const auto distance = style_distance(value.info(), style);
-        if (!found || distance < best_distance) {
-            found = true;
-            best_distance = distance;
-            catalog_index = index;
+    if (try_match_family_exact(implementation_->entries, family_name, style, catalog_index)) {
+        return true;
+    }
+    for (const std::string_view candidate : resolve_family_aliases(family_name)) {
+        if (try_match_family_exact(implementation_->entries, candidate, style, catalog_index)) {
+            return true;
         }
     }
-    return found;
+    return false;
 }
 
 bool system_font_catalog::try_match_character(
@@ -1022,6 +1328,16 @@ bool system_font_catalog::try_match_character(
     if (fatal_allocation) {
         set_error(error, font_catalog_error::out_of_memory);
         return false;
+    }
+    if (!found && !family_name.empty()) {
+        for (const std::string_view candidate : resolve_family_aliases(family_name)) {
+            found = try_family(candidate);
+            if (fatal_allocation) {
+                set_error(error, font_catalog_error::out_of_memory);
+                return false;
+            }
+            if (found) break;
+        }
     }
     if (!found) {
         std::uint32_t count = 0U;

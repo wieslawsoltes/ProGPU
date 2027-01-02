@@ -1,8 +1,11 @@
 using System;
+using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using System.Threading;
 using Silk.NET.WebGPU;
 using ProGPU.Backend;
+using ProGPU.Compute;
 using ProGPU.Vector;
 
 namespace ProGPU.Scene;
@@ -11,9 +14,12 @@ public unsafe class DxfStaticBuffer : IDisposable
 {
     internal static event Action<DxfStaticBuffer>? Disposed;
 
-    private readonly WgpuContext _context;
+    private readonly WgpuContext? _context;
+    private readonly object _spatialIndexLock = new();
+    private GpuSpatialIndex? _spatialIndex;
+    private bool _ownsSpatialIndex;
 
-    internal WgpuContext Context => _context;
+    internal WgpuContext Context => _context!;
     internal GpuPicture? NativeSourcePicture { get; }
     internal float StaticZoom { get; }
     
@@ -64,6 +70,12 @@ public unsafe class DxfStaticBuffer : IDisposable
     private Matrix4x4 _explicitModelToScreen = Matrix4x4.Identity;
 
     public bool IsDisposed => Volatile.Read(ref _disposeState) != 0;
+
+    /// <summary>
+    /// Gets the persistent world-space <see cref="GpuSpatialIndex"/> attached to this static buffer,
+    /// building it on demand from <see cref="NativeSourcePicture"/> if none was explicitly attached.
+    /// </summary>
+    public GpuSpatialIndex? SpatialIndex => EnsureSpatialIndex();
 
     internal readonly struct RenderLease : IDisposable
     {
@@ -235,6 +247,304 @@ public unsafe class DxfStaticBuffer : IDisposable
         // 4. Custom uniforms buffer (needs custom model-to-screen matrix)
         UniformBuffer = new GpuBuffer(context, (uint)Marshal.SizeOf<GpuUniforms>(), BufferUsage.Uniform | BufferUsage.CopyDst, "Static DXF Viewport Uniform Buffer");
     }
+
+    private DxfStaticBuffer(GpuSpatialIndex spatialIndex, bool takeOwnership)
+    {
+        ArgumentNullException.ThrowIfNull(spatialIndex);
+        _context = null;
+        StaticZoom = 1f;
+        VectorVertices = Array.Empty<VectorVertex>();
+        TextVertices = Array.Empty<GlyphInstance>();
+        DrawCalls = Array.Empty<Compositor.CompositorDrawCall>();
+        _spatialIndex = spatialIndex;
+        _ownsSpatialIndex = takeOwnership;
+    }
+
+    /// <summary>
+    /// Creates a lightweight <see cref="DxfStaticBuffer"/> hosting a persistent world-space
+    /// <see cref="GpuSpatialIndex"/> without allocating GPU vertex buffers (for headless CAD spatial queries).
+    /// </summary>
+    public static DxfStaticBuffer CreateWithSpatialIndex(GpuSpatialIndex spatialIndex, bool takeOwnership = true) =>
+        new(spatialIndex, takeOwnership);
+
+    /// <summary>
+    /// Attaches a persistent world-space <see cref="GpuSpatialIndex"/> to this static buffer,
+    /// replacing and disposing any previously owned index.
+    /// </summary>
+    public void SetSpatialIndex(GpuSpatialIndex? spatialIndex, bool takeOwnership = true)
+    {
+        GpuSpatialIndex? previous = null;
+        lock (_spatialIndexLock)
+        {
+            if (IsDisposed)
+            {
+                if (takeOwnership)
+                {
+                    spatialIndex?.Dispose();
+                }
+                throw new ObjectDisposedException(nameof(DxfStaticBuffer));
+            }
+            if (_ownsSpatialIndex && !ReferenceEquals(_spatialIndex, spatialIndex))
+            {
+                previous = _spatialIndex;
+            }
+            _spatialIndex = spatialIndex;
+            _ownsSpatialIndex = spatialIndex != null && takeOwnership;
+        }
+        previous?.Dispose();
+    }
+
+    public bool TryGetInverseViewportTransform(out Matrix3x2 inverseCamera)
+    {
+        if (!_hasExplicitViewport)
+        {
+            inverseCamera = Matrix3x2.Identity;
+            return true;
+        }
+        var modelToScreen = new Matrix3x2(
+            _explicitModelToScreen.M11, _explicitModelToScreen.M12,
+            _explicitModelToScreen.M21, _explicitModelToScreen.M22,
+            _explicitModelToScreen.M41, _explicitModelToScreen.M42);
+        return Matrix3x2.Invert(modelToScreen, out inverseCamera);
+    }
+
+    public bool HitTestPoint(
+        Vector2 point,
+        out SpatialHitResult hit,
+        float pickTolerance = 0f,
+        uint filterMask = 0,
+        bool useViewportInverse = false)
+    {
+        var index = EnsureSpatialIndex();
+        if (index == null)
+        {
+            hit = SpatialHitResult.Miss;
+            return false;
+        }
+        Matrix3x2? inv = ResolveViewportInverse(useViewportInverse);
+        return index.QueryPoint(point, out hit, pickTolerance, filterMask, inv);
+    }
+
+    public int HitTestPointAll(
+        Vector2 point,
+        List<SpatialHitResult> results,
+        float pickTolerance = 0f,
+        uint filterMask = 0,
+        bool useViewportInverse = false)
+    {
+        ArgumentNullException.ThrowIfNull(results);
+        var index = EnsureSpatialIndex();
+        if (index == null)
+        {
+            results.Clear();
+            return 0;
+        }
+        Matrix3x2? inv = ResolveViewportInverse(useViewportInverse);
+        return index.QueryPointAll(point, results, pickTolerance, filterMask, inv);
+    }
+
+    public bool QueryHover(
+        Vector2 point,
+        out SpatialHitResult hit,
+        float pickTolerance = 0f,
+        uint filterMask = 0,
+        bool useViewportInverse = false) =>
+        HitTestPoint(point, out hit, pickTolerance, filterMask, useViewportInverse);
+
+    public void QueryHover(
+        ReadOnlySpan<Vector2> points,
+        Span<SpatialHitResult> results,
+        float pickTolerance = 0f,
+        uint filterMask = 0,
+        bool useViewportInverse = false)
+    {
+        var index = EnsureSpatialIndex();
+        if (index == null)
+        {
+            for (int i = 0; i < points.Length && i < results.Length; i++)
+            {
+                results[i] = SpatialHitResult.Miss;
+            }
+            return;
+        }
+        Matrix3x2? inv = ResolveViewportInverse(useViewportInverse);
+        index.QueryHoverBatch(points, results, pickTolerance, filterMask, inv);
+    }
+
+    public int QueryMarquee(
+        Rect rect,
+        SpatialMarqueeMode mode,
+        List<SpatialHitResult> results,
+        SpatialMarqueeShape shape = SpatialMarqueeShape.Rect,
+        uint filterMask = 0,
+        bool useViewportInverse = false,
+        int maxResults = int.MaxValue) =>
+        QueryMarquee(
+            new Vector2(rect.X, rect.Y),
+            new Vector2(rect.X + rect.Width, rect.Y + rect.Height),
+            mode,
+            results,
+            shape,
+            filterMask,
+            useViewportInverse,
+            maxResults);
+
+    public int QueryMarquee(
+        Vector2 min,
+        Vector2 max,
+        SpatialMarqueeMode mode,
+        List<SpatialHitResult> results,
+        SpatialMarqueeShape shape = SpatialMarqueeShape.Rect,
+        uint filterMask = 0,
+        bool useViewportInverse = false,
+        int maxResults = int.MaxValue)
+    {
+        ArgumentNullException.ThrowIfNull(results);
+        var index = EnsureSpatialIndex();
+        if (index == null)
+        {
+            results.Clear();
+            return 0;
+        }
+        Matrix3x2? inv = ResolveViewportInverse(useViewportInverse);
+        return index.QueryMarquee(min, max, mode, results, shape, filterMask, inv, maxResults);
+    }
+
+    public bool QuerySnap(
+        Vector2 point,
+        float radius,
+        out SpatialHitResult nearestHit,
+        uint filterMask = 0,
+        bool useViewportInverse = false)
+    {
+        var index = EnsureSpatialIndex();
+        if (index == null)
+        {
+            nearestHit = SpatialHitResult.Miss;
+            return false;
+        }
+        Matrix3x2? inv = ResolveViewportInverse(useViewportInverse);
+        return index.QueryRadiusSnap(point, radius, out nearestHit, filterMask, inv);
+    }
+
+    private Matrix3x2? ResolveViewportInverse(bool useViewportInverse)
+    {
+        if (!useViewportInverse) return null;
+        return TryGetInverseViewportTransform(out var inv) ? inv : null;
+    }
+
+    private GpuSpatialIndex? EnsureSpatialIndex()
+    {
+        if (IsDisposed) return null;
+        var current = Volatile.Read(ref _spatialIndex);
+        if (current != null || NativeSourcePicture == null)
+        {
+            return current;
+        }
+
+        lock (_spatialIndexLock)
+        {
+            if (IsDisposed) return null;
+            if (_spatialIndex != null) return _spatialIndex;
+            _spatialIndex = BuildSpatialIndexFromPicture(NativeSourcePicture, _context);
+            _ownsSpatialIndex = true;
+            return _spatialIndex;
+        }
+    }
+
+    private static GpuSpatialIndex BuildSpatialIndexFromPicture(GpuPicture picture, WgpuContext? context)
+    {
+        int count = picture.CommandCount;
+        var entities = new List<SpatialEntity>(count);
+        var spans = new List<SpatialEntitySpan>(count);
+        var segments = new List<SpatialSegment>(count);
+        uint nextId = 1;
+
+        for (int i = 0; i < count; i++)
+        {
+            RenderCommand cmd = picture.GetCommand(i);
+            uint entityId = cmd.HitTestId != 0 ? (uint)cmd.HitTestId : nextId++;
+            uint zOrder = (uint)i;
+            float strokeHalf = cmd.Pen != null ? MathF.Max(0.5f, cmd.Pen.Thickness * 0.5f) : 0.5f;
+
+            switch (cmd.Type)
+            {
+                case RenderCommandType.DrawLine:
+                {
+                    uint eidx = (uint)entities.Count;
+                    uint firstSeg = (uint)segments.Count;
+                    segments.Add(SpatialSegment.CreateLine(cmd.Position, cmd.Position2, eidx, strokeHalf));
+                    var min = Vector2.Min(cmd.Position, cmd.Position2) - new Vector2(strokeHalf);
+                    var max = Vector2.Max(cmd.Position, cmd.Position2) + new Vector2(strokeHalf);
+                    entities.Add(new SpatialEntity(min, max, entityId, 0, zOrder, SpatialEntityKind.Line, SpatialEntityFlags.HasSegments));
+                    spans.Add(new SpatialEntitySpan(firstSeg, 1, strokeHalf));
+                    break;
+                }
+                case RenderCommandType.DrawCubicBezier:
+                {
+                    uint eidx = (uint)entities.Count;
+                    uint firstSeg = (uint)segments.Count;
+                    segments.Add(SpatialSegment.CreateCubicBezier(cmd.Position, cmd.Position2, cmd.Position3, cmd.Position4, eidx, strokeHalf));
+                    var min = Vector2.Min(Vector2.Min(cmd.Position, cmd.Position2), Vector2.Min(cmd.Position3, cmd.Position4)) - new Vector2(strokeHalf);
+                    var max = Vector2.Max(Vector2.Max(cmd.Position, cmd.Position2), Vector2.Max(cmd.Position3, cmd.Position4)) + new Vector2(strokeHalf);
+                    entities.Add(new SpatialEntity(min, max, entityId, 0, zOrder, SpatialEntityKind.CubicBezier, SpatialEntityFlags.HasSegments));
+                    spans.Add(new SpatialEntitySpan(firstSeg, 1, strokeHalf));
+                    break;
+                }
+                case RenderCommandType.DrawBezier:
+                {
+                    uint eidx = (uint)entities.Count;
+                    uint firstSeg = (uint)segments.Count;
+                    segments.Add(SpatialSegment.CreateQuadraticBezier(cmd.Position, cmd.Position2, cmd.Position3, eidx, strokeHalf));
+                    var min = Vector2.Min(cmd.Position, Vector2.Min(cmd.Position2, cmd.Position3)) - new Vector2(strokeHalf);
+                    var max = Vector2.Max(cmd.Position, Vector2.Max(cmd.Position2, cmd.Position3)) + new Vector2(strokeHalf);
+                    entities.Add(new SpatialEntity(min, max, entityId, 0, zOrder, SpatialEntityKind.CubicBezier, SpatialEntityFlags.HasSegments));
+                    spans.Add(new SpatialEntitySpan(firstSeg, 1, strokeHalf));
+                    break;
+                }
+                case RenderCommandType.DrawCircle:
+                case RenderCommandType.DrawEllipse:
+                {
+                    float rx = cmd.RadiusX;
+                    float ry = cmd.Type == RenderCommandType.DrawCircle ? cmd.RadiusX : cmd.RadiusY;
+                    var center = cmd.Position2;
+                    var min = center - new Vector2(rx, ry);
+                    var max = center + new Vector2(rx, ry);
+                    if (cmd.Brush == null && cmd.Pen != null)
+                    {
+                        uint eidx = (uint)entities.Count;
+                        uint firstSeg = (uint)segments.Count;
+                        segments.Add(SpatialSegment.CreateArc(center, new Vector2(rx, ry), 0f, MathF.Tau, 0f, eidx, strokeHalf));
+                        entities.Add(new SpatialEntity(min - new Vector2(strokeHalf), max + new Vector2(strokeHalf), entityId, 0, zOrder, SpatialEntityKind.Arc, SpatialEntityFlags.HasSegments));
+                        spans.Add(new SpatialEntitySpan(firstSeg, 1, strokeHalf));
+                    }
+                    else
+                    {
+                        entities.Add(new SpatialEntity(min, max, entityId, 0, zOrder, SpatialEntityKind.Ellipse));
+                        spans.Add(SpatialEntitySpan.Empty);
+                    }
+                    break;
+                }
+                case RenderCommandType.DrawRect:
+                case RenderCommandType.DrawRoundedRect:
+                {
+                    var min = new Vector2(cmd.Rect.X, cmd.Rect.Y);
+                    var max = new Vector2(cmd.Rect.X + cmd.Rect.Width, cmd.Rect.Y + cmd.Rect.Height);
+                    entities.Add(new SpatialEntity(min, max, entityId, 0, zOrder, SpatialEntityKind.Rect));
+                    spans.Add(SpatialEntitySpan.Empty);
+                    break;
+                }
+            }
+        }
+
+        var index = new GpuSpatialIndex(context);
+        index.UploadEntities(
+            CollectionsMarshal.AsSpan(entities),
+            CollectionsMarshal.AsSpan(spans),
+            CollectionsMarshal.AsSpan(segments));
+        index.BuildOrRefit(refitOnly: false, enableTiledGrid: true);
+        return index;
+    }
     
     public void UpdateTextBuffer(GlyphInstance[] textVertices)
     {
@@ -243,6 +553,7 @@ public unsafe class DxfStaticBuffer : IDisposable
 
     public void UpdateTextBuffer(ReadOnlySpan<GlyphInstance> textVertices)
     {
+        if (_context == null) return;
         int textVertexCount = textVertices.Length;
         if (textVertexCount > 0)
         {
@@ -284,7 +595,7 @@ public unsafe class DxfStaticBuffer : IDisposable
         BindGroupLayout* textLayoutOffscreen,
         BindGroupLayout* retainedGlyphLayout)
     {
-        if (UniformBuffer == null) return;
+        if (_context == null || UniformBuffer == null) return;
         
         // Vector bindings
         var uBufferEntryVector = new BindGroupEntry
@@ -492,7 +803,33 @@ public unsafe class DxfStaticBuffer : IDisposable
     {
         if (Interlocked.CompareExchange(ref _disposeState, 2, 1) != 1) return;
 
+        GpuSpatialIndex? spatialToDispose = null;
+        lock (_spatialIndexLock)
+        {
+            if (_ownsSpatialIndex)
+            {
+                spatialToDispose = _spatialIndex;
+            }
+            _spatialIndex = null;
+            _ownsSpatialIndex = false;
+        }
+        spatialToDispose?.Dispose();
+
         NativeSourcePicture?.Dispose();
+        if (_context == null)
+        {
+            var extensionStateEnumerator = _extensionStates.Values.GetEnumerator();
+            while (extensionStateEnumerator.MoveNext())
+            {
+                if (extensionStateEnumerator.Current is IDisposable disposable)
+                {
+                    disposable.Dispose();
+                }
+            }
+            _extensionStates.Clear();
+            return;
+        }
+
         lock (_context.RenderLock)
         {
             VertexBuffer?.Dispose();

@@ -27,8 +27,13 @@ class page_rectangles final {
 public:
     // Adds the rectangle unless it overlaps one that is there.
     bool try_add(const scissor& rect) {
-        const std::uint32_t right = (rect.x + rect.width - 1U) / page_cell;
-        const std::uint32_t bottom = (rect.y + rect.height - 1U) / page_cell;
+        if (!rect.drawable || rect.width == 0U || rect.height == 0U) {
+            return false;
+        }
+        const std::uint64_t right_px = static_cast<std::uint64_t>(rect.x) + rect.width - 1U;
+        const std::uint64_t bottom_px = static_cast<std::uint64_t>(rect.y) + rect.height - 1U;
+        const std::uint32_t right = static_cast<std::uint32_t>(right_px / page_cell);
+        const std::uint32_t bottom = static_cast<std::uint32_t>(bottom_px / page_cell);
         for (std::uint32_t y = rect.y / page_cell; y <= bottom; ++y) {
             for (std::uint32_t x = rect.x / page_cell; x <= right; ++x) {
                 const auto found = cells_.find(key(x, y));
@@ -58,8 +63,12 @@ private:
     }
 
     static bool overlap(const scissor& a, const scissor& b) noexcept {
-        return a.x < b.x + b.width && b.x < a.x + a.width &&
-            a.y < b.y + b.height && b.y < a.y + a.height;
+        const std::uint64_t a_right = static_cast<std::uint64_t>(a.x) + a.width;
+        const std::uint64_t b_right = static_cast<std::uint64_t>(b.x) + b.width;
+        const std::uint64_t a_bottom = static_cast<std::uint64_t>(a.y) + a.height;
+        const std::uint64_t b_bottom = static_cast<std::uint64_t>(b.y) + b.height;
+        return a.x < b_right && b.x < a_right &&
+            a.y < b_bottom && b.y < a_bottom;
     }
 
     std::vector<scissor> rects_;
@@ -168,9 +177,17 @@ bool is_pure_state_mask(
 } // namespace
 
 bool group_pages_fit(std::uint32_t page_count, std::uint32_t frame_width, std::uint32_t frame_height) noexcept {
-    const std::uint64_t page_bytes = static_cast<std::uint64_t>(frame_width) * frame_height * 4U;
+    if (page_count == 0U || frame_width == 0U || frame_height == 0U) {
+        return true;
+    }
     // Half of what groups may take: the groups with their own passes keep the other half.
-    return page_bytes * page_count <= PROGPU_NATIVE_SCENE_MAX_LAYER_BYTES / 2U;
+    constexpr std::uint64_t budget_bytes = PROGPU_NATIVE_SCENE_MAX_LAYER_BYTES / 2U;
+    const std::uint64_t pixels = static_cast<std::uint64_t>(frame_width) * frame_height;
+    if (pixels > budget_bytes / 4U) {
+        return false;
+    }
+    const std::uint64_t page_bytes = pixels * 4U;
+    return page_bytes <= budget_bytes / page_count;
 }
 
 void build_group_page_plan(
@@ -181,6 +198,9 @@ void build_group_page_plan(
     const progpu_native_scene_presentation& presentation,
     group_page_plan& plan) {
     plan.reset();
+    if (bytes == nullptr || frame_width == 0U || frame_height == 0U) {
+        return;
+    }
     semantic_state_cursor state_cursor(bytes, header, presentation.dpi_scale_x, presentation.dpi_scale_y);
     semantic_layer_target_cursor target_cursor(bytes, frame_width, frame_height, presentation);
     std::vector<group_node> nodes;
@@ -202,8 +222,14 @@ void build_group_page_plan(
                 std::memcpy(&layer, bytes + command.payload_offset, sizeof(layer));
             }
             const bool materialized = scene::layer_requires_materialization(layer);
+            if (scope_depth >= scope_materialized.size()) {
+                return;
+            }
             scope_materialized[scope_depth++] = materialized;
             if (materialized) {
+                if (open_depth >= open.size()) {
+                    return;
+                }
                 group_node node{};
                 node.rect = extent;
                 node.parent = open_depth == 0U ? -1 : open[open_depth - 1U];
@@ -215,7 +241,13 @@ void build_group_page_plan(
             continue;
         }
         if (command.kind == PROGPU_NATIVE_SCENE_COMMAND_POP_LAYER) {
+            if (scope_depth == 0U) {
+                return;
+            }
             if (scope_materialized[--scope_depth]) {
+                if (open_depth == 0U) {
+                    return;
+                }
                 const auto& closed = nodes[static_cast<std::size_t>(open[--open_depth])];
                 // A group that is not plain keeps the groups around it off the pages.
                 if (!closed.pure && closed.parent >= 0) {

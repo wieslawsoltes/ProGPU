@@ -5,10 +5,12 @@
 //! image module.
 //!
 //! The sources are `PROGPU_SOURCE_DIR`, or the ProGPU checkout this crate is part of
-//! (`bindings/rust/progpu-native-sys`, as in a git submodule of ProGPU). The engine is built with
-//! CMake (Ninja when present) into `OUT_DIR`, incrementally, against the pinned `webgpu.h` and
-//! `wgpu.h` (SHA-256 verified). Crates that compile C or C++ against the engine read
-//! `DEP_PROGPU_NATIVE_INCLUDE` and `DEP_PROGPU_NATIVE_SDK`.
+//! (`bindings/rust/progpu-native-sys`, as in a git submodule of ProGPU). Alternatively, set
+//! `PROGPU_NATIVE_PREBUILT_SDK_DIR` to a prebuilt verified SDK layout (`include/` and `sdk/`) to
+//! skip CMake/Clang entirely. When building from source, the engine is built with CMake (Ninja
+//! when present) into `OUT_DIR`, incrementally, against the vendored `headers/webgpu.h` (SHA-256
+//! verified, falling back to a cached download only if absent). Crates that compile C or C++
+//! against the engine read `DEP_PROGPU_NATIVE_INCLUDE` and `DEP_PROGPU_NATIVE_SDK`.
 
 use sha2::{Digest, Sha256};
 use std::env;
@@ -17,7 +19,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const VERSION: &str = "0.1.0-preview.70";
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// A pinned file of a source repository.
 struct PinnedFile {
@@ -50,6 +52,7 @@ const SDK_LIBRARIES: [&str; 9] = [
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-env-changed=PROGPU_SOURCE_DIR");
+    println!("cargo:rerun-if-env-changed=PROGPU_NATIVE_PREBUILT_SDK_DIR");
     println!("cargo:rerun-if-env-changed=PROGPU_NATIVE_CACHE");
     println!("cargo:rerun-if-env-changed=PROGPU_NATIVE_CXX_COMPILER");
 
@@ -59,10 +62,28 @@ fn main() {
         // No engine for this target.
         return;
     }
+    if !browser {
+        if let Some(dir) = env::var_os("PROGPU_NATIVE_PREBUILT_SDK_DIR").filter(|value| !value.is_empty()) {
+            let rid = rid.expect("a desktop target");
+            let root = validate_prebuilt_sdk(Path::new(&dir), rid).unwrap_or_else(|error| {
+                panic!(
+                    "PROGPU_NATIVE_PREBUILT_SDK_DIR ({}) is invalid for {rid}: {error}",
+                    Path::new(&dir).display()
+                )
+            });
+            let include = root.join("include");
+            let sdk = root.join("sdk");
+            println!("cargo:include={}", include.display());
+            println!("cargo:sdk={}", sdk.display());
+            compile_native_abis(&include, &sdk);
+            return;
+        }
+    }
     let Some(source) = source_checkout() else {
         panic!(
-            "progpu-native-sys {VERSION} builds the engine from the ProGPU sources: build it inside a ProGPU \
-             checkout (a git submodule of ProGPU) or set PROGPU_SOURCE_DIR to one"
+            "progpu-native-sys {VERSION} builds the engine from the ProGPU sources or consumes a prebuilt SDK: \
+             build it inside a ProGPU checkout (a git submodule of ProGPU), set PROGPU_SOURCE_DIR to one, \
+             or set PROGPU_NATIVE_PREBUILT_SDK_DIR to a directory with include/ and sdk/"
         );
     };
     if browser {
@@ -356,6 +377,48 @@ fn strip_verbatim_prefix(path: PathBuf) -> PathBuf {
     path
 }
 
+/// Validates an explicit prebuilt SDK directory (`include/` and `sdk/` containing every static
+/// archive in `SDK_LIBRARIES`) so downstream crates.io or CI builds do not require CMake or Clang.
+fn validate_prebuilt_sdk(dir: &Path, rid: &str) -> Result<PathBuf, String> {
+    let root = strip_verbatim_prefix(
+        dir.canonicalize()
+            .map_err(|error| format!("directory cannot be resolved: {error}"))?,
+    );
+    if !root.is_dir() {
+        return Err("path is not a directory".to_string());
+    }
+    let include = root.join("include");
+    if !include.is_dir() {
+        return Err(format!("missing include directory {}", include.display()));
+    }
+    for header in [
+        "progpu_native.h",
+        "progpu_native_scene_builder.hpp",
+        "progpu_native_text.hpp",
+        "progpu_native_image.hpp",
+    ] {
+        let path = include.join(header);
+        if !path.is_file() {
+            return Err(format!("missing required header {}", path.display()));
+        }
+        println!("cargo:rerun-if-changed={}", path.display());
+    }
+    let sdk = root.join("sdk");
+    if !sdk.is_dir() {
+        return Err(format!("missing sdk directory {}", sdk.display()));
+    }
+    let windows = rid.starts_with("win-");
+    for library in SDK_LIBRARIES {
+        let name = if windows { format!("{library}.lib") } else { format!("lib{library}.a") };
+        let archive = sdk.join(&name);
+        if !archive.is_file() {
+            return Err(format!("missing static archive {}", archive.display()));
+        }
+        println!("cargo:rerun-if-changed={}", archive.display());
+    }
+    Ok(root)
+}
+
 /// Builds the engine of the checkout at `source` for `rid` (in `OUT_DIR`, incrementally) as static
 /// archives: the engine of the standard `webgpu.h` (`progpu_native_dawn`, whose WebGPU calls go
 /// through the procedures a host resolves) and the archives it is made of. Returns the SDK layout
@@ -380,8 +443,16 @@ fn build_from_source(source: &Path, rid: &str) -> Result<PathBuf, String> {
     let out = PathBuf::from(env::var("OUT_DIR").unwrap()).join("progpu-native");
     let webgpu = out.join("webgpu");
     fs::create_dir_all(&webgpu).map_err(|error| error.to_string())?;
-    let cached = fetch_file(&cache_root().join("webgpu-headers"), &WEBGPU_HEADER)?;
-    fs::copy(&cached, webgpu.join(WEBGPU_HEADER.name)).map_err(|error| error.to_string())?;
+    let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
+    let vendored_webgpu = manifest_dir.join("headers").join(WEBGPU_HEADER.name);
+    println!("cargo:rerun-if-changed={}", vendored_webgpu.display());
+    let webgpu_source = if vendored_webgpu.is_file() {
+        verify(&vendored_webgpu, WEBGPU_HEADER.sha256)?;
+        vendored_webgpu
+    } else {
+        fetch_file(&cache_root().join("webgpu-headers"), &WEBGPU_HEADER)?
+    };
+    fs::copy(&webgpu_source, webgpu.join(WEBGPU_HEADER.name)).map_err(|error| error.to_string())?;
     let windows = rid.starts_with("win-");
     let crt_static = windows
         && env::var("CARGO_CFG_TARGET_FEATURE")

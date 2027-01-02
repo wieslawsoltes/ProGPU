@@ -957,7 +957,35 @@ progpu_native_status progpu_native_engine_render_scene_borrowed(
             fast_hashes.glyph = mix64(base ^ 0x5555555555555555ULL);
             fast_hashes.image = mix64(base ^ 0x6666666666666666ULL);
             fast_hashes.three_d = mix64(base ^ 0x7777777777777777ULL);
-            fast_hashes.hit_test = mix64(base ^ 0x8888888888888888ULL);
+            {
+                std::uint64_t ht_hash = mix64(
+                    header.scene_id ^ mix64(engine->semantic_resource_scope + 1U) ^
+                    0x8888888888888888ULL);
+                const auto* base_bytes = static_cast<const std::byte*>(stream);
+                const std::size_t res_offset =
+                    static_cast<std::size_t>(header.resource_offset);
+                const std::size_t res_bytes =
+                    static_cast<std::size_t>(header.resource_count) *
+                    sizeof(progpu_native_scene_resource);
+                if (res_offset <= stream_size && res_bytes <= stream_size - res_offset) {
+                    for (std::uint32_t i = 0U; i < header.resource_count; ++i) {
+                        progpu_native_scene_resource entry{};
+                        std::memcpy(
+                            &entry,
+                            base_bytes + res_offset +
+                                static_cast<std::size_t>(i) * sizeof(entry),
+                            sizeof(entry));
+                        if (entry.kind == PROGPU_NATIVE_SCENE_RESOURCE_HIT_TEST_INDEX) {
+                            ht_hash = mix64(
+                                ht_hash ^ entry.resource_id ^
+                                mix64(entry.generation) ^
+                                mix64(static_cast<std::uint64_t>(entry.payload_size)) ^
+                                mix64(static_cast<std::uint64_t>(entry.auxiliary_size)));
+                        }
+                    }
+                }
+                fast_hashes.hit_test = ht_hash == 0U ? 1U : ht_hash;
+            }
             engine->semantic_scene_hash = base;
             engine->compiled->hashes = fast_hashes;
         } else {

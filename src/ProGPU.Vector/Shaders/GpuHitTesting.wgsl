@@ -114,6 +114,7 @@ const PATH_CUBIC_STEPS: u32 = 24u;
 const PATH_ARC_STEPS: u32 = 24u;
 const QUERY_MODE_BOUNDS: u32 = 2147483648u;
 const QUERY_MODE_ELLIPSE_REGION: u32 = 1073741824u;
+const QUERY_MODE_WINDOW_CONTAINMENT: u32 = 536870912u;
 const QUERY_RESULT_CAPACITY_MASK: u32 = 65535u;
 const INTERSECTION_DETAIL_NOT_CALCULATED: u32 = 0u;
 const INTERSECTION_DETAIL_EMPTY: u32 = 1u;
@@ -145,8 +146,28 @@ fn query_uses_ellipse_region() -> bool {
     return (query.flags & QUERY_MODE_ELLIPSE_REGION) != 0u;
 }
 
+fn query_requires_window_containment() -> bool {
+    return (query.flags & QUERY_MODE_WINDOW_CONTAINMENT) != 0u;
+}
+
 fn query_result_capacity() -> u32 {
     return query.flags & QUERY_RESULT_CAPACITY_MASK;
+}
+
+fn effective_result_capacity() -> u32 {
+    let requested = query_result_capacity();
+    let buffer_len = arrayLength(&results);
+    if (requested == 0u || buffer_len <= 1u) {
+        return 0u;
+    }
+    return min(requested, buffer_len - 1u);
+}
+
+fn detail_admitted(detail: u32, region_query: bool, force_window: bool) -> bool {
+    if (region_query && (force_window || query_requires_window_containment())) {
+        return detail == INTERSECTION_DETAIL_FULLY_INSIDE;
+    }
+    return detail != INTERSECTION_DETAIL_EMPTY;
 }
 
 fn query_region_min() -> vec2<f32> {
@@ -2227,7 +2248,7 @@ fn remove_stored_hit_slot(slot: u32, stored_count: u32) {
 }
 
 fn record_hit(primitive_index: u32, primitive: HitTestPrimitive, intersection_detail: u32) {
-    let capacity = query_result_capacity();
+    let capacity = effective_result_capacity();
     if (capacity == 0u) {
         if (results[0].hit == 0u || primitive.z_index >= results[0].z_index) {
             write_hit_result(0u, primitive_index, primitive, intersection_detail);
@@ -2376,7 +2397,7 @@ fn next_query_candidate(state: ptr<function, QueryTraversal>, region_query: bool
     return 4294967295u;
 }
 
-fn query_scene(global_id: vec3<u32>, region_query: bool, ellipse_region: bool) {
+fn query_scene_ex(global_id: vec3<u32>, region_query: bool, ellipse_region: bool, force_window: bool) {
     if (global_id.x != 0u || query.node_count == 0u || query.primitive_count == 0u || !finite2(query.point) || !finite2(query.region_max)) { return; }
     var traversal = begin_query_traversal();
     var hit_count = results[0].hit;
@@ -2393,13 +2414,17 @@ fn query_scene(global_id: vec3<u32>, region_query: bool, ellipse_region: bool) {
         } else if (precise_hit(query.point, primitive, false)) {
             detail = INTERSECTION_DETAIL_NOT_CALCULATED;
         }
-        if (detail != INTERSECTION_DETAIL_EMPTY) {
+        if (detail_admitted(detail, region_query, force_window)) {
             hit_count = hit_count + 1u;
             record_hit(primitive_index, primitive, detail);
         }
     }
     publish_query_counters(&traversal);
     if (query_result_capacity() != 0u) { results[0].hit = hit_count; }
+}
+
+fn query_scene(global_id: vec3<u32>, region_query: bool, ellipse_region: bool) {
+    query_scene_ex(global_id, region_query, ellipse_region, false);
 }
 
 // Keep one traversal and exact primitive policy. A constant point specialization
@@ -2419,6 +2444,14 @@ fn cs_bounds(@builtin(global_invocation_id) global_id: vec3<u32>) {
         return;
     }
     query_scene(global_id, true, false);
+}
+
+@compute @workgroup_size(1)
+fn cs_bounds_window(@builtin(global_invocation_id) global_id: vec3<u32>) {
+    if (!query_uses_bounds() || query_uses_ellipse_region()) {
+        return;
+    }
+    query_scene_ex(global_id, true, false, true);
 }
 
 @compute @workgroup_size(1)
@@ -2510,7 +2543,7 @@ fn cs_merge(@builtin(global_invocation_id) global_id: vec3<u32>) {
     var hit_count = results[0].hit;
     for (var index = 0u; index < candidates.count; index = index + 1u) {
         let candidate = candidates.records[index];
-        if (candidate.y != INTERSECTION_DETAIL_EMPTY) {
+        if (detail_admitted(candidate.y, query_uses_bounds(), false)) {
             hit_count = hit_count + 1u;
             record_hit(candidate.x, primitives[candidate.x], candidate.y);
         }

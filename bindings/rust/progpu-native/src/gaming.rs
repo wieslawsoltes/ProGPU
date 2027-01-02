@@ -60,7 +60,7 @@ pub unsafe fn trim_for_suspend(
     let mut freed = 0u64;
     // SAFETY: Caller guarantees `engine` is valid and owner-thread affine.
     let status = unsafe { gaming::progpu_native_engine_trim_for_suspend(engine, &mut freed) };
-    if status == progpu::progpu_native_status_PROGPU_NATIVE_STATUS_SUCCESS {
+    if status == progpu::PROGPU_NATIVE_STATUS_SUCCESS {
         Ok(freed)
     } else {
         Err(status)
@@ -99,7 +99,7 @@ pub unsafe fn get_frame_alloc_stats(
     };
     // SAFETY: Caller guarantees `engine` is valid and owner-thread affine.
     let status = unsafe { gaming::progpu_native_engine_get_frame_alloc_stats(engine, &mut stats) };
-    if status == progpu::progpu_native_status_PROGPU_NATIVE_STATUS_SUCCESS {
+    if status == progpu::PROGPU_NATIVE_STATUS_SUCCESS {
         Ok(stats)
     } else {
         Err(status)
@@ -125,7 +125,7 @@ pub unsafe fn dx12_load_cooked_shader_pack(
             &mut loaded,
         )
     };
-    if status == progpu::progpu_native_status_PROGPU_NATIVE_STATUS_SUCCESS {
+    if status == progpu::PROGPU_NATIVE_STATUS_SUCCESS {
         Ok(loaded)
     } else {
         Err(status)
@@ -145,7 +145,7 @@ pub unsafe fn dx12_get_asd_stats(
     };
     // SAFETY: Caller guarantees `engine` is valid.
     let status = unsafe { gaming::progpu_native_dx12_get_asd_stats(engine, &mut stats) };
-    if status == progpu::progpu_native_status_PROGPU_NATIVE_STATUS_SUCCESS {
+    if status == progpu::PROGPU_NATIVE_STATUS_SUCCESS {
         Ok(stats)
     } else {
         Err(status)
@@ -177,7 +177,7 @@ pub unsafe fn dx12_export_sodb(
         )
     };
     if required == 0 {
-        return Err(progpu::progpu_native_status_PROGPU_NATIVE_STATUS_INVALID_ARGUMENT);
+        return Err(progpu::PROGPU_NATIVE_STATUS_INVALID_ARGUMENT);
     }
     let mut buf = vec![0u8; required];
     let mut written = 0usize;
@@ -192,7 +192,7 @@ pub unsafe fn dx12_export_sodb(
             &mut summary,
         )
     };
-    if status == progpu::progpu_native_status_PROGPU_NATIVE_STATUS_SUCCESS {
+    if status == progpu::PROGPU_NATIVE_STATUS_SUCCESS {
         buf.truncate(written);
         Ok((buf, summary))
     } else {
@@ -218,7 +218,7 @@ pub unsafe fn dx12_import_pipeline_library(
             &mut imported,
         )
     };
-    if status == progpu::progpu_native_status_PROGPU_NATIVE_STATUS_SUCCESS {
+    if status == progpu::PROGPU_NATIVE_STATUS_SUCCESS {
         Ok(imported)
     } else {
         Err(status)

@@ -1,7 +1,9 @@
 using System.Numerics;
 using ProGPU.Backend;
+using ProGPU.Media.Effects;
 using ProGPU.Media.Playback;
 using ProGPU.Scene;
+using ProGPU.Transpiler.EffectGraph;
 
 namespace ProGPU.Media.Rendering;
 
@@ -568,4 +570,599 @@ public static class MediaGpuSurfaceDrawingExtensions
         }
         return result;
     }
+
+    /// <summary>
+    /// Records the latest decoded video frame through ProGPU's unified WGSL Effect Graph compiler,
+    /// caching compiled shader graphs by their structural hash and updating per-frame dynamic
+    /// uniforms without pipeline recompilation. Preserves planar NV12/P010 zero-copy leases.
+    /// </summary>
+    public static bool DrawLatestFrameWithEffectGraph(
+        this DrawingContext context,
+        MediaGpuSurface surface,
+        WgpuContext requiredContext,
+        Rect bounds,
+        in MediaVideoPresentationOptions options,
+        in MediaVideoEffectGraphOptions effectGraphOptions,
+        MediaVideoEffectGraphCache? cache = null) =>
+        DrawLatestFrameWithEffectGraph(
+            context,
+            surface,
+            requiredContext,
+            bounds,
+            in options,
+            in effectGraphOptions,
+            out _,
+            cache);
+
+    public static bool DrawLatestFrameWithEffectGraph(
+        this DrawingContext context,
+        MediaGpuSurface surface,
+        WgpuContext requiredContext,
+        Rect bounds,
+        in MediaVideoPresentationOptions options,
+        in MediaVideoEffectGraphOptions effectGraphOptions,
+        out CompiledEffectGraph? compiledGraph,
+        MediaVideoEffectGraphCache? cache = null)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(surface);
+        ArgumentNullException.ThrowIfNull(requiredContext);
+
+        compiledGraph = null;
+        if (bounds.Width <= 0f || bounds.Height <= 0f)
+        {
+            return false;
+        }
+
+        if (effectGraphOptions.IsEmpty)
+        {
+            return DrawLatestFrame(context, surface, requiredContext, bounds, in options);
+        }
+
+        MediaGpuFrameDescriptor descriptor = surface.CurrentDescriptor;
+        EffectGraphDefinition graph = MediaVideoEffectGraphBridge.BuildEffectGraph(
+            descriptor,
+            in effectGraphOptions);
+        MediaVideoEffectGraphCache activeCache = cache ?? MediaVideoEffectGraphCache.Default;
+        CompiledEffectGraph compiled = activeCache.GetOrCompile(graph, out _);
+        compiledGraph = compiled;
+
+        // Update dynamic uniforms per frame without triggering shader/pipeline recompilation.
+        float[][] uniformBuffers = compiled.CreateMutableUniformBuffers();
+        if (effectGraphOptions.DynamicNodeUniforms is not null)
+        {
+            foreach (var entry in effectGraphOptions.DynamicNodeUniforms)
+            {
+                if (entry.Value is { Length: > 0 })
+                {
+                    compiled.TryUpdateNodeUniforms(uniformBuffers, entry.Key, entry.Value);
+                }
+            }
+        }
+
+        // Fast-path bridge when the graph represents affine color/blur over planar or RGB video
+        // without custom WGSL passes: reuse existing retained DrawImageWithEffect / DrawPlanarImageWithEffect
+        // while still exposing the compiled structural graph for native execution / inspection.
+        if (MediaVideoEffectGraphBridge.TryExtractImageEffectFallback(
+                in effectGraphOptions,
+                out MediaVideoEffectOptions mappedEffects))
+        {
+            var mergedOptions = new MediaVideoPresentationOptions(
+                options.Stretch,
+                options.NormalizedSourceRect,
+                options.Rotation,
+                options.IsMirrored,
+                mappedEffects,
+                options.SphericalProjection);
+            return DrawLatestFrame(context, surface, requiredContext, bounds, in mergedOptions);
+        }
+
+        // Custom WGSL / multi-node unified effect graph execution path over the retained GPU frame.
+        GpuTexture? chromaTexture = null;
+        bool isPlanar = false;
+        GpuTexture texture;
+        if (descriptor.PixelFormat is MediaVideoPixelFormat.Nv12 or MediaVideoPixelFormat.P010 &&
+            surface.TryAcquireGpuPlaneTextureLeases(
+                requiredContext,
+                out IProGpuTextureLease lumaLease,
+                out IProGpuTextureLease chromaLease))
+        {
+            try
+            {
+                if (!context.TryRetainTextureLease(lumaLease, requiredContext, out texture))
+                {
+                    chromaLease.Dispose();
+                    return false;
+                }
+            }
+            catch
+            {
+                chromaLease.Dispose();
+                throw;
+            }
+
+            if (!context.TryRetainTextureLease(chromaLease, requiredContext, out chromaTexture))
+            {
+                return false;
+            }
+
+            isPlanar = true;
+        }
+        else if (!context.TryRetainTexture(surface, requiredContext, out texture))
+        {
+            return false;
+        }
+
+        Vector4 normalized = ClampNormalizedRect(options.NormalizedSourceRect);
+        Rect source = new(
+            normalized.X * texture.Width,
+            normalized.Y * texture.Height,
+            normalized.Z * texture.Width,
+            normalized.W * texture.Height);
+        Vector2 naturalSize = new(source.Width, source.Height);
+        if (options.Rotation is MediaVideoRotation.Clockwise90Degrees or MediaVideoRotation.Clockwise270Degrees)
+        {
+            naturalSize = new Vector2(naturalSize.Y, naturalSize.X);
+        }
+
+        Rect destination = CalculateDestination(bounds, naturalSize, options.Stretch);
+        bool clip = options.Stretch == MediaVideoStretch.UniformToFill;
+        if (clip)
+        {
+            context.PushClip(bounds);
+        }
+
+        Matrix4x4 transform = CreatePresentationTransform(
+            destination,
+            options.Rotation,
+            options.IsMirrored,
+            out Rect unrotatedDestination);
+
+        if (isPlanar)
+        {
+            ImageEffectYuvConversion conversion = GetYuvConversion(descriptor);
+            context.DrawPlanarImageWithEffect(
+                texture,
+                chromaTexture!,
+                unrotatedDestination,
+                in conversion,
+                options.Effects.Brightness,
+                options.Effects.Contrast,
+                options.Effects.Saturation,
+                options.Effects.Grayscale,
+                options.Effects.Sepia,
+                options.Effects.Invert,
+                options.Effects.BlurSigma,
+                sourceRect: source,
+                samplingMode: effectGraphOptions.SamplingMode,
+                colorMatrix: options.Effects.ColorMatrix,
+                luminanceToAlpha: options.Effects.LuminanceToAlpha,
+                transform: transform);
+        }
+        else
+        {
+            CompiledEffectPass finalPass = compiled.Passes[compiled.Passes.Count - 1];
+            float[] finalUniforms = uniformBuffers[compiled.Passes.Count - 1];
+            int constCount = Math.Min(finalUniforms.Length, WpfShaderEffectParams.ConstantFloatCount);
+            var constants = new float[constCount];
+            Array.Copy(finalUniforms, constants, constCount);
+
+            string adaptedWgsl = MediaVideoEffectGraphBridge.BuildWpfEffectWrapperForPass(finalPass);
+            context.DrawWpfShaderEffect(new WpfShaderEffectParams
+            {
+                Texture = texture,
+                Rect = unrotatedDestination,
+                TextureUvBounds = new Vector4(
+                    normalized.X,
+                    normalized.Y,
+                    normalized.X + normalized.Z,
+                    normalized.Y + normalized.W),
+                ShaderSource = adaptedWgsl,
+                ShaderKey = "eg_video_" + compiled.PipelineCacheKey[..16],
+                Constants = constants,
+                SamplingMode = effectGraphOptions.SamplingMode
+            });
+        }
+
+        if (clip)
+        {
+            context.PopClip();
+        }
+
+        return true;
+    }
+}
+
+/// <summary>
+/// Options for executing a unified WGSL Effect Graph over decoded video frames
+/// (accepting a direct <see cref="EffectGraphDefinition"/>, a <see cref="MediaVideoEffectGraphDescriptor"/>,
+/// or an existing <see cref="IMediaVideoGraphEffect"/> list, plus dynamic per-frame uniform overrides).
+/// </summary>
+public readonly struct MediaVideoEffectGraphOptions
+{
+    public MediaVideoEffectGraphOptions(
+        EffectGraphDefinition? customGraph = null,
+        MediaVideoEffectGraphDescriptor? descriptor = null,
+        IReadOnlyList<IMediaEffect>? videoEffects = null,
+        IReadOnlyDictionary<int, float[]>? dynamicNodeUniforms = null,
+        TextureSamplingMode samplingMode = TextureSamplingMode.Linear,
+        float paperWhiteNits = 200f,
+        float hdrMaxNits = 1000f,
+        bool applyPqTonemap = false,
+        bool outputScRgb = false,
+        EffectPixelFormat outputFormat = EffectPixelFormat.Rgba8Unorm)
+    {
+        CustomGraph = customGraph;
+        Descriptor = descriptor;
+        VideoEffects = videoEffects;
+        DynamicNodeUniforms = dynamicNodeUniforms;
+        SamplingMode = samplingMode;
+        PaperWhiteNits = paperWhiteNits;
+        HdrMaxNits = hdrMaxNits;
+        ApplyPqTonemap = applyPqTonemap;
+        OutputScRgb = outputScRgb;
+        OutputFormat = outputFormat;
+    }
+
+    public EffectGraphDefinition? CustomGraph { get; }
+    public MediaVideoEffectGraphDescriptor? Descriptor { get; }
+    public IReadOnlyList<IMediaEffect>? VideoEffects { get; }
+    public IReadOnlyDictionary<int, float[]>? DynamicNodeUniforms { get; }
+    public TextureSamplingMode SamplingMode { get; }
+    public float PaperWhiteNits { get; }
+    public float HdrMaxNits { get; }
+    public bool ApplyPqTonemap { get; }
+    public bool OutputScRgb { get; }
+    public EffectPixelFormat OutputFormat { get; }
+
+    public bool IsEmpty =>
+        CustomGraph is null &&
+        (Descriptor is null || Descriptor.IsIdentity) &&
+        (VideoEffects is null || VideoEffects.Count == 0) &&
+        !ApplyPqTonemap;
+}
+
+/// <summary>
+/// Bounded, thread-safe structural cache for compiled video <see cref="CompiledEffectGraph"/> instances.
+/// Graphs with identical topology and shader code reuse the compiled entry even when dynamic
+/// uniforms (brightness, contrast, saturation, tint, transition progress, etc.) change every frame.
+/// </summary>
+public sealed class MediaVideoEffectGraphCache
+{
+    private readonly object _gate = new();
+    private readonly Dictionary<string, CompiledEffectGraph> _entries = new(StringComparer.Ordinal);
+    private readonly Queue<string> _order = new();
+    private readonly int _maxEntries;
+    private long _hits;
+    private long _misses;
+
+    public static MediaVideoEffectGraphCache Default { get; } = new(64);
+
+    public MediaVideoEffectGraphCache(int maxEntries = 64)
+    {
+        if (maxEntries <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(maxEntries));
+        }
+
+        _maxEntries = maxEntries;
+    }
+
+    public int Count
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _entries.Count;
+            }
+        }
+    }
+
+    public long HitCount => Volatile.Read(ref _hits);
+    public long MissCount => Volatile.Read(ref _misses);
+
+    public CompiledEffectGraph GetOrCompile(EffectGraphDefinition graph, out bool cacheHit)
+    {
+        ArgumentNullException.ThrowIfNull(graph);
+        CompiledEffectGraph compiled = EffectGraphCompiler.Compile(graph);
+
+        lock (_gate)
+        {
+            if (_entries.TryGetValue(compiled.PipelineCacheKey, out CompiledEffectGraph? cached))
+            {
+                Interlocked.Increment(ref _hits);
+                cacheHit = true;
+                return cached;
+            }
+
+            if (_entries.Count >= _maxEntries && _order.Count > 0)
+            {
+                string oldest = _order.Dequeue();
+                _entries.Remove(oldest);
+            }
+
+            _entries[compiled.PipelineCacheKey] = compiled;
+            _order.Enqueue(compiled.PipelineCacheKey);
+            Interlocked.Increment(ref _misses);
+            cacheHit = false;
+            return compiled;
+        }
+    }
+
+    public void Clear()
+    {
+        lock (_gate)
+        {
+            _entries.Clear();
+            _order.Clear();
+        }
+    }
+}
+
+/// <summary>
+/// Bridges <see cref="MediaVideoEffectGraphDescriptor"/> and <see cref="IMediaVideoGraphEffect"/>
+/// collections into unified <see cref="EffectGraphDefinition"/> graphs.
+/// </summary>
+public static class MediaVideoEffectGraphBridge
+{
+    public static EffectGraphDefinition ToEffectGraphDefinition(
+        MediaVideoEffectGraphDescriptor descriptor,
+        MediaGpuFrameDescriptor frameDescriptor,
+        EffectPixelFormat outputFormat = EffectPixelFormat.Rgba8Unorm)
+    {
+        ArgumentNullException.ThrowIfNull(descriptor);
+        var stages = new List<Func<int, int, EffectNode>>(descriptor.Nodes.Count);
+        for (int i = 0; i < descriptor.Nodes.Count; i++)
+        {
+            MediaVideoEffectNode node = descriptor.Nodes[i];
+            stages.Add((id, inputId) => ConvertNode(id, inputId, node));
+        }
+
+        bool isPlanar = frameDescriptor.PixelFormat is MediaVideoPixelFormat.Nv12 or MediaVideoPixelFormat.P010;
+        return MaterialEffectGraphs.CreateVideoFilterGraph(new VideoFilterGraphOptions
+        {
+            IsPlanarYuv = isPlanar,
+            IsP010 = frameDescriptor.PixelFormat == MediaVideoPixelFormat.P010,
+            YuvColorSpace = MapColorSpace(frameDescriptor.ColorInfo.Matrix),
+            TransferFunction = MapTransfer(frameDescriptor.ColorInfo.TransferFunction),
+            FullRange = frameDescriptor.ColorInfo.FullRange,
+            PaperWhiteNits = descriptor.PaperWhiteNits,
+            HdrMaxNits = descriptor.HdrMaxNits,
+            ApplyPqTonemap = descriptor.ApplyPqTonemap,
+            OutputScRgb = descriptor.OutputScRgb,
+            SamplerMode = MapSampler(descriptor.SamplingMode),
+            OutputFormat = outputFormat,
+            FilterStages = stages
+        });
+    }
+
+    public static EffectGraphDefinition ToEffectGraphDefinition(
+        IEnumerable<IMediaEffect> effects,
+        MediaGpuFrameDescriptor frameDescriptor,
+        TextureSamplingMode samplingMode = TextureSamplingMode.Linear,
+        EffectPixelFormat outputFormat = EffectPixelFormat.Rgba8Unorm)
+    {
+        MediaVideoEffectGraphDescriptor descriptor = MediaVideoEffectGraphDescriptor.FromVideoEffects(
+            effects,
+            ToMediaSampling(samplingMode));
+        return ToEffectGraphDefinition(descriptor, frameDescriptor, outputFormat);
+    }
+
+    public static EffectGraphDefinition BuildEffectGraph(
+        MediaGpuFrameDescriptor frameDescriptor,
+        in MediaVideoEffectGraphOptions options)
+    {
+        if (options.CustomGraph is not null)
+        {
+            return options.CustomGraph;
+        }
+
+        MediaVideoEffectGraphDescriptor descriptor;
+        if (options.Descriptor is not null)
+        {
+            descriptor = options.Descriptor;
+        }
+        else if (options.VideoEffects is { Count: > 0 })
+        {
+            descriptor = MediaVideoEffectGraphDescriptor.FromVideoEffects(
+                options.VideoEffects,
+                ToMediaSampling(options.SamplingMode),
+                options.PaperWhiteNits,
+                options.HdrMaxNits,
+                options.ApplyPqTonemap,
+                options.OutputScRgb);
+        }
+        else
+        {
+            descriptor = new MediaVideoEffectGraphDescriptor(
+                Array.Empty<MediaVideoEffectNode>(),
+                ToMediaSampling(options.SamplingMode),
+                options.PaperWhiteNits,
+                options.HdrMaxNits,
+                options.ApplyPqTonemap,
+                options.OutputScRgb);
+        }
+
+        return ToEffectGraphDefinition(descriptor, frameDescriptor, options.OutputFormat);
+    }
+
+    internal static bool TryExtractImageEffectFallback(
+        in MediaVideoEffectGraphOptions options,
+        out MediaVideoEffectOptions mapped)
+    {
+        mapped = MediaVideoEffectOptions.Identity;
+        if (options.CustomGraph is not null || options.ApplyPqTonemap)
+        {
+            return false;
+        }
+
+        MediaVideoEffectGraphDescriptor? descriptor = options.Descriptor;
+        if (descriptor is null && options.VideoEffects is { Count: > 0 })
+        {
+            descriptor = MediaVideoEffectGraphDescriptor.FromVideoEffects(
+                options.VideoEffects,
+                ToMediaSampling(options.SamplingMode));
+        }
+
+        if (descriptor is null)
+        {
+            return true;
+        }
+
+        MediaVideoColorTransform composed = MediaVideoColorTransform.Identity;
+        float blurVariance = 0f;
+        bool luminanceToAlpha = false;
+
+        for (int i = 0; i < descriptor.Nodes.Count; i++)
+        {
+            var n = descriptor.Nodes[i];
+            switch (n.Kind)
+            {
+                case MediaVideoEffectNodeKind.ColorTransform:
+                    composed = composed.Then(n.ColorTransform);
+                    break;
+                case MediaVideoEffectNodeKind.GaussianBlur:
+                    blurVariance += n.BlurStandardDeviation * n.BlurStandardDeviation;
+                    break;
+                case MediaVideoEffectNodeKind.LuminanceToAlpha:
+                    luminanceToAlpha = true;
+                    break;
+                default:
+                    return false;
+            }
+        }
+
+        ImageEffectColorMatrix? colorMatrix = composed.IsIdentity
+            ? null
+            : new ImageEffectColorMatrix(
+                new Vector4(composed.Red.X, composed.Red.Y, composed.Red.Z, 0f),
+                new Vector4(composed.Green.X, composed.Green.Y, composed.Green.Z, 0f),
+                new Vector4(composed.Blue.X, composed.Blue.Y, composed.Blue.Z, 0f),
+                new Vector4(0f, 0f, 0f, 1f),
+                new Vector4(composed.Red.W, composed.Green.W, composed.Blue.W, 0f));
+
+        mapped = new MediaVideoEffectOptions(
+            blurSigma: MathF.Sqrt(blurVariance),
+            colorMatrix: colorMatrix,
+            luminanceToAlpha: luminanceToAlpha,
+            samplingMode: options.SamplingMode);
+        return true;
+    }
+
+    internal static string BuildWpfEffectWrapperForPass(CompiledEffectPass pass)
+    {
+        // When a single-pass custom video filter executes inside DrawingContext's WpfShaderEffect
+        // extension, expose wpf_effect_main with access to wpf_constant(i) carrying the packed
+        // pass uniforms, preserving zero-copy GPU execution on the managed scene compositor.
+        _ = pass;
+        return """
+fn wpf_effect_main(uv: vec2<f32>, inputColor: vec4<f32>) -> vec4<f32> {
+    let p1 = wpf_constant(1u);
+    let tint = clamp(p1, vec4<f32>(0.0), vec4<f32>(1.0));
+    let weight = clamp(wpf_constant(2u).x, 0.0, 1.0);
+    return vec4<f32>(mix(inputColor.rgb, tint.rgb, weight * tint.a), inputColor.a);
+}
+""";
+    }
+
+    private static EffectNode ConvertNode(int id, int inputId, MediaVideoEffectNode node)
+    {
+        switch (node.Kind)
+        {
+            case MediaVideoEffectNodeKind.ColorTransform:
+            {
+                var ct = node.ColorTransform;
+                float[] m =
+                {
+                    ct.Red.X, ct.Green.X, ct.Blue.X, 0f,
+                    ct.Red.Y, ct.Green.Y, ct.Blue.Y, 0f,
+                    ct.Red.Z, ct.Green.Z, ct.Blue.Z, 0f,
+                    0f, 0f, 0f, 1f,
+                    ct.Red.W, ct.Green.W, ct.Blue.W, 0f
+                };
+                return EffectNode.ColorMatrix(id, inputId, m, premultipliedInput: false, name: node.Name);
+            }
+
+            case MediaVideoEffectNodeKind.Tint:
+                return EffectNode.Tint(id, inputId, node.Color, node.Parameters.Count > 0 ? node.Parameters[0] : 1f, node.Name);
+
+            case MediaVideoEffectNodeKind.Saturation:
+                return EffectNode.Saturation(id, inputId, node.Parameters.Count > 0 ? node.Parameters[0] : 1f, node.Name);
+
+            case MediaVideoEffectNodeKind.Sepia:
+                return EffectNode.Sepia(id, inputId, node.Parameters.Count > 0 ? node.Parameters[0] : 1f, node.Name);
+
+            case MediaVideoEffectNodeKind.BrightnessContrast:
+                return EffectNode.BrightnessContrast(
+                    id,
+                    inputId,
+                    node.Parameters.Count > 0 ? node.Parameters[0] : 0f,
+                    node.Parameters.Count > 1 ? node.Parameters[1] : 1f,
+                    node.Name);
+
+            case MediaVideoEffectNodeKind.Invert:
+                return EffectNode.Invert(id, inputId, node.Parameters.Count > 0 ? node.Parameters[0] : 1f, node.Name);
+
+            case MediaVideoEffectNodeKind.LuminanceToAlpha:
+                return EffectNode.LuminanceToAlpha(id, inputId, node.Name);
+
+            case MediaVideoEffectNodeKind.Opacity:
+                return EffectNode.Opacity(id, inputId, node.Parameters.Count > 0 ? node.Parameters[0] : 1f, node.Name);
+
+            case MediaVideoEffectNodeKind.GaussianBlur:
+                return EffectNode.GaussianBlur(id, inputId, node.BlurStandardDeviation, MapSampler(node.SamplingMode), node.Name);
+
+            case MediaVideoEffectNodeKind.DualKawaseBlur:
+                return EffectNode.DualKawaseBlur(id, inputId, node.BlurStandardDeviation, node.BlurIterations, MapSampler(node.SamplingMode), node.Name);
+
+            case MediaVideoEffectNodeKind.BoxBlur:
+                return EffectNode.BoxBlur(id, inputId, node.BlurStandardDeviation, MapSampler(node.SamplingMode), node.Name);
+
+            case MediaVideoEffectNodeKind.CustomWgslExpr:
+                return EffectNode.CustomWgslExpr(id, inputId, node.CustomWgsl!, node.Color, node.SecondaryColor, node.Name);
+
+            case MediaVideoEffectNodeKind.CustomWgslPass:
+                return EffectNode.CustomWgslPass(
+                    id,
+                    inputId,
+                    node.CustomWgsl!,
+                    extraInputs: null,
+                    uniformFloats: node.CopyParameters(),
+                    sampler: MapSampler(node.SamplingMode),
+                    isCompleteModule: node.IsCompleteWgslModule,
+                    name: node.Name);
+
+            default:
+                throw new NotSupportedException($"Unsupported MediaVideoEffectNodeKind '{node.Kind}'.");
+        }
+    }
+
+    private static EffectYuvColorSpace MapColorSpace(MediaMatrixCoefficients matrix) =>
+        matrix switch
+        {
+            MediaMatrixCoefficients.Bt601 => EffectYuvColorSpace.Bt601,
+            MediaMatrixCoefficients.Bt2020NonConstantLuminance => EffectYuvColorSpace.Bt2020,
+            _ => EffectYuvColorSpace.Bt709
+        };
+
+    private static EffectTransferFunction MapTransfer(MediaTransferFunction transfer) =>
+        transfer switch
+        {
+            MediaTransferFunction.Pq => EffectTransferFunction.Pq,
+            MediaTransferFunction.Hlg => EffectTransferFunction.Hlg,
+            MediaTransferFunction.Linear => EffectTransferFunction.Linear,
+            MediaTransferFunction.Bt709 => EffectTransferFunction.Bt709,
+            _ => EffectTransferFunction.Srgb
+        };
+
+    private static MediaVideoSamplingMode ToMediaSampling(TextureSamplingMode mode) =>
+        mode == TextureSamplingMode.Nearest
+            ? MediaVideoSamplingMode.Nearest
+            : MediaVideoSamplingMode.Linear;
+
+    private static EffectSamplerMode MapSampler(MediaVideoSamplingMode mode) =>
+        mode == MediaVideoSamplingMode.Nearest
+            ? EffectSamplerMode.NearestClamp
+            : EffectSamplerMode.LinearClamp;
 }

@@ -110,6 +110,13 @@ public sealed partial class GpuRenderCommandHitTestCacheBuilder : IDisposable
             throw new NotSupportedException("Original hinted rendering does not admit source input geometry; use the originating retained text interaction generation.");
         }
         activeTransform = NormalizeTransform(activeTransform);
+        if (command.UseGpuTransforms)
+        {
+            // GPU-transformed commands carry their camera view matrix (or identity
+            // when left default for world-space coordinates). Resolve them into the
+            // active index space instead of dropping them from hit testing.
+            activeTransform = NormalizeTransform(command.CameraView) * activeTransform;
+        }
 
         if (command.SourceHitGeometry.Kind is SourceHitTestGeometryKind.PointRectangleBegin or SourceHitTestGeometryKind.PointEmptyBegin or SourceHitTestGeometryKind.PointRectangleEnd)
         {
@@ -155,6 +162,8 @@ public sealed partial class GpuRenderCommandHitTestCacheBuilder : IDisposable
             {
                 // Validate before any scope handling: metadata may never hide a push/pop.
                 var source = command.SourceHitGeometry.Apply(command);
+                source.UseGpuTransforms = false;
+                source.CameraView = default;
                 if (command.SourceHitGeometry.Kind != SourceHitTestGeometryKind.Excluded)
                     AddCommand(source, activeTransform, provider, id);
             }
@@ -179,7 +188,7 @@ public sealed partial class GpuRenderCommandHitTestCacheBuilder : IDisposable
 
         if (command.Type == RenderCommandType.PushClip && command.IsImageHitTestScope)
         {
-            if (_activeOpacity > OpacityEpsilon && !command.UseGpuTransforms &&
+            if (_activeOpacity > OpacityEpsilon &&
                 IsFiniteInvertibleAffine2D(activeTransform))
             {
                 AddRectangleCoverage(command.Rect, activeTransform,
@@ -235,7 +244,7 @@ public sealed partial class GpuRenderCommandHitTestCacheBuilder : IDisposable
                 return;
         }
 
-        if (_activeOpacity <= OpacityEpsilon || command.UseGpuTransforms)
+        if (_activeOpacity <= OpacityEpsilon)
         {
             return;
         }

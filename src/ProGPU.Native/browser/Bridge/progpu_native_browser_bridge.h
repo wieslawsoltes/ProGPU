@@ -100,6 +100,34 @@ int progpu_native_browser_bridge_copy_external_video_frame(
     uint32_t height,
     uint32_t flip_y);
 
+/* Color space & option flags for PGPU opcode 75 (`ImportExternalVideoFrame`). */
+enum {
+    PROGPU_BROWSER_EXTERNAL_VIDEO_COLOR_SRGB = 0U,
+    PROGPU_BROWSER_EXTERNAL_VIDEO_COLOR_DISPLAY_P3 = 1U,
+    PROGPU_BROWSER_EXTERNAL_VIDEO_FLAG_FLIP_Y = 1U << 8U,
+    PROGPU_BROWSER_EXTERNAL_VIDEO_FLAG_ALLOW_COPY_FALLBACK = 1U << 9U,
+    PROGPU_BROWSER_EXTERNAL_VIDEO_FLAG_REQUIRE_ZERO_COPY = 1U << 10U
+};
+
+/* Sets or queries whether the active browser JS backend supports zero-copy
+ * WebGPU `GPUDevice.importExternalTexture` (1 on WebGPU, 0 on WebGL2 fallback). */
+void progpu_native_browser_bridge_set_supports_external_texture(int supported);
+int progpu_native_browser_bridge_supports_external_texture(void);
+
+/* Imports a browser-side external `VideoFrame` / `HTMLVideoElement` identified by
+ * `frame_id` as a zero-copy WebGPU `GPUExternalTexture` bound to `external_texture_id`
+ * (PGPU opcode 75). When running on WebGL2 or if `device.importExternalTexture` is
+ * unavailable/throws, the JS bridge falls back cleanly to `copyExternalImageToTexture`.
+ * Inside an active frame (`begin_frame`..`end_frame`), the command stays in the current
+ * PGPU packet so the `GPUExternalTexture` remains valid through bind-group creation and
+ * `queue.submit` in the same JS task; outside a frame it flushes immediately.
+ * Returns non-zero on success. */
+int progpu_native_browser_bridge_import_external_video_frame(
+    uintptr_t device,
+    uint32_t frame_id,
+    uint32_t external_texture_id,
+    uint32_t color_space_flags);
+
 #ifdef __cplusplus
 }
 #endif

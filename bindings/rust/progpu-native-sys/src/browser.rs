@@ -87,4 +87,15 @@ unsafe extern "C" {
         height: u32,
         flip_y: u32,
     ) -> ::core::ffi::c_int;
+    pub fn progpu_native_browser_bridge_set_supports_external_texture(
+        supported: ::core::ffi::c_int,
+    );
+    pub fn progpu_native_browser_bridge_supports_external_texture() -> ::core::ffi::c_int;
+    pub fn progpu_native_browser_bridge_import_external_video_frame(
+        device: usize,
+        frame_id: u32,
+        external_texture_id: u32,
+        color_space_flags: u32,
+        fallback_texture_id: u32,
+    ) -> ::core::ffi::c_int;
 }

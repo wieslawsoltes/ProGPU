@@ -29,6 +29,8 @@ struct group final {
     progpu_native_scene_group_properties properties{};
     std::vector<std::byte> content;
     std::uint64_t content_hash = 0U;
+    std::uint32_t owner_id = 0U;
+    std::uint32_t hit_test_flags = 0U;
 };
 
 inline progpu_native_scene_group_properties default_properties() noexcept {
@@ -116,6 +118,7 @@ inline bool fragment_supported(std::span<const std::byte> fragment) noexcept {
             case PROGPU_NATIVE_SCENE_RESOURCE_BRUSH_TABLE:
             case PROGPU_NATIVE_SCENE_RESOURCE_TEXT_STYLE_TABLE:
             case PROGPU_NATIVE_SCENE_RESOURCE_STROKE_BATCH:
+            case PROGPU_NATIVE_SCENE_RESOURCE_HIT_TEST_INDEX:
                 break;
             case PROGPU_NATIVE_SCENE_RESOURCE_STATE: {
                 const auto state = read_at<progpu_native_scene_state>(fragment, resource.payload_offset);
@@ -169,6 +172,30 @@ inline bool drawn_without_layer(const progpu_native_scene_group_properties& prop
     return properties.clip_kind == PROGPU_NATIVE_GROUP_CLIP_NONE && properties.opacity >= 1.0F;
 }
 
+inline bool same_transform(const progpu_native_affine_2d& a, const progpu_native_affine_2d& b) noexcept {
+    return a.m11 == b.m11 && a.m12 == b.m12 && a.m21 == b.m21 && a.m22 == b.m22 && a.m31 == b.m31 &&
+        a.m32 == b.m32;
+}
+
+inline bool same_clip(
+    const progpu_native_scene_group_properties& a,
+    const progpu_native_scene_group_properties& b) noexcept {
+    if (a.clip_kind != b.clip_kind) {
+        return false;
+    }
+    if (a.clip_kind == PROGPU_NATIVE_GROUP_CLIP_NONE) {
+        return true;
+    }
+    if (a.clip_rect.x != b.clip_rect.x || a.clip_rect.y != b.clip_rect.y ||
+        a.clip_rect.width != b.clip_rect.width || a.clip_rect.height != b.clip_rect.height) {
+        return false;
+    }
+    if (a.clip_kind == PROGPU_NATIVE_GROUP_CLIP_ROUNDED_RECTANGLE) {
+        return a.clip_radius_x == b.clip_radius_x && a.clip_radius_y == b.clip_radius_y;
+    }
+    return true;
+}
+
 inline void merge_properties(
     progpu_native_scene_group_properties& target,
     const progpu_native_scene_group_properties& source,
@@ -178,9 +205,20 @@ inline void merge_properties(
     }
     if ((mask & PROGPU_NATIVE_GROUP_PROPERTY_CLIP) != 0U) {
         target.clip_kind = source.clip_kind;
-        target.clip_rect = source.clip_rect;
-        target.clip_radius_x = source.clip_radius_x;
-        target.clip_radius_y = source.clip_radius_y;
+        if (source.clip_kind == PROGPU_NATIVE_GROUP_CLIP_NONE) {
+            target.clip_rect = {};
+            target.clip_radius_x = 0.0F;
+            target.clip_radius_y = 0.0F;
+        } else {
+            target.clip_rect = source.clip_rect;
+            if (source.clip_kind == PROGPU_NATIVE_GROUP_CLIP_ROUNDED_RECTANGLE) {
+                target.clip_radius_x = source.clip_radius_x;
+                target.clip_radius_y = source.clip_radius_y;
+            } else {
+                target.clip_radius_x = 0.0F;
+                target.clip_radius_y = 0.0F;
+            }
+        }
     }
     if ((mask & PROGPU_NATIVE_GROUP_PROPERTY_OPACITY) != 0U) {
         target.opacity = source.opacity;
@@ -188,24 +226,28 @@ inline void merge_properties(
 }
 
 // What the deltas applied to a tree since its groups were last drawn changed
-// (`tree::changes`): the groups whose content was replaced and those whose
-// transform was set, or, for any other change, `structure`. A record that adds,
-// removes or moves a group, gives content to a group without or takes it from
-// one, or changes the clip or opacity of a group drawn with a layer (before or
-// after) changes the structure, as do more named groups than the tree holds.
+// (`tree::changes`): the groups whose content was replaced, those whose
+// transform was set, and those whose non-structural properties changed, or, for
+// any other change, `structure`. A record that adds, removes or moves a group,
+// gives content to a group without or takes it from one, or changes the clip or
+// opacity of a group drawn with a layer (before or after) changes the structure
+// while still keeping the group's content bytes and hash untouched, as do more
+// named groups than the tree holds.
 struct tree_changes final {
     bool structure = false;
     std::vector<std::uint64_t> contents;
     std::vector<std::uint64_t> transforms;
+    std::vector<std::uint64_t> properties;
 
     bool empty() const noexcept {
-        return !structure && contents.empty() && transforms.empty();
+        return !structure && contents.empty() && transforms.empty() && properties.empty();
     }
 
     void clear() noexcept {
         structure = false;
         contents.clear();
         transforms.clear();
+        properties.clear();
     }
 };
 
@@ -216,6 +258,8 @@ struct apply_result final {
     std::uint32_t record_count = 0U;
     std::uint64_t contents_replaced = 0U;
     std::uint64_t contents_unchanged = 0U;
+    std::uint64_t properties_updated = 0U;
+    std::uint64_t properties_unchanged = 0U;
 };
 
 // One record of a delta, read and checked for its own fields. A content record
@@ -252,6 +296,19 @@ public:
         return found == groups_.end() ? nullptr : &found->second;
     }
 
+    bool set_hit_test_metadata(std::uint64_t id, std::uint32_t owner_id, std::uint32_t hit_test_flags) noexcept {
+        if (id == root_id) {
+            return false;
+        }
+        const auto found = groups_.find(id);
+        if (found == groups_.end()) {
+            return false;
+        }
+        found->second.owner_id = owner_id;
+        found->second.hit_test_flags = hit_test_flags;
+        return true;
+    }
+
     std::size_t size() const noexcept {
         return groups_.size() - 1U;
     }
@@ -259,7 +316,7 @@ public:
     // The heap bytes of the tree: its groups, their children and their contents.
     std::uint64_t memory_bytes() const noexcept {
         std::uint64_t total = hash_bytes(groups_) + vector_bytes(changes_.contents) +
-            vector_bytes(changes_.transforms);
+            vector_bytes(changes_.transforms) + vector_bytes(changes_.properties);
         for (const auto& [id, value] : groups_) {
             total += vector_bytes(value.children) + vector_bytes(value.content);
         }
@@ -579,13 +636,14 @@ private:
         groups_.erase(id);
     }
 
-    // Notes a group whose content or transform changed. Without memory for it,
-    // the change is noted as one of the structure: a delta applies as a whole.
+    // Notes a group whose content, transform or properties changed. Without
+    // memory for it, the change is noted as one of the structure: a delta
+    // applies as a whole.
     void note(std::vector<std::uint64_t>& ids, std::uint64_t id) noexcept {
         if (changes_.structure) {
             return;
         }
-        if (changes_.contents.size() + changes_.transforms.size() >= groups_.size()) {
+        if (changes_.contents.size() + changes_.transforms.size() + changes_.properties.size() >= groups_.size()) {
             note_structure();
             return;
         }
@@ -644,20 +702,26 @@ private:
                 auto& properties = groups_.at(id).properties;
                 const auto before = properties;
                 merge_properties(properties, parsed.record.properties, parsed.record.properties.mask);
-                // A clip or opacity of a group drawn with a layer, before or after.
-                if ((!drawn_without_layer(before) || !drawn_without_layer(properties)) &&
-                    (before.clip_kind != properties.clip_kind || before.clip_rect.x != properties.clip_rect.x ||
-                        before.clip_rect.y != properties.clip_rect.y ||
-                        before.clip_rect.width != properties.clip_rect.width ||
-                        before.clip_rect.height != properties.clip_rect.height ||
-                        before.clip_radius_x != properties.clip_radius_x ||
-                        before.clip_radius_y != properties.clip_radius_y || before.opacity != properties.opacity)) {
-                    note_structure();
+                const bool clip_or_opacity_changed =
+                    !same_clip(before, properties) || before.opacity != properties.opacity;
+                const bool transform_changed = !same_transform(before.transform, properties.transform);
+                if (!clip_or_opacity_changed && !transform_changed) {
+                    ++result.properties_unchanged;
+                    break;
                 }
-                const auto& a = before.transform;
-                const auto& b = properties.transform;
-                if (a.m11 != b.m11 || a.m12 != b.m12 || a.m21 != b.m21 || a.m22 != b.m22 || a.m31 != b.m31 ||
-                    a.m32 != b.m32) {
+                ++result.properties_updated;
+                // A clip or opacity change of a group drawn with a layer (before or
+                // after) marks `structure` so Stage 2 execution updates layer
+                // eligibility cleanly, while preserving the group's content bytes
+                // and content_hash in-place without forcing content replacement.
+                if (clip_or_opacity_changed) {
+                    if (!drawn_without_layer(before) || !drawn_without_layer(properties)) {
+                        note_structure();
+                    } else {
+                        note(changes_.properties, id);
+                    }
+                }
+                if (transform_changed) {
                     note(changes_.transforms, id);
                 }
                 break;
@@ -1037,6 +1101,8 @@ inline std::vector<std::byte> flatten(const tree& groups, std::uint64_t scene_id
 //   against an atlas texture since replaced, is compiled again before it is
 //   drawn (docs/native/retained-groups.md). Color glyphs, painted glyph runs
 //   and RGB glyph runs wait: their atlas and paint bindings are per scene.
+// - Retained hit-test index resources (`PROGPU_NATIVE_SCENE_RESOURCE_HIT_TEST_INDEX`)
+//   carry local-space hit-test metadata without affecting root-pass rendering.
 // - Images, strokes, layers and masks wait for their own steps.
 // A tree with any other content keeps the flattened path of stage 1.
 inline bool compiled_alone(std::span<const std::byte> fragment) noexcept {
@@ -1049,6 +1115,7 @@ inline bool compiled_alone(std::span<const std::byte> fragment) noexcept {
             case PROGPU_NATIVE_SCENE_RESOURCE_PATH_BATCH:
             case PROGPU_NATIVE_SCENE_RESOURCE_BRUSH_TABLE:
             case PROGPU_NATIVE_SCENE_RESOURCE_TEXT_STYLE_TABLE:
+            case PROGPU_NATIVE_SCENE_RESOURCE_HIT_TEST_INDEX:
                 break;
             case PROGPU_NATIVE_SCENE_RESOURCE_GLYPH_RUN:
                 if ((resource.flags & PROGPU_NATIVE_SCENE_COLOR_GLYPH_BITMAPS) != 0U) {

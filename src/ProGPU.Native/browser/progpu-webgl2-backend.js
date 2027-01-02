@@ -2359,18 +2359,34 @@ export class WebGL2GpuDevice {
         return { type: desc?.type || "occlusion", count: desc?.count || 0, destroy() {} };
     }
 
+    get supportsZeroCopyExternalTexture() {
+        return false;
+    }
+
     importExternalTexture(desc) {
         const src = desc?.source;
-        const w = Math.max(1, src?.videoWidth || src?.displayWidth || src?.codedWidth || src?.width || 1);
-        const h = Math.max(1, src?.videoHeight || src?.displayHeight || src?.codedHeight || src?.height || 1);
-        const tex = this.createTexture({
-            size: { width: w, height: h, depthOrArrayLayers: 1 },
-            format: "rgba8unorm",
-            usage: 0x04 | 0x02
-        });
-        if (src) {
-            this._copyExternalImageToTexture({ source: src }, { texture: tex, premultipliedAlpha: false }, { width: w, height: h });
+        if (!src) {
+            throw new TypeError("[ProGPU.WebGL2] importExternalTexture requires a non-null video source.");
         }
+        const w = Math.max(1, src.videoWidth || src.displayWidth || src.codedWidth || src.naturalWidth || src.width || 1);
+        const h = Math.max(1, src.videoHeight || src.displayHeight || src.codedHeight || src.naturalHeight || src.height || 1);
+        const reuse = desc?.reuseTexture;
+        const canReuse = reuse && !reuse.destroyed && reuse.glTex && reuse.width === w && reuse.height === h;
+        const tex = canReuse
+            ? reuse
+            : this.createTexture({
+                size: { width: w, height: h, depthOrArrayLayers: 1 },
+                format: "rgba8unorm",
+                usage: 0x04 | 0x02 | 0x10
+            });
+        tex.colorSpace = desc?.colorSpace || "srgb";
+        tex.isExternalTextureFallback = true;
+        tex.isZeroCopyExternalTexture = false;
+        this._copyExternalImageToTexture(
+            { source: src, flipY: Boolean(desc?.flipY) },
+            { texture: tex, premultipliedAlpha: false },
+            { width: w, height: h }
+        );
         return tex;
     }
 
@@ -3716,4 +3732,110 @@ export class WebGL2GpuDevice {
             rem -= chunk;
         }
     }
+}
+
+export const PGPU_OPCODE_IMPORT_EXTERNAL_VIDEO_FRAME = 75;
+export const PGPU_EXTERNAL_VIDEO_COLOR_SRGB = 0;
+export const PGPU_EXTERNAL_VIDEO_COLOR_DISPLAY_P3 = 1;
+export const PGPU_EXTERNAL_VIDEO_FLAG_FLIP_Y = 1 << 8;
+export const PGPU_EXTERNAL_VIDEO_FLAG_ALLOW_COPY_FALLBACK = 1 << 9;
+export const PGPU_EXTERNAL_VIDEO_FLAG_REQUIRE_ZERO_COPY = 1 << 10;
+
+/**
+ * Shared PGPU opcode 75 (`ImportExternalVideoFrame`) dispatcher usable by both
+ * native WebGPU devices (zero-copy `device.importExternalTexture`) and the
+ * WebGL2 fallback backend (`copyExternalImageToTexture` with texture reuse).
+ */
+export function importExternalVideoFrameOpcode75(
+    device,
+    view,
+    payloadOffset,
+    payloadLength,
+    resources,
+    resourceMetadata,
+    resolveSource
+) {
+    if (!device || !view || payloadLength < 12) {
+        throw new Error("Truncated PGPU opcode 75 ImportExternalVideoFrame payload.");
+    }
+    const frameId = view.getUint32(payloadOffset, true);
+    const externalTextureId = view.getUint32(payloadOffset + 4, true);
+    const colorSpaceFlags = view.getUint32(payloadOffset + 8, true);
+    const fallbackTextureId = payloadLength >= 16 ? view.getUint32(payloadOffset + 12, true) : 0;
+
+    if (frameId === 0 || externalTextureId === 0) {
+        throw new Error("PGPU opcode 75 requires non-zero frameId and externalTextureId.");
+    }
+    const source = typeof resolveSource === "function" ? resolveSource(frameId) : null;
+    if (!source) {
+        throw new Error(`No decoded browser media frame is ready for ${frameId}.`);
+    }
+
+    const colorSpace = (colorSpaceFlags & 0xff) === PGPU_EXTERNAL_VIDEO_COLOR_DISPLAY_P3
+        ? "display-p3"
+        : "srgb";
+    const flipY = (colorSpaceFlags & PGPU_EXTERNAL_VIDEO_FLAG_FLIP_Y) !== 0;
+    const requireZeroCopy = (colorSpaceFlags & PGPU_EXTERNAL_VIDEO_FLAG_REQUIRE_ZERO_COPY) !== 0 &&
+        (colorSpaceFlags & PGPU_EXTERNAL_VIDEO_FLAG_ALLOW_COPY_FALLBACK) === 0;
+
+    const canNativeZeroCopy = !device.isWebGL2 && typeof device.importExternalTexture === "function";
+    if (canNativeZeroCopy) {
+        try {
+            const externalTexture = device.importExternalTexture({ source, colorSpace });
+            resources.set(externalTextureId, externalTexture);
+            resourceMetadata?.set(externalTextureId, {
+                kind: "external-texture",
+                mediaId: frameId,
+                colorSpace,
+                zeroCopy: true
+            });
+            return { ok: true, zeroCopy: true, resource: externalTexture };
+        } catch (err) {
+            if (requireZeroCopy) {
+                throw err;
+            }
+        }
+    } else if (requireZeroCopy) {
+        throw new Error("Zero-copy GPUDevice.importExternalTexture is unavailable on this browser backend.");
+    }
+
+    // Graceful fallback to opcode 74 copyExternalImageToTexture (WebGL2 or unsupported WebGPU import).
+    const width = Math.max(1, source.videoWidth || source.displayWidth || source.codedWidth || source.naturalWidth || source.width || 1);
+    const height = Math.max(1, source.videoHeight || source.displayHeight || source.codedHeight || source.naturalHeight || source.height || 1);
+    const existing = fallbackTextureId !== 0
+        ? resources.get(fallbackTextureId)
+        : resources.get(externalTextureId);
+    const existingMeta = resourceMetadata?.get(externalTextureId);
+    const canReuse = existing &&
+        !existing.destroyed &&
+        existingMeta?.kind === "texture" &&
+        existingMeta.width === width &&
+        existingMeta.height === height;
+
+    let targetTexture = fallbackTextureId !== 0 && existing
+        ? existing
+        : (canReuse
+            ? existing
+            : device.createTexture({
+                size: { width, height, depthOrArrayLayers: 1 },
+                format: "rgba8unorm",
+                usage: 0x04 | 0x02 | 0x10
+            }));
+
+    device.queue.copyExternalImageToTexture(
+        { source, flipY },
+        { texture: targetTexture },
+        { width, height, depthOrArrayLayers: 1 }
+    );
+    resources.set(externalTextureId, targetTexture);
+    resourceMetadata?.set(externalTextureId, {
+        kind: "texture",
+        dimension: "2d",
+        width,
+        height,
+        mediaId: frameId,
+        colorSpace,
+        zeroCopy: false
+    });
+    return { ok: true, zeroCopy: false, resource: targetTexture };
 }
