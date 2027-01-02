@@ -91,6 +91,22 @@ public abstract unsafe class FerroHostHandleBase : IDisposable
     }
 
     /// <summary>
+    /// Atomically detaches the underlying native handle and suppresses finalization so the caller
+    /// can release many handles in one batched <see cref="ReleaseBatch"/> transition.
+    /// Returns <see cref="FerroHostConstants.HandleNull"/> if already disposed or detached.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ulong DetachForBatchRelease()
+    {
+        long raw = Interlocked.Exchange(ref _handle, 0L);
+        if (raw != 0L)
+        {
+            GC.SuppressFinalize(this);
+        }
+        return unchecked((ulong)raw);
+    }
+
+    /// <summary>
     /// Releases a contiguous batch of raw native host handles in a single C-ABI transition
     /// (falling back to individual <c>release_any</c> calls on older native binaries).
     /// </summary>
@@ -144,6 +160,21 @@ public sealed unsafe class FerroEventLoop : FerroHostHandleBase
     /// </summary>
     public FerroEventReader PumpEvents(Span<byte> ringBuffer, uint timeoutMs, out int bytesWritten)
     {
+        FerroHostStatus status = TryPumpEvents(ringBuffer, timeoutMs, out FerroEventReader reader, out bytesWritten);
+        FerroHostLibraryLoader.ThrowIfFailed(status, Api, "event_loop_pump");
+        return reader;
+    }
+
+    /// <summary>
+    /// Non-throwing event ring pump returning the raw <see cref="FerroHostStatus"/> so callers can
+    /// grow pooled buffers on <see cref="FerroHostStatus.BufferTooSmall"/> without exception overhead.
+    /// </summary>
+    public FerroHostStatus TryPumpEvents(
+        Span<byte> ringBuffer,
+        uint timeoutMs,
+        out FerroEventReader reader,
+        out int bytesWritten)
+    {
         ulong h = Handle;
         uint written = 0;
         FerroHostStatus status;
@@ -152,9 +183,16 @@ public sealed unsafe class FerroEventLoop : FerroHostHandleBase
             status = (FerroHostStatus)Api->EventLoopPump(h, timeoutMs, ptr, (uint)ringBuffer.Length, &written);
         }
 
-        FerroHostLibraryLoader.ThrowIfFailed(status, Api, "event_loop_pump");
-        bytesWritten = (int)written;
-        return new FerroEventReader(ringBuffer[..bytesWritten]);
+        if (status == FerroHostStatus.Ok)
+        {
+            bytesWritten = (int)written;
+            reader = new FerroEventReader(ringBuffer[..bytesWritten]);
+            return FerroHostStatus.Ok;
+        }
+
+        bytesWritten = 0;
+        reader = default;
+        return status;
     }
 
     /// <summary>Thread-safe wakeup for a blocked <see cref="PumpEvents"/> call.</summary>
@@ -812,6 +850,71 @@ public sealed unsafe class FerroRenderer : FerroHostHandleBase
         return new FerroBitmap(Api, bitmapHandle);
     }
 
+    /// <summary>Returns <see langword="true"/> when the loaded native library supports in-place RGBA bitmap updates (slot 75).</summary>
+    public bool SupportsBitmapUpdate
+        => FerroHostLibraryLoader.HasSlot(Api, 75) && Api->BitmapUpdateRgba != null;
+
+    /// <summary>
+    /// Updates an existing RGBA8 bitmap handle in-place (full or sub-rectangle) without reallocating
+    /// handles or rebuilding draw lists. Returns <see langword="false"/> if the native library predates slot 75.
+    /// </summary>
+    public bool TryUpdateBitmapRgba(
+        FerroBitmap bitmap,
+        uint x,
+        uint y,
+        uint width,
+        uint height,
+        uint stride,
+        ReadOnlySpan<byte> rgba)
+    {
+        ArgumentNullException.ThrowIfNull(bitmap);
+        if (!SupportsBitmapUpdate)
+        {
+            return false;
+        }
+
+        ulong rendererHandle = Handle;
+        ulong bitmapHandle = bitmap.Handle;
+        fixed (byte* ptr = rgba)
+        {
+            var status = (FerroHostStatus)Api->BitmapUpdateRgba(
+                rendererHandle,
+                bitmapHandle,
+                x,
+                y,
+                width,
+                height,
+                stride,
+                ptr,
+                (uint)rgba.Length);
+            if (status == FerroHostStatus.Unsupported)
+            {
+                return false;
+            }
+            FerroHostLibraryLoader.ThrowIfFailed(status, Api, "bitmap_update_rgba");
+        }
+        return true;
+    }
+
+    /// <summary>Updates an existing RGBA8 bitmap handle in-place (full or sub-rectangle).</summary>
+    public void UpdateBitmapRgba(
+        FerroBitmap bitmap,
+        uint x,
+        uint y,
+        uint width,
+        uint height,
+        uint stride,
+        ReadOnlySpan<byte> rgba)
+    {
+        if (!TryUpdateBitmapRgba(bitmap, x, y, width, height, stride, rgba))
+        {
+            throw new FerroHostException(
+                FerroHostStatus.Unsupported,
+                "bitmap_update_rgba",
+                "Loaded ferroui_host_capi predates bitmap_update_rgba (slot 75).");
+        }
+    }
+
     public FerroBitmap DecodeBitmap(ReadOnlySpan<byte> encodedBytes)
     {
         ulong rendererHandle = Handle;
@@ -1083,6 +1186,38 @@ public sealed unsafe class FerroCompositor : FerroHostHandleBase
         var status = (FerroHostStatus)Api->TargetCreateForRawHandle(Handle, &copy, width, height, scale, &targetHandle);
         FerroHostLibraryLoader.ThrowIfFailed(status, Api, "target_create_for_raw_handle");
         return new FerroRenderTarget(Api, targetHandle);
+    }
+
+    /// <summary>Returns <see langword="true"/> when the loaded native library supports reusable compiled display lists (slot 76).</summary>
+    public bool SupportsDisplayLists
+        => FerroHostLibraryLoader.HasSlot(Api, 76) && Api->DisplayListCreateFromRing != null;
+
+    /// <summary>
+    /// Compiles an <c>'FHS1'</c> 2D draw-command ring into an immutable, GPU-fragment-cached
+    /// <see cref="FerroDisplayList"/> handle (slot 76) reusable across frames and visuals.
+    /// </summary>
+    public FerroDisplayList CreateDisplayListFromRing(ReadOnlySpan<byte> ringBytes)
+    {
+        if (!SupportsDisplayLists)
+        {
+            throw new FerroHostException(
+                FerroHostStatus.Unsupported,
+                "display_list_create_from_ring",
+                "Loaded ferroui_host_capi predates display_list_create_from_ring (slot 76).");
+        }
+
+        ulong compHandle = Handle;
+        ulong dlHandle = 0;
+        fixed (byte* ptr = ringBytes)
+        {
+            var status = (FerroHostStatus)Api->DisplayListCreateFromRing(
+                compHandle,
+                ringBytes.IsEmpty ? null : ptr,
+                (uint)ringBytes.Length,
+                &dlHandle);
+            FerroHostLibraryLoader.ThrowIfFailed(status, Api, "display_list_create_from_ring");
+        }
+        return new FerroDisplayList(Api, dlHandle);
     }
 
     public void SubmitRing(FerroRenderTarget target, ReadOnlySpan<byte> ringBytes)
@@ -1404,6 +1539,14 @@ public sealed unsafe class FerroFont : FerroHostHandleBase
 public sealed unsafe class FerroGlyphRun : FerroHostHandleBase
 {
     internal FerroGlyphRun(FerroHostApi* api, ulong handle) : base(api, handle)
+    {
+    }
+}
+
+/// <summary>High-level wrapper around an immutable compiled native 2D display list handle.</summary>
+public sealed unsafe class FerroDisplayList : FerroHostHandleBase
+{
+    internal FerroDisplayList(FerroHostApi* api, ulong handle) : base(api, handle)
     {
     }
 }

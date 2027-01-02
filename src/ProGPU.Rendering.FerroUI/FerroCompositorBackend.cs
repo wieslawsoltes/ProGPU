@@ -212,7 +212,32 @@ public sealed class FerroCompositorBackend : IProGpuCompositorBackend
     public IProGpuBitmap CreateBitmapRgba(uint width, uint height, uint stride, ReadOnlySpan<byte> rgba)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        return new FerroBitmapAdapter(_renderer.CreateBitmapRgba(width, height, stride, rgba));
+        return new FerroBitmapAdapter(_renderer.CreateBitmapRgba(width, height, stride, rgba), width, height);
+    }
+
+    /// <summary>Returns <see langword="true"/> when the native runtime supports in-place RGBA bitmap updates (v1.4 slot 75).</summary>
+    public bool SupportsBitmapUpdate => _renderer.SupportsBitmapUpdate;
+
+    /// <summary>Returns <see langword="true"/> when the native runtime supports compiled reusable display lists (v1.4 slot 76).</summary>
+    public bool SupportsDisplayLists => _compositor.SupportsDisplayLists;
+
+    /// <summary>Updates an existing RGBA bitmap in-place (full or sub-rect) without reallocating handles.</summary>
+    public bool TryUpdateBitmapRgba(IProGpuBitmap bitmap, uint x, uint y, uint width, uint height, uint stride, ReadOnlySpan<byte> rgba)
+    {
+        ArgumentNullException.ThrowIfNull(bitmap);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (bitmap is not FerroBitmapAdapter ferroBmp)
+        {
+            return false;
+        }
+        return _renderer.TryUpdateBitmapRgba(ferroBmp.NativeBitmap, x, y, width, height, stride, rgba);
+    }
+
+    /// <summary>Compiles an <c>'FHS1'</c> 2D draw-command ring into an immutable GPU-fragment-cached <see cref="FerroDisplayList"/>.</summary>
+    public FerroDisplayList CreateDisplayListFromRing(ReadOnlySpan<byte> ringBytes)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return _compositor.CreateDisplayListFromRing(ringBytes);
     }
 
     public IProGpuBitmap DecodeBitmap(ReadOnlySpan<byte> encodedBytes)

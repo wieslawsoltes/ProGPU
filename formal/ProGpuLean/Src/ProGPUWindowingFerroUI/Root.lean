@@ -77,4 +77,17 @@ theorem ferro_event_mapper_modifier_bit_bijection_and_key_ranges :
     (48 + 9 < 65 ∧ 65 + 25 < 290) := by
   decide
 
+/-- `FerroEventLoopAdapter.cs` (`TryPumpEvents` resize loop): retrying after `BufferTooSmall`
+    clamps doubled capacity to `4 MiB` and resets retry wait timeout to `0` so a pump never
+    double-waits. -/
+def retryPumpCapacity (cur : Nat) : Nat := min 4194304 (cur * 2)
+def retryPumpTimeout (isRetry : Bool) (initialWait : Nat) : Nat := if isRetry then 0 else initialWait
+
+theorem ferro_event_loop_try_pump_retry_zero_wait_bounded (cur initialWait : Nat) :
+    retryPumpCapacity cur ≤ 4194304 ∧
+    retryPumpTimeout true initialWait = 0 ∧
+    retryPumpTimeout false initialWait = initialWait := by
+  unfold retryPumpCapacity retryPumpTimeout
+  exact ⟨Nat.min_le_left _ _, rfl, rfl⟩
+
 end ProGpuLean.Src.ProGPUWindowingFerroUI.Root
