@@ -11,11 +11,13 @@ import ProGpuLean.Core.Models.FileInvariants
 namespace ProGpuLean.Src.ProGPUFerroUIInterop.Root
 open ProGpuLean.Core.Models.FileInvariants
 
-/-- Exact C ABI v1.3 struct sizes (`FerroHostEventRingHeader` 16B, `FerroHostEventRecord` 96B,
+/-- Exact C ABI v1.4 struct sizes (`FerroHostEventRingHeader` 16B, `FerroHostEventRecord` 96B,
     `FerroHostSceneRingHeader` 16B, `FerroHostFrameStats` 32B, `FerroHostHitResult` 24B,
     `FerroHostUiQuad` 120B, `FerroHostInsets` 48B, `FerroHostTextInputOptions` 32B,
-    `FerroHostThemeInfo` 32B), additive vtable growth (`51 < 61 < 64 < 74`), 12 disjoint window flags,
-    all 45 distinct `'FHS1'` opcodes (including `0x5B` DrawPositionedGlyphs and `0x5C` DrawPolyline),
+    `FerroHostThemeInfo` 32B, `FerroHostChildOrder` 8B), additive vtable growth (`51 < 61 < 64 < 74 < 76`),
+    12 disjoint window flags, 12 disjoint visual batch update masks, all 51 distinct `'FHS1'` opcodes
+    (including v1.4 `0x15` VisualUpdateBatch, `0x17` VisualSetChildren, `0x18` VisualSetDisplayList,
+    `0x19` VisualScrollOffset, `0x5D` DrawPathInline, `0x5E` DrawDisplayList),
     and ring magic constants (`'FHE1'`, `'FHS1'`). -/
 theorem ferroui_host_abi_struct_sizes_exact :
     structBytes [4, 4, 4, 4] = 16 ∧
@@ -25,15 +27,18 @@ theorem ferroui_host_abi_struct_sizes_exact :
     structBytes [16, 16, 16, 16, 16, 24, 16] = 120 ∧
     structBytes [16, 16, 16] = 48 ∧
     structBytes [4, 4, 4, 4, 16] = 32 ∧
+    structBytes [4, 4] = 8 ∧
     (51 : Nat) < 61 ∧
     (61 : Nat) < 64 ∧
     (64 : Nat) < 74 ∧
+    (74 : Nat) < 76 ∧
     pairwiseDisjointMasks [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048] = true ∧
     allDistinctNat
       [0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E,
-       0x0F, 0x10, 0x11, 0x12, 0x13, 0x14, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37,
+       0x0F, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x17, 0x18, 0x19,
+       0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37,
        0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47,
-       0x5B, 0x5C, 0x70] = true ∧
+       0x5B, 0x5C, 0x5D, 0x5E, 0x70] = true ∧
     (0x31454846 : Nat) ≠ 0x31534846 := by
   decide
 

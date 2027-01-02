@@ -30,8 +30,10 @@ public sealed unsafe class SceneRingAndEventRingTests
         Assert.Equal(24, sizeof(FerroHostTextMetrics));
         Assert.Equal(8, sizeof(FerroHostGradientStop));
         Assert.Equal(8, sizeof(ProGpuGradientStop));
+        Assert.Equal(8, sizeof(FerroHostChildOrder));
         Assert.Equal(120, sizeof(FerroHostUiQuad));
         Assert.Equal(120, sizeof(ProGpuUiQuad));
+        Assert.Equal(8 + 76 * sizeof(nint), sizeof(FerroHostApi));
     }
 
     [Fact]
@@ -76,13 +78,31 @@ public sealed unsafe class SceneRingAndEventRingTests
         encoder.DrawPositionedGlyphs(0xBEEFUL, 14f, 10f, 24f, ProGpuRgbaColor.White, glyphIds, advances);
         ReadOnlySpan<float> polyPts = [0f, 0f, 20f, 10f, 40f, 0f];
         encoder.DrawPolyline(polyPts, ProGpuRgbaColor.FromRgba(255, 255, 0, 255), 2f, ProGpuLineCap.Round, ProGpuLineJoin.Bevel, closed: true);
+        ReadOnlySpan<ProGpuPathVerb> pathVerbs = [ProGpuPathVerb.MoveTo, ProGpuPathVerb.LineTo, ProGpuPathVerb.LineTo, ProGpuPathVerb.Close];
+        ReadOnlySpan<float> pathCoords = [0f, 0f, 20f, 0f, 10f, 20f];
+        encoder.PushClipPathInline(pathVerbs, pathCoords, ProGpuFillRule.NonZero);
+        encoder.DrawPathInline(pathVerbs, pathCoords, fillRgba8: ProGpuRgbaColor.FromRgba(0, 200, 100, 255), strokeRgba8: ProGpuRgbaColor.White, strokeWidth: 1.5f);
+        encoder.DrawDisplayList(0x1234UL, 5f, 10f, 0.9f);
+        encoder.Pop(1u);
         encoder.PushClipRect(0f, 0f, 50f, 50f);
         encoder.PushTransform(1f, 0f, 0f, 1f, 1f, 2f);
         encoder.PushOpacity(0.5f);
         encoder.PushBlendMode(ProGpuBlendMode.Multiply);
         encoder.Pop(4u);
         encoder.EndDrawList();
+        encoder.UpdateVisualBatch(2u, FerroHostVisualUpdateMask.Bounds | FerroHostVisualUpdateMask.Opacity | FerroHostVisualUpdateMask.Tag,
+            x: 1f, y: 2f, width: 30f, height: 40f, opacity: 0.75f, userTag: 0xABCDUL);
+        ReadOnlySpan<FerroHostChildOrder> children = [new FerroHostChildOrder(2u, 1)];
+        encoder.SetChildren(1u, children);
+        encoder.SetDisplayList(2u, 0x1234UL);
+        encoder.ScrollOffset(2u, 0f, -12f, 0f, 0f, 200f, 100f);
         encoder.CommitAndRender(1.25);
+
+        // Verify AppendRawCommands splicing produces valid aligned FHS1 ring
+        using var sub = new FerroSceneWriter(256);
+        sub.DrawRect(1f, 2f, 3f, 4f, fillRgba8: FerroHostColor.White);
+        sub.DrawText(0f, 12f, "Spliced UTF-8 🚀", 14f, FerroHostColor.Black, family: "Inter");
+        encoder.AppendRawCommands(sub.GetCommandBodySpan(), sub.CommandCount);
 
         ReadOnlySpan<byte> ring = encoder.GetEncodedBytes();
         Assert.Equal(encoder.WrittenBytes, ring.Length);
