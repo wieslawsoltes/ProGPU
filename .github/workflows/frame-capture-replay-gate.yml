@@ -1,0 +1,125 @@
+name: Frame Capture, Profiler & Formal Replay Gate
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/ProGPU.Compute/Shaders/FrameOverdrawAccumulate.wgsl'
+      - 'src/ProGPU.Compute/Shaders/OverdrawColorFilter.wgsl'
+      - 'src/ProGPU.Backend/FrameCaptureArchive.cs'
+      - 'src/ProGPU.Backend/FrameGraphProfiler.cs'
+      - 'src/ProGPU.Backend/IWebGpuApi.cs'
+      - 'src/ProGPU.Backend/WgpuContext.cs'
+      - 'src/ProGPU.Scene/Compositor.FrameProfiler.cs'
+      - 'src/ProGPU.Backend.Native/**'
+      - 'src/ProGPU.Native/include/progpu_native.h'
+      - 'src/ProGPU.Native/src/Backend/progpu_native_frame_profiler.*'
+      - 'src/ProGPU.Native/src/Backend/progpu_native.cpp'
+      - 'src/ProGPU.Native/tests/progpu_native_frame_profiler_tests.cpp'
+      - 'src/ProGPU.Rust/src/native_scene/frame_profiler.rs'
+      - 'src/ProGPU.Rust/src/native_scene/engine/mod.rs'
+      - 'src/ProGPU.Rust/tests/frame_capture_profiler.rs'
+      - 'src/ProGPU.Rust/examples/frame_replay_gate.rs'
+      - 'formal/ProGpuLean/Interconnected/FrameCaptureProfilerReplayGate.lean'
+      - 'eng/progpu-frame-replay-ci-gate.py'
+      - '.github/workflows/frame-capture-replay-gate.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'src/ProGPU.Compute/Shaders/FrameOverdrawAccumulate.wgsl'
+      - 'src/ProGPU.Compute/Shaders/OverdrawColorFilter.wgsl'
+      - 'src/ProGPU.Backend/FrameCaptureArchive.cs'
+      - 'src/ProGPU.Backend/FrameGraphProfiler.cs'
+      - 'src/ProGPU.Backend/IWebGpuApi.cs'
+      - 'src/ProGPU.Backend/WgpuContext.cs'
+      - 'src/ProGPU.Scene/Compositor.FrameProfiler.cs'
+      - 'src/ProGPU.Backend.Native/**'
+      - 'src/ProGPU.Native/include/progpu_native.h'
+      - 'src/ProGPU.Native/src/Backend/progpu_native_frame_profiler.*'
+      - 'src/ProGPU.Native/src/Backend/progpu_native.cpp'
+      - 'src/ProGPU.Native/tests/progpu_native_frame_profiler_tests.cpp'
+      - 'src/ProGPU.Rust/src/native_scene/frame_profiler.rs'
+      - 'src/ProGPU.Rust/src/native_scene/engine/mod.rs'
+      - 'src/ProGPU.Rust/tests/frame_capture_profiler.rs'
+      - 'src/ProGPU.Rust/examples/frame_replay_gate.rs'
+      - 'formal/ProGpuLean/Interconnected/FrameCaptureProfilerReplayGate.lean'
+      - 'eng/progpu-frame-replay-ci-gate.py'
+      - '.github/workflows/frame-capture-replay-gate.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: frame-replay-gate-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  frame-capture-formal-replay-gate:
+    name: Three-Way PGFC Parity & Lean 4 Replay Gate (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+
+      - name: Install .NET 10 SDK
+        uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+
+      - name: Install Rust MSRV (1.90.0)
+        run: rustup toolchain install 1.90.0 --profile minimal && rustup override set 1.90.0
+
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        with:
+          key: frame-replay-gate
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: true
+
+      - name: Build ProGpuLean with Lean 4
+        uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1.7.1
+        with:
+          lake-package-directory: formal
+          build-args: '--wfail'
+          use-github-cache: ${{ github.event_name != 'pull_request' }}
+          use-mathlib-cache: 'false'
+
+      - name: Prepare framework sources
+        run: python3 eng/progpu-prepare-framework-sources.py
+
+      - name: Generate audited Lean 4 laws-manifest
+        run: |
+          cd formal
+          lake env lean --run Audit.lean write
+
+      - name: Validate canonical WGSL shaders (Naga + C#)
+        run: |
+          cargo test --locked --test shader_validation -- --nocapture
+          dotnet test src/ProGPU.Tests/ProGPU.Tests.csproj -c Release --filter "FullyQualifiedName~ShaderResourceTests|FullyQualifiedName~ShaderIdentifierCompatibilityTests"
+
+      - name: Run Rust frame profiler & Lean Oracle differential tests
+        env:
+          PROGPU_REQUIRE_LEAN_ORACLE: '1'
+        run: |
+          cargo test --locked --test frame_capture_profiler -- --nocapture
+          cargo test --locked --no-default-features --test frame_capture_profiler -- --nocapture
+          cargo test --locked --features gpu --lib lean_oracle_frame_capture_profiler_parity -- --nocapture
+
+      - name: Verify native C# contracts & memory inventory source guard
+        run: ./eng/progpu-verify-native-contract.sh
+
+      - name: Run mathematically grounded three-way PGFC replay CI gate
+        run: |
+          python3 eng/progpu-frame-replay-ci-gate.py \
+            --require-lean \
+            --trace-out frame-replay-trace.json \
+            --summary-out "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Chrome Trace artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: progpu-frame-replay-chrome-trace
+          path: frame-replay-trace.json
+          retention-days: 14

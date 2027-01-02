@@ -145,6 +145,8 @@ inline void collect_engine_memory(
     B(semantic_layer_vertex_buffer);
     B(semantic_effect_uniform_buffer);
     B(semantic_advanced_blend_uniform_buffer);
+    B(frame_capture_timestamp_resolve_buffer);
+    B(frame_capture_timestamp_readback_buffer);
     T(analytic_sentinel_texture);
     T(path_atlas_texture);
     T(glyph_atlas_texture);

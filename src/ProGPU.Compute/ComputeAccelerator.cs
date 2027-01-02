@@ -24,6 +24,7 @@ public unsafe class ComputeAccelerator : IDisposable
     private ComputePipeline* _colorTablePipeline;
     private ComputePipeline* _nonlinearColorFilterPipeline;
     private ComputePipeline* _overdrawColorFilterPipeline;
+    private ComputePipeline* _frameOverdrawAccumulatePipeline;
     private ComputePipeline* _arithmeticCompositePipeline;
     private ComputePipeline* _displacementMapPipeline;
     private ComputePipeline* _magnifierPipeline;
@@ -342,6 +343,77 @@ public unsafe class ComputeAccelerator : IDisposable
             Color4 = colors[4];
             Color5 = colors[5];
         }
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 32)]
+    public struct FrameOverdrawBox
+    {
+        [FieldOffset(0)] public uint MinX;
+        [FieldOffset(4)] public uint MinY;
+        [FieldOffset(8)] public uint MaxX;
+        [FieldOffset(12)] public uint MaxY;
+        [FieldOffset(16)] public uint Weight;
+        [FieldOffset(20)] public uint PassIndex;
+        [FieldOffset(24)] public uint Flags;
+        [FieldOffset(28)] public uint Reserved;
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 112)]
+    public struct FrameOverdrawParams
+    {
+        [FieldOffset(0)] public uint TargetWidth;
+        [FieldOffset(4)] public uint TargetHeight;
+        [FieldOffset(8)] public uint BoxCount;
+        [FieldOffset(12)] public uint ColorizeMode;
+        [FieldOffset(16)] public Vector4 Color0;
+        [FieldOffset(32)] public Vector4 Color1;
+        [FieldOffset(48)] public Vector4 Color2;
+        [FieldOffset(64)] public Vector4 Color3;
+        [FieldOffset(80)] public Vector4 Color4;
+        [FieldOffset(96)] public Vector4 Color5;
+
+        public FrameOverdrawParams(
+            uint width,
+            uint height,
+            uint boxCount,
+            bool colorize,
+            ReadOnlySpan<Vector4> colors)
+        {
+            if (colors.Length != 6)
+            {
+                throw new ArgumentException(
+                    "Frame overdraw heatmaps require exactly six palette colors.",
+                    nameof(colors));
+            }
+
+            TargetWidth = width;
+            TargetHeight = height;
+            BoxCount = boxCount;
+            ColorizeMode = colorize ? 1u : 0u;
+            Color0 = colors[0];
+            Color1 = colors[1];
+            Color2 = colors[2];
+            Color3 = colors[3];
+            Color4 = colors[4];
+            Color5 = colors[5];
+        }
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 48)]
+    public struct FrameOverdrawSummary
+    {
+        [FieldOffset(0)] public uint CoveredPixels;
+        [FieldOffset(4)] public uint TotalOverdraw;
+        [FieldOffset(8)] public uint MaxOverdraw;
+        [FieldOffset(12)] public uint Reserved;
+        [FieldOffset(16)] public uint Bucket0;
+        [FieldOffset(20)] public uint Bucket1;
+        [FieldOffset(24)] public uint Bucket2;
+        [FieldOffset(28)] public uint Bucket3;
+        [FieldOffset(32)] public uint Bucket4;
+        [FieldOffset(36)] public uint Bucket5;
+        [FieldOffset(40)] public uint Bucket6Plus;
+        [FieldOffset(44)] public uint TailPad;
     }
 
     [StructLayout(LayoutKind.Explicit, Size = 32)]
@@ -1729,6 +1801,163 @@ public unsafe class ComputeAccelerator : IDisposable
             "OverdrawColorFilter",
             shader);
         return _overdrawColorFilterPipeline;
+    }
+
+    public void AccumulateFrameOverdraw(
+        GpuTexture destination,
+        ReadOnlySpan<FrameOverdrawBox> boxes,
+        bool colorize,
+        ReadOnlySpan<Vector4> paletteColors,
+        GpuBuffer? summaryStorageBuffer = null)
+    {
+        if (_isDisposed) throw new ObjectDisposedException(nameof(ComputeAccelerator));
+        if (destination == null) throw new ArgumentNullException(nameof(destination));
+
+        var width = destination.Width;
+        var height = destination.Height;
+        if (width == 0 || height == 0)
+        {
+            return;
+        }
+
+        var pipeline = GetOrCreateFrameOverdrawAccumulatePipeline();
+        using var paramsBuffer = new GpuBuffer(
+            _context,
+            (uint)Marshal.SizeOf<FrameOverdrawParams>(),
+            BufferUsage.Uniform | BufferUsage.CopyDst,
+            "Frame Overdraw Accumulate Params");
+        paramsBuffer.WriteSingle(new FrameOverdrawParams(
+            width,
+            height,
+            (uint)boxes.Length,
+            colorize,
+            paletteColors));
+
+        var boxByteSize = (uint)Math.Max(Marshal.SizeOf<FrameOverdrawBox>(), boxes.Length * Marshal.SizeOf<FrameOverdrawBox>());
+        using var boxBuffer = new GpuBuffer(
+            _context,
+            boxByteSize,
+            BufferUsage.Storage | BufferUsage.CopyDst,
+            "Frame Overdraw Draw Boxes");
+        if (boxes.Length > 0)
+        {
+            boxBuffer.Write(boxes);
+        }
+        else
+        {
+            boxBuffer.WriteSingle(default(FrameOverdrawBox));
+        }
+
+        GpuBuffer? ownedSummary = null;
+        var statsBuffer = summaryStorageBuffer;
+        if (statsBuffer == null)
+        {
+            ownedSummary = new GpuBuffer(
+                _context,
+                (uint)Marshal.SizeOf<FrameOverdrawSummary>(),
+                BufferUsage.Storage | BufferUsage.CopyDst | BufferUsage.CopySrc,
+                "Frame Overdraw Summary");
+            statsBuffer = ownedSummary;
+        }
+
+        try
+        {
+            statsBuffer.WriteSingle(default(FrameOverdrawSummary));
+
+            var encoderDescriptor = new CommandEncoderDescriptor
+            {
+                Label = (byte*)SilkMarshal.StringToPtr("Compute Frame Overdraw Accumulate Encoder")
+            };
+            var encoder = _context.Api.DeviceCreateCommandEncoder(_context.Device, &encoderDescriptor);
+            SilkMarshal.Free((nint)encoderDescriptor.Label);
+            var layout = _context.Api.ComputePipelineGetBindGroupLayout(pipeline, 0);
+
+            var entries = stackalloc BindGroupEntry[4];
+            entries[0] = new BindGroupEntry
+            {
+                Binding = 0,
+                Buffer = paramsBuffer.BufferPtr,
+                Offset = 0,
+                Size = paramsBuffer.Size
+            };
+            entries[1] = new BindGroupEntry
+            {
+                Binding = 1,
+                Buffer = boxBuffer.BufferPtr,
+                Offset = 0,
+                Size = boxBuffer.Size
+            };
+            entries[2] = new BindGroupEntry
+            {
+                Binding = 2,
+                TextureView = destination.ViewPtr
+            };
+            entries[3] = new BindGroupEntry
+            {
+                Binding = 3,
+                Buffer = statsBuffer.BufferPtr,
+                Offset = 0,
+                Size = statsBuffer.Size
+            };
+            var bindGroupDescriptor = new BindGroupDescriptor
+            {
+                Layout = layout,
+                EntryCount = 4,
+                Entries = entries
+            };
+            var bindGroup = _context.Api.DeviceCreateBindGroup(_context.Device, &bindGroupDescriptor);
+
+            var passLabel = SilkMarshal.StringToPtr("ProGPU::OverdrawHeatmap");
+            var passDescriptor = new ComputePassDescriptor
+            {
+                Label = (byte*)passLabel
+            };
+            var pass = _context.Api.CommandEncoderBeginComputePass(encoder, &passDescriptor);
+            SilkMarshal.Free(passLabel);
+            _context.Api.ComputePassEncoderSetPipeline(pass, pipeline);
+            _context.Api.ComputePassEncoderSetBindGroup(pass, 0, bindGroup, 0, null);
+            _context.Api.ComputePassEncoderDispatchWorkgroups(
+                pass,
+                (width + 15u) / 16u,
+                (height + 15u) / 16u,
+                1u);
+            _context.Api.ComputePassEncoderEnd(pass);
+            _context.Api.ComputePassEncoderRelease(pass);
+
+            var commandDescriptor = new CommandBufferDescriptor
+            {
+                Label = (byte*)SilkMarshal.StringToPtr("Compute Frame Overdraw Accumulate Buffer")
+            };
+            var commandBuffer = _context.Api.CommandEncoderFinish(encoder, &commandDescriptor);
+            SilkMarshal.Free((nint)commandDescriptor.Label);
+            _context.Submit(1, &commandBuffer);
+
+            _context.Api.CommandBufferRelease(commandBuffer);
+            _context.Api.CommandEncoderRelease(encoder);
+            _context.Api.BindGroupRelease(bindGroup);
+            _context.Api.BindGroupLayoutRelease(layout);
+        }
+        finally
+        {
+            ownedSummary?.Dispose();
+        }
+    }
+
+    private ComputePipeline* GetOrCreateFrameOverdrawAccumulatePipeline()
+    {
+        if (_frameOverdrawAccumulatePipeline != null)
+        {
+            return _frameOverdrawAccumulatePipeline;
+        }
+
+        var shader = _cache.GetOrCreateShader(
+            "FrameOverdrawAccumulate",
+            ComputeShaders.FrameOverdrawAccumulate,
+            "FrameOverdrawAccumulateShader");
+        _frameOverdrawAccumulatePipeline = _cache.GetOrCreateComputePipeline(
+            "FrameOverdrawAccumulate",
+            shader);
+        return _frameOverdrawAccumulatePipeline;
     }
 
     private BindGroup* GetOrCreatePassBinding(

@@ -971,3 +971,25 @@ pub const CAPABILITY_NV12_P010_VIDEO_IMPORT: u64 = 1u64 << 63;
 pub const SCENE_IMAGE_NV12: u32 = 1u32 << 9;
 /// Scene image flag selecting dual-plane 10-bit HDR10 4:2:0 P010 video sampling.
 pub const SCENE_IMAGE_P010: u32 = 1u32 << 10;
+/// Magic word (`"PGFC"`) for canonical ProGPU Frame Capture v1 archives.
+pub const FRAME_CAPTURE_MAGIC: u32 = 0x4346_4750;
+/// Version for canonical ProGPU Frame Capture v1 archives.
+pub const FRAME_CAPTURE_VERSION: u32 = 1;
+/// Frame capture flag indicating resolved WebGPU hardware timestamps.
+pub const FRAME_CAPTURE_FLAG_HAS_TIMESTAMPS: u32 = 1u32 << 0;
+/// Frame capture flag indicating an attached per-pixel overdraw heatmap grid.
+pub const FRAME_CAPTURE_FLAG_HAS_OVERDRAW: u32 = 1u32 << 1;
+/// Frame capture flag indicating an attached immutable batched command stream.
+pub const FRAME_CAPTURE_FLAG_HAS_COMMAND_STREAM: u32 = 1u32 << 2;
+/// Frame capture flag indicating a framebuffer pixel hash in the trailer.
+pub const FRAME_CAPTURE_FLAG_HAS_FRAMEBUFFER_HASH: u32 = 1u32 << 3;
+/// Frame capture flag indicating Lean 4 text and geometry proof attestation digests.
+pub const FRAME_CAPTURE_FLAG_HAS_FORMAL_ATTESTATION: u32 = 1u32 << 4;
+/// Frame capture option bit enabling deterministic per-frame PGFC capture.
+pub const FRAME_CAPTURE_OPT_ENABLE: u32 = 1u32 << 0;
+/// Frame capture option bit enabling WebGPU timestamp query instrumentation.
+pub const FRAME_CAPTURE_OPT_TIMESTAMPS: u32 = 1u32 << 1;
+/// Frame capture option bit enabling overdraw heatmap accumulation.
+pub const FRAME_CAPTURE_OPT_OVERDRAW: u32 = 1u32 << 2;
+/// Frame capture option bit requiring Lean 4 formal proof attestation on replay.
+pub const FRAME_CAPTURE_OPT_REQUIRE_FORMAL: u32 = 1u32 << 3;

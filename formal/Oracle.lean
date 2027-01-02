@@ -410,6 +410,26 @@ private def handleLine (line : String) : String :=
     let tag := ProGpuLean.Src.ProGPUBackend.Root.softwareTelemetryTag ty kind
     let ok := ProGpuLean.Src.ProGPUBackend.Root.isHardwareQualificationAdmissible ty tag
     if ok then "1" else "0"
+  | ["pgfc_total_bytes", passesS, labelsS, streamS, odS] =>
+    toString (ProGpuLean.Interconnected.FrameCaptureProfilerReplayGate.pgfcArchiveTotalBytes
+      (passesS.toNat?.getD 0) (labelsS.toNat?.getD 0) (streamS.toNat?.getD 0) (odS.toNat?.getD 0))
+  | ["timestamp_pair", pS, maxS] =>
+    match ProGpuLean.Interconnected.FrameCaptureProfilerReplayGate.allocateTimestampPair
+      (pS.toNat?.getD 0) (maxS.toNat?.getD 0) with
+    | some (b, e) => s!"{b} {e}"
+    | none => "none"
+  | ["timestamp_dur_ns", bS, eS, pNumS, pDenS] =>
+    toString (ProGpuLean.Interconnected.FrameCaptureProfilerReplayGate.timestampDurationNs
+      (bS.toNat?.getD 0) (eS.toNat?.getD 0) (pNumS.toNat?.getD 1) (pDenS.toNat?.getD 1))
+  | ["overdraw_accum", accS, wS] =>
+    let d := ProGpuLean.Interconnected.FrameCaptureProfilerReplayGate.accumulateOverdrawPixel
+      (accS.toNat?.getD 0) (wS.toNat?.getD 0)
+    match overdrawBucket d with
+    | some idx => s!"{d} {idx}"
+    | none => s!"{d} none"
+  | ["budget_util_bps", ownedS, maxGpuS] =>
+    toString (ProGpuLean.Interconnected.FrameCaptureProfilerReplayGate.utilizationBps
+      (ownedS.toNat?.getD 0) (maxGpuS.toNat?.getD 0))
   | _ => s!"ERR unknown_command:{line.trimAscii.toString}"
 
 def main : IO Unit := do

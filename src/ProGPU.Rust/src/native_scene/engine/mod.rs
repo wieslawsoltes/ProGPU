@@ -76,6 +76,7 @@ use crate::{
     native_scene::{
         NativeGlyphOutlineRegistry,
         execution::validate_engine_flags,
+        frame_profiler,
         wire::{self, constants::*},
     },
 };
@@ -547,6 +548,18 @@ pub struct NativeEngine {
     last_layer_metrics: wire::LayerMetrics,
     last_scene_metrics: wire::Metrics,
     last_frame_metrics: wire::FrameMetrics,
+
+    // Deterministic frame capture, WebGPU timestamp profiler & overdraw heatmap state
+    timestamp_profiler: frame_profiler::GpuTimestampProfiler,
+    overdraw_pipeline: Option<frame_profiler::GpuOverdrawHeatmapPipeline>,
+    frame_capture_enabled: bool,
+    frame_capture_budget: frame_profiler::FrameMemoryBudgetPolicy,
+    frame_capture_text_proof_digest: u64,
+    frame_capture_geometry_proof_digest: u64,
+    frame_capture_peak_gpu_bytes: u64,
+    frame_capture_passes: Vec<frame_profiler::FramePassRecord>,
+    last_captured_stream: Vec<u8>,
+    last_frame_capture: Option<frame_profiler::FrameGraphCapture>,
 }
 
 impl NativeEngine {
@@ -762,6 +775,16 @@ impl NativeEngine {
             last_layer_metrics: wire::LayerMetrics::default(),
             last_scene_metrics: wire::Metrics::default(),
             last_frame_metrics: wire::FrameMetrics::default(),
+            timestamp_profiler: frame_profiler::GpuTimestampProfiler::new(device, 256),
+            overdraw_pipeline: None,
+            frame_capture_enabled: false,
+            frame_capture_budget: frame_profiler::FrameMemoryBudgetPolicy::default(),
+            frame_capture_text_proof_digest: 0,
+            frame_capture_geometry_proof_digest: 0,
+            frame_capture_peak_gpu_bytes: 0,
+            frame_capture_passes: Vec::new(),
+            last_captured_stream: Vec::new(),
+            last_frame_capture: None,
         })
     }
 
@@ -855,6 +878,459 @@ impl NativeEngine {
     /// Clears any queued present copy (e.g. if rendering fails before submission).
     pub fn clear_present_copy(&mut self) {
         self.pending_present_copy = None;
+    }
+
+    /// Enables or disables deterministic `PGFC` v1 frame capture, WebGPU timestamp queries,
+    /// overdraw heatmap capture, and memory budget enforcement on subsequent frames.
+    pub fn set_frame_capture_enabled(
+        &mut self,
+        enabled: bool,
+        budget: frame_profiler::FrameMemoryBudgetPolicy,
+    ) -> Result<(), frame_profiler::FrameCaptureError> {
+        if !budget.is_valid() {
+            return Err(frame_profiler::FrameCaptureError::InvalidBudgetPolicy);
+        }
+        self.frame_capture_enabled = enabled;
+        self.frame_capture_budget = budget;
+        if !enabled {
+            self.frame_capture_passes.clear();
+            self.last_captured_stream.clear();
+        }
+        Ok(())
+    }
+
+    /// Sets the verified Lean 4 text-stack and geometry-stack proof digests stamped into
+    /// subsequent `PGFC` v1 frame capture trailers for mathematically grounded CI gating.
+    pub fn set_formal_proof_digests(&mut self, text_proof_digest: u64, geometry_proof_digest: u64) {
+        self.frame_capture_text_proof_digest = text_proof_digest;
+        self.frame_capture_geometry_proof_digest = geometry_proof_digest;
+    }
+
+    /// Returns `true` when the engine's `wgpu::Device` supports WebGPU `TIMESTAMP_QUERY`.
+    #[must_use]
+    pub fn supports_timestamp_queries(&self) -> bool {
+        self.timestamp_profiler.is_supported()
+    }
+
+    /// Returns the most recently finalized `PGFC` v1 [`frame_profiler::FrameGraphCapture`], if any.
+    #[must_use]
+    pub fn last_frame_capture(&self) -> Option<&frame_profiler::FrameGraphCapture> {
+        self.last_frame_capture.as_ref()
+    }
+
+    /// Serializes the most recently captured frame into a canonical `PGFC` v1 binary archive.
+    pub fn export_last_frame_capture_pgfc(
+        &self,
+    ) -> Result<Vec<u8>, frame_profiler::FrameCaptureError> {
+        let Some(capture) = self.last_frame_capture.as_ref() else {
+            return Err(frame_profiler::FrameCaptureError::Truncated);
+        };
+        frame_profiler::encode_pgfc(capture)
+    }
+
+    /// Extracts physical-pixel draw bounding boxes from the last compiled frame for overdraw
+    /// heatmap accumulation (`FrameOverdrawAccumulate.wgsl` and CPU reference).
+    #[must_use]
+    pub fn collect_last_frame_overdraw_boxes(
+        &self,
+        width: u32,
+        height: u32,
+        dpi_scale: f32,
+    ) -> Vec<frame_profiler::FrameOverdrawBox> {
+        let mut boxes = Vec::new();
+        let scale = if dpi_scale.is_finite() && dpi_scale > 0.0 {
+            dpi_scale
+        } else {
+            1.0
+        };
+        let push_rect = |out: &mut Vec<frame_profiler::FrameOverdrawBox>,
+                         x0: f32,
+                         y0: f32,
+                         x1: f32,
+                         y1: f32| {
+            if !x0.is_finite() || !y0.is_finite() || !x1.is_finite() || !y1.is_finite() {
+                return;
+            }
+            let min_x = x0.floor().clamp(0.0, width as f32) as u32;
+            let min_y = y0.floor().clamp(0.0, height as f32) as u32;
+            let max_x = x1.ceil().clamp(0.0, width as f32) as u32;
+            let max_y = y1.ceil().clamp(0.0, height as f32) as u32;
+            if max_x > min_x && max_y > min_y {
+                out.push(frame_profiler::FrameOverdrawBox {
+                    min_x,
+                    min_y,
+                    max_x,
+                    max_y,
+                    weight: 1,
+                    pass_index: 0,
+                    flags: 1,
+                    reserved: 0,
+                });
+            }
+        };
+
+        for b in &self.scratch.batched_solid_boxes {
+            let cx = b.center_half[0] * scale;
+            let cy = b.center_half[1] * scale;
+            let hx = b.center_half[2].abs() * scale;
+            let hy = b.center_half[3].abs() * scale;
+            push_rect(&mut boxes, cx - hx, cy - hy, cx + hx, cy + hy);
+        }
+        for s in &self.scratch.batched_strokes {
+            let hw = (s.half_width.abs() + 1.0) * scale;
+            let x0 = s.endpoints[0].min(s.endpoints[2]) * scale - hw;
+            let y0 = s.endpoints[1].min(s.endpoints[3]) * scale - hw;
+            let x1 = s.endpoints[0].max(s.endpoints[2]) * scale + hw;
+            let y1 = s.endpoints[1].max(s.endpoints[3]) * scale + hw;
+            push_rect(&mut boxes, x0, y0, x1, y1);
+        }
+        for g in &self.scratch.batched_upright_glyphs {
+            let w = (g.atlas_wh & 0xFFFF) as f32;
+            let h = ((g.atlas_wh >> 16) & 0xFFFF) as f32;
+            let x0 = g.pos_xy[0] * scale;
+            let y0 = g.pos_xy[1] * scale;
+            push_rect(&mut boxes, x0, y0, x0 + w, y0 + h);
+        }
+        for g in &self.scratch.batched_clip_glyphs {
+            let x0 = (g.snapped_logical_position[0] + g.bear_size[0]) * scale;
+            let y0 = (g.snapped_logical_position[1] + g.bear_size[1]) * scale;
+            let w = g.bear_size[2].abs() * scale;
+            let h = g.bear_size[3].abs() * scale;
+            push_rect(&mut boxes, x0, y0, x0 + w, y0 + h);
+        }
+        for draw in &self.scratch.encoded_draws {
+            if let EncodedDraw::AnalyticGeneral { scissor, .. }
+            | EncodedDraw::Path { scissor, .. }
+            | EncodedDraw::Image { scissor, .. } = draw
+            {
+                let x0 = scissor.x.min(width);
+                let y0 = scissor.y.min(height);
+                let x1 = scissor.x.saturating_add(scissor.width).min(width);
+                let y1 = scissor.y.saturating_add(scissor.height).min(height);
+                if x1 > x0 && y1 > y0 {
+                    boxes.push(frame_profiler::FrameOverdrawBox {
+                        min_x: x0,
+                        min_y: y0,
+                        max_x: x1,
+                        max_y: y1,
+                        weight: 1,
+                        pass_index: 0,
+                        flags: 1,
+                        reserved: 0,
+                    });
+                }
+            }
+        }
+        boxes
+    }
+
+    /// Dispatches the canonical `FrameOverdrawAccumulate.wgsl` compute shader on the GPU,
+    /// writes the overdraw heatmap to `target_view`, and returns the atomic GPU summary.
+    pub fn render_overdraw_heatmap_gpu(
+        &mut self,
+        width: u32,
+        height: u32,
+        boxes: &[frame_profiler::FrameOverdrawBox],
+        target_view: &wgpu::TextureView,
+        colorize: bool,
+    ) -> frame_profiler::FrameOverdrawSummaryRaw {
+        if width == 0 || height == 0 {
+            return frame_profiler::FrameOverdrawSummaryRaw::default();
+        }
+        let pipeline = self
+            .overdraw_pipeline
+            .get_or_insert_with(|| frame_profiler::GpuOverdrawHeatmapPipeline::new(&self.device));
+        let summary_size = size_of::<frame_profiler::FrameOverdrawSummaryRaw>() as u64;
+        let summary_buf = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ProGPU FrameOverdraw Summary"),
+            size: summary_size,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_SRC
+                | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let readback_buf = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ProGPU FrameOverdraw Summary Readback"),
+            size: summary_size,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("ProGPU Overdraw Heatmap Encoder"),
+            });
+        pipeline.encode(
+            &self.device,
+            &mut encoder,
+            target_view,
+            width,
+            height,
+            boxes,
+            colorize,
+            None,
+            &summary_buf,
+            None,
+        );
+        encoder.copy_buffer_to_buffer(&summary_buf, 0, &readback_buf, 0, summary_size);
+        self.queue.submit([encoder.finish()]);
+
+        let slice = readback_buf.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |res| {
+            let _ = tx.send(res);
+        });
+        let _ = self.device.poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: None,
+        });
+        if matches!(rx.recv(), Ok(Ok(())))
+            && let Ok(mapped) = slice.get_mapped_range()
+        {
+            let raw: frame_profiler::FrameOverdrawSummaryRaw = *bytemuck::from_bytes(&mapped);
+            drop(mapped);
+            readback_buf.unmap();
+            raw
+        } else {
+            frame_profiler::FrameOverdrawSummaryRaw::default()
+        }
+    }
+
+    /// Replays a serialized `PGFC` v1 archive directly through this `NativeEngine` and verifies
+    /// command-stream determinism, pass-graph topology, overdraw, memory budgets, and Lean 4
+    /// formal-proof attestations.
+    pub fn replay_frame_capture_pgfc(
+        &mut self,
+        archive: &[u8],
+        target_view: &wgpu::TextureView,
+        target_texture: Option<&wgpu::Texture>,
+        budget: frame_profiler::FrameMemoryBudgetPolicy,
+        require_formal_attestation: bool,
+    ) -> Result<frame_profiler::FrameReplayVerificationReport, Error> {
+        let baseline = frame_profiler::decode_pgfc(archive).map_err(|_| Error::InvalidInput)?;
+        if baseline.command_stream.is_empty() {
+            return Err(Error::InvalidInput);
+        }
+        let prev_enabled = self.frame_capture_enabled;
+        let prev_budget = self.frame_capture_budget;
+        self.frame_capture_enabled = true;
+        self.frame_capture_budget = budget;
+
+        let frame = NativeEngineFrame {
+            width: baseline.viewport_width.max(1),
+            height: baseline.viewport_height.max(1),
+            dpi_scale: if baseline.dpi_scale.is_finite() && baseline.dpi_scale > 0.0 {
+                baseline.dpi_scale
+            } else {
+                1.0
+            },
+            clear_color: [0.0, 0.0, 0.0, 0.0],
+            preserve_target: false,
+            damage_rect: None,
+            band_preculled: false,
+        };
+        let render_res = self.render_scene_borrowed(
+            &frame,
+            &baseline.command_stream,
+            target_view,
+            target_texture,
+        );
+        self.frame_capture_enabled = prev_enabled;
+        self.frame_capture_budget = prev_budget;
+        render_res?;
+
+        let replay = self
+            .last_frame_capture
+            .as_ref()
+            .ok_or(Error::InvalidInput)?;
+        Ok(frame_profiler::verify_deterministic_replay(
+            &baseline,
+            replay,
+            budget,
+            require_formal_attestation,
+        ))
+    }
+
+    fn owned_gpu_memory_snapshot(&self) -> (u64, u64, u32, u32) {
+        let grow_bufs: [&GrowBuffer; 17] = [
+            &self.mask_uniform_buf,
+            &self.brush_buf,
+            &self.stop_buf,
+            &self.style_buf,
+            &self.inline_clip_buf,
+            &self.solid_box_buf,
+            &self.stroke_buf,
+            &self.monotone_area_buf,
+            &self.upright_glyph_buf,
+            &self.clip_glyph_buf,
+            &self.vector_vertex_buf,
+            &self.vector_index_buf,
+            &self.path_vertex_buf,
+            &self.path_index_buf,
+            &self.image_vertex_buf,
+            &self.image_index_buf,
+            &self.layer_vertex_buf,
+        ];
+        let mut buf_bytes = (size_of::<GpuUniforms>() as u64) + 24;
+        let mut buf_count = 2u32;
+        for gb in grow_bufs {
+            let cap = gb.capacity();
+            if cap > 0 {
+                buf_bytes = buf_bytes.saturating_add(cap);
+                buf_count = buf_count.saturating_add(1);
+            }
+        }
+        let stage_cap = self.layer_uniform_staging_buf.capacity();
+        if stage_cap > 0 {
+            buf_bytes = buf_bytes.saturating_add(stage_cap);
+            buf_count = buf_count.saturating_add(1);
+        }
+
+        let mut tex_bytes = 4u64; // 1x1 sentinel RGBA8
+        let mut tex_count = 1u32;
+        let mut add_slot = |slot: &LayerSlot| {
+            let bytes = u64::from(slot.tex_width) * u64::from(slot.tex_height) * 4;
+            tex_bytes = tex_bytes.saturating_add(bytes);
+            tex_count = tex_count.saturating_add(1);
+            buf_bytes = buf_bytes.saturating_add(size_of::<GpuUniforms>() as u64);
+            buf_count = buf_count.saturating_add(1);
+        };
+        for slot in &self.layer_slots {
+            add_slot(slot);
+        }
+        for slot in &self.group_page_slots {
+            add_slot(slot);
+        }
+        if let Some(slot) = self.mask_slot.as_ref() {
+            add_slot(slot);
+        }
+        if let Some(slot) = self.root_dest_slot.as_ref() {
+            add_slot(slot);
+        }
+        if let Some(slot) = self.dest_snapshot_slot.as_ref() {
+            add_slot(slot);
+        }
+        (buf_bytes, tex_bytes, buf_count, tex_count)
+    }
+
+    fn finalize_frame_capture(
+        &mut self,
+        frame: &NativeEngineFrame,
+        frame_index: u64,
+        has_timestamps: bool,
+    ) {
+        let boxes =
+            self.collect_last_frame_overdraw_boxes(frame.width, frame.height, frame.dpi_scale);
+        let (od_w, od_h, od_grid) = if !boxes.is_empty()
+            && u64::from(frame.width) * u64::from(frame.height)
+                <= u64::from(frame_profiler::PGFC_MAX_OVERDRAW_PIXELS)
+        {
+            match frame_profiler::rasterize_overdraw_grid(frame.width, frame.height, &boxes) {
+                Ok(g) => (frame.width, frame.height, g),
+                Err(_) => (0, 0, Vec::new()),
+            }
+        } else {
+            (0, 0, Vec::new())
+        };
+        let od_stats = frame_profiler::summarize_overdraw_grid(od_w, od_h, &od_grid);
+        let (buf_bytes, tex_bytes, buf_count, tex_count) = self.owned_gpu_memory_snapshot();
+        let total_owned = buf_bytes.saturating_add(tex_bytes);
+        self.frame_capture_peak_gpu_bytes = self.frame_capture_peak_gpu_bytes.max(total_owned);
+        let total_gpu_ns = self
+            .frame_capture_passes
+            .iter()
+            .fold(0u64, |acc, p| acc.saturating_add(p.gpu_duration_ns));
+        let period_ns = self.queue.get_timestamp_period();
+        let mem = frame_profiler::evaluate_memory_budget(
+            self.frame_capture_budget,
+            buf_bytes,
+            tex_bytes,
+            self.counters
+                .buffer_upload_bytes
+                .saturating_add(self.counters.texture_upload_bytes),
+            self.frame_capture_peak_gpu_bytes,
+            buf_count,
+            tex_count,
+            total_gpu_ns,
+            od_stats,
+            period_ns,
+        )
+        .unwrap_or(frame_profiler::FrameMemoryBudgetRecord {
+            max_gpu_bytes: self.frame_capture_budget.max_gpu_bytes,
+            max_staging_bytes: self.frame_capture_budget.max_staging_bytes,
+            suspend_target_bytes: self.frame_capture_budget.suspend_target_bytes,
+            owned_buffer_bytes: buf_bytes,
+            owned_texture_bytes: tex_bytes,
+            staging_upload_bytes: self.counters.buffer_upload_bytes,
+            peak_gpu_bytes: self.frame_capture_peak_gpu_bytes,
+            owned_buffer_count: buf_count,
+            owned_texture_count: tex_count,
+            budget_flags: 0,
+            utilization_bps: 0,
+            timestamp_period_ns: period_ns,
+        });
+
+        let mut flags = 0u32;
+        if has_timestamps {
+            flags |= frame_profiler::FRAME_CAPTURE_FLAG_HAS_TIMESTAMPS;
+        }
+        if !od_grid.is_empty() {
+            flags |= frame_profiler::FRAME_CAPTURE_FLAG_HAS_OVERDRAW;
+        }
+        if !self.last_captured_stream.is_empty() {
+            flags |= frame_profiler::FRAME_CAPTURE_FLAG_HAS_COMMAND_STREAM;
+        }
+        if self.frame_capture_text_proof_digest != 0
+            && self.frame_capture_geometry_proof_digest != 0
+        {
+            flags |= frame_profiler::FRAME_CAPTURE_FLAG_HAS_FORMAL_ATTESTATION;
+        }
+
+        let mut gate_flags = 0u32;
+        if mem.is_within_budget() {
+            gate_flags |= frame_profiler::REPLAY_GATE_FLAG_MEMORY_BUDGET_PASSED;
+        }
+        if self.frame_capture_text_proof_digest != 0 {
+            gate_flags |= frame_profiler::REPLAY_GATE_FLAG_TEXT_PROOF_ATTESTED;
+        }
+        if self.frame_capture_geometry_proof_digest != 0 {
+            gate_flags |= frame_profiler::REPLAY_GATE_FLAG_GEOMETRY_PROOF_ATTESTED;
+        }
+
+        let target_format = match self.format {
+            wgpu::TextureFormat::Bgra8Unorm => 27u32,
+            wgpu::TextureFormat::Rgba8Unorm => 22u32,
+            _ => 0u32,
+        };
+        let draft = frame_profiler::FrameGraphCapture {
+            frame_index,
+            viewport_width: frame.width,
+            viewport_height: frame.height,
+            dpi_scale: frame.dpi_scale,
+            target_format,
+            flags,
+            passes: self.frame_capture_passes.clone(),
+            memory_budget: mem,
+            command_stream: self.last_captured_stream.clone(),
+            overdraw_width: od_w,
+            overdraw_height: od_h,
+            overdraw_grid: od_grid,
+            trailer: frame_profiler::FrameDeterminismTrailer {
+                command_stream_hash: 0,
+                pass_graph_hash: 0,
+                overdraw_hash: 0,
+                framebuffer_hash: 0,
+                text_proof_digest: self.frame_capture_text_proof_digest,
+                geometry_proof_digest: self.frame_capture_geometry_proof_digest,
+                gate_flags,
+                archive_checksum: 0,
+            },
+        };
+        if let Ok(encoded) = frame_profiler::encode_pgfc(&draft)
+            && let Ok(decoded) = frame_profiler::decode_pgfc(&encoded)
+        {
+            self.last_frame_capture = Some(decoded);
+        }
     }
 
     /// Prewarms the requested pipeline record (if loaded) or the common fast UI pipeline set
@@ -1060,6 +1536,10 @@ impl NativeEngine {
             return Err(Error::InvalidInput);
         }
         let parsed = BorrowedStream::parse(stream)?;
+        if self.frame_capture_enabled {
+            self.last_captured_stream.clear();
+            self.last_captured_stream.extend_from_slice(stream);
+        }
         self.render_scene_parsed_borrowed(frame, parsed, stream.len(), target_view, target_texture)
     }
 
@@ -1253,6 +1733,10 @@ impl NativeEngine {
         command_count: u32,
     ) {
         let resource_start = Instant::now();
+        if self.frame_capture_enabled {
+            self.timestamp_profiler.begin_frame();
+            self.frame_capture_passes.clear();
+        }
         // Flush newly missed glyph & path compute rasters BEFORE the render passes!
         self.glyph_atlas.flush(
             &self.device,
@@ -1563,6 +2047,9 @@ impl NativeEngine {
             }
         }
         let encode_ns = encode_start.elapsed().as_nanos() as u64;
+        if self.frame_capture_enabled {
+            self.timestamp_profiler.resolve_into_encoder(&mut encoder);
+        }
 
         let submit_start = Instant::now();
         self.queue.submit([encoder.finish()]);
@@ -1570,6 +2057,14 @@ impl NativeEngine {
         self.counters.submit_count += 1;
         let total_ns = frame_start.elapsed().as_nanos() as u64;
         self.counters.encode_nanoseconds = total_ns;
+        if self.frame_capture_enabled {
+            let has_timestamps = self.timestamp_profiler.readback_into_passes(
+                &self.device,
+                &self.queue,
+                &mut self.frame_capture_passes,
+            );
+            self.finalize_frame_capture(frame, next_frame_index, has_timestamps);
+        }
 
         let (pages, evictions, growths) = self.glyph_atlas.stats();
         self.counters.glyph_atlas_pages = pages;
@@ -2892,13 +3387,37 @@ impl NativeEngine {
             }
         };
 
+        let pass_label = match target {
+            SpanTarget::GroupPage(_) => "ProGPU::GroupPagePrePass",
+            SpanTarget::LayerSlot(_) => "ProGPU::LayerSpanPass",
+            SpanTarget::MaskSlot => "ProGPU::LayerMaskSpanPass",
+            SpanTarget::Root => "ProGPU::RootSpanPass",
+        };
+        let pass_kind = match target {
+            SpanTarget::MaskSlot => frame_profiler::FramePassKind::Mask,
+            _ => frame_profiler::FramePassKind::Render,
+        };
+        let pass_encode_start = self.frame_capture_enabled.then(Instant::now);
+        let draws_before = self.counters.draw_call_count;
+        let (ts_begin_slot, ts_end_slot, ts_writes) = if self.frame_capture_enabled {
+            match self.timestamp_profiler.render_pass_timestamp_writes() {
+                Some((b, e, w)) => (b, e, Some(w)),
+                None => (
+                    frame_profiler::PGFC_NO_TIMESTAMP_SLOT,
+                    frame_profiler::PGFC_NO_TIMESTAMP_SLOT,
+                    None,
+                ),
+            }
+        } else {
+            (
+                frame_profiler::PGFC_NO_TIMESTAMP_SLOT,
+                frame_profiler::PGFC_NO_TIMESTAMP_SLOT,
+                None,
+            )
+        };
+
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some(match target {
-                SpanTarget::GroupPage(_) => "ProGPU group page pre-pass",
-                SpanTarget::LayerSlot(_) => "ProGPU layer span pass",
-                SpanTarget::MaskSlot => "ProGPU layer mask span pass",
-                SpanTarget::Root => "ProGPU root span pass",
-            }),
+            label: Some(pass_label),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view,
                 depth_slice: None,
@@ -2908,6 +3427,7 @@ impl NativeEngine {
                     store: wgpu::StoreOp::Store,
                 },
             })],
+            timestamp_writes: ts_writes,
             ..Default::default()
         });
         self.counters.render_pass_count += 1;
@@ -3256,6 +3776,28 @@ impl NativeEngine {
                     }
                 }
             }
+        }
+        drop(pass);
+        if let Some(start) = pass_encode_start {
+            let pass_index = self.frame_capture_passes.len() as u32;
+            let draw_calls = self.counters.draw_call_count.saturating_sub(draws_before) as u32;
+            let primitive_count = (draws_end.saturating_sub(draws_start)) as u32;
+            self.frame_capture_passes
+                .push(frame_profiler::FramePassRecord {
+                    pass_index,
+                    kind: pass_kind,
+                    parent_pass_index: frame_profiler::PGFC_NO_PARENT_PASS,
+                    draw_calls,
+                    dispatch_calls: 0,
+                    primitive_count,
+                    begin_timestamp_slot: ts_begin_slot,
+                    end_timestamp_slot: ts_end_slot,
+                    gpu_begin_ticks: 0,
+                    gpu_end_ticks: 0,
+                    gpu_duration_ns: 0,
+                    cpu_encode_ns: start.elapsed().as_nanos() as u64,
+                    label: pass_label.to_string(),
+                });
         }
     }
 

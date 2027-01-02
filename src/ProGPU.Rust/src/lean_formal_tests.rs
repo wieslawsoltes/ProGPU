@@ -267,7 +267,7 @@ fn differential_shader_invariants_against_lean_oracle() {
     }
 
     queries.push("shader_count".to_string());
-    expected.push("144".to_string());
+    expected.push("145".to_string());
 
     if let Some(lines) = query_lean_oracle(&queries) {
         for (exp, got) in expected.iter().zip(lines.iter()) {
@@ -987,6 +987,126 @@ fn differential_adapter_policy_against_lean_oracle() {
                 *expected,
                 "hw_qualified drift at query #{idx}: {}",
                 all_queries[split + idx]
+            );
+        }
+    }
+}
+
+#[test]
+fn lean_oracle_frame_capture_profiler_parity() {
+    use crate::native_scene::frame_profiler::{
+        FrameMemoryBudgetPolicy, FrameOverdrawBox, OverdrawHeatmapStats, classify_overdraw_bucket,
+        compute_timestamp_duration_ns, evaluate_memory_budget, rasterize_overdraw_grid,
+        try_allocate_timestamp_pair,
+    };
+
+    let mut queries = Vec::new();
+    let mut expected = Vec::new();
+
+    // 1. PGFC archive total bytes (canonical 2-pass 664B fixture + edge sizes)
+    for &(passes, labels, stream, od) in
+        &[(0u32, 0u32, 0u32, 0u32), (2, 52, 16, 256), (5, 13, 25, 100)]
+    {
+        let al = |v: u64| (v + 7) & !7;
+        let rust_total = 64
+            + u64::from(passes) * 64
+            + 80
+            + al(u64::from(labels))
+            + al(u64::from(stream))
+            + al(u64::from(od))
+            + 64;
+        queries.push(format!("pgfc_total_bytes {passes} {labels} {stream} {od}"));
+        expected.push(rust_total.to_string());
+    }
+
+    // 2. WebGPU timestamp slot pair allocation
+    for &(p, max_p) in &[(0u32, 16u32), (7, 16), (16, 16), (4095, 4096), (0, 4097)] {
+        queries.push(format!("timestamp_pair {p} {max_p}"));
+        match try_allocate_timestamp_pair(p, max_p) {
+            Some((b, e)) => expected.push(format!("{b} {e}")),
+            None => expected.push("none".to_string()),
+        }
+    }
+
+    // 3. Timestamp nanosecond duration conversion (exact integer periods)
+    for &(b, e, period) in &[
+        (1000u64, 1150u64, 10u64),
+        (2000, 2420, 10),
+        (500, 500, 10),
+        (600, 500, 10),
+    ] {
+        queries.push(format!("timestamp_dur_ns {b} {e} {period} 1"));
+        let rust_ns = compute_timestamp_duration_ns(b, e, period as f32);
+        expected.push(rust_ns.to_string());
+    }
+
+    // 4. Overdraw saturating accumulation + OverdrawColorFilter 6-tier bucket parity
+    for &(acc, w) in &[(0u8, 0u8), (0, 1), (1, 2), (4, 3), (200, 200)] {
+        let boxes = [
+            FrameOverdrawBox {
+                min_x: 0,
+                min_y: 0,
+                max_x: 1,
+                max_y: 1,
+                weight: u32::from(acc),
+                pass_index: 0,
+                flags: 1,
+                reserved: 0,
+            },
+            FrameOverdrawBox {
+                min_x: 0,
+                min_y: 0,
+                max_x: 1,
+                max_y: 1,
+                weight: u32::from(w),
+                pass_index: 0,
+                flags: 1,
+                reserved: 0,
+            },
+        ];
+        let depth = rasterize_overdraw_grid(1, 1, &boxes).expect("1x1 grid")[0];
+        let bucket = match classify_overdraw_bucket(depth) {
+            Some(idx) => idx.to_string(),
+            None => "none".to_string(),
+        };
+        queries.push(format!("overdraw_accum {acc} {w}"));
+        expected.push(format!("{depth} {bucket}"));
+    }
+
+    // 5. Memory budget utilization in basis points
+    for &(owned, max_gpu) in &[
+        (86_016u64, 16 * 1024 * 1024),
+        (1024, 1024),
+        (500, 1000),
+        (0, 0),
+    ] {
+        let policy = FrameMemoryBudgetPolicy {
+            max_gpu_bytes: max_gpu,
+            ..Default::default()
+        };
+        let rec = evaluate_memory_budget(
+            policy,
+            owned,
+            0,
+            0,
+            owned,
+            1,
+            0,
+            0,
+            OverdrawHeatmapStats::default(),
+            1.0,
+        )
+        .expect("eval budget");
+        queries.push(format!("budget_util_bps {owned} {max_gpu}"));
+        expected.push(rec.utilization_bps.to_string());
+    }
+
+    if let Some(lines) = query_lean_oracle(&queries) {
+        for (idx, exp) in expected.iter().enumerate() {
+            assert_eq!(
+                lines[idx], *exp,
+                "frame capture Lean Oracle drift at query #{idx}: {}",
+                queries[idx]
             );
         }
     }

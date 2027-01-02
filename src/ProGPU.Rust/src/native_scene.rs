@@ -27,6 +27,17 @@ pub mod engine_materials;
 pub mod engine_resources;
 mod envelope;
 pub mod execution;
+pub mod frame_profiler;
+pub use frame_profiler::{
+    FrameCaptureError, FrameDeterminismTrailer, FrameGraphCapture, FrameMemoryBudgetPolicy,
+    FrameMemoryBudgetRecord, FrameOverdrawBox, FrameOverdrawParams, FrameOverdrawSummaryRaw,
+    FramePassKind, FramePassRecord, FrameReplayVerificationReport, OverdrawHeatmapStats,
+    capture_pgs1_stream_deterministic, classify_overdraw_bucket, colorize_overdraw_grid_rgba8,
+    compute_fnv1a64, compute_logical_texture_bytes, compute_overdraw_hash, compute_pass_graph_hash,
+    compute_timestamp_duration_ns, decode_pgfc, encode_pgfc, evaluate_memory_budget,
+    export_chrome_trace_json, rasterize_overdraw_grid, summarize_overdraw_grid,
+    try_allocate_timestamp_pair, verify_deterministic_replay,
+};
 mod hit;
 pub mod layer_effects;
 pub mod mil;

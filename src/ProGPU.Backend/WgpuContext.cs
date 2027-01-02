@@ -63,6 +63,36 @@ public unsafe partial class WgpuContext : IDisposable
         _hitTestExecutionPreference, AdapterBackendType, SelectedDx12ShaderCompiler);
     public bool SupportsReadOnlyAndReadWriteStorageTextures { get; private set; }
     public bool SupportsTextureFormatsTier1 { get; private set; }
+    public bool SupportsTimestampQuery { get; private set; }
+    public float TimestampPeriodNanoseconds { get; private set; } = 1.0f;
+    private IWebGpuApi? _rawApi;
+    public FrameGraphProfiler? FrameProfiler { get; private set; }
+
+    /// <summary>
+    /// Attaches a <see cref="FrameGraphProfiler"/> directly over this context's batched
+    /// <see cref="IWebGpuApi"/> command stream. Passing <c>null</c> restores the direct unwrapped API.
+    /// </summary>
+    public void AttachFrameProfiler(FrameGraphProfiler? profiler)
+    {
+        lock (RenderLock)
+        {
+            if (profiler == null)
+            {
+                if (_rawApi != null)
+                {
+                    Api = _rawApi;
+                }
+                FrameProfiler = null;
+                return;
+            }
+
+            _rawApi ??= Api;
+            FrameProfiler = profiler;
+            Api = profiler.CreateApiDecorator(_rawApi, Device, SupportsTimestampQuery, TimestampPeriodNanoseconds);
+        }
+    }
+
+    public void DetachFrameProfiler() => AttachFrameProfiler(null);
     public BackendType AdapterBackendType { get; private set; } = BackendType.Undefined;
     public string AdapterName { get; private set; } = string.Empty;
     /// <summary>Explicitly requires a WebGPU fallback adapter; false preserves high-performance selection.</summary>
@@ -1327,11 +1357,15 @@ public unsafe partial class WgpuContext : IDisposable
         var adapterLimits = new SupportedLimits();
         Wgpu.AdapterGetLimits(Adapter, &adapterLimits);
         var requiredLimits = CreateRequiredLimits(adapterLimits);
-        var requiredFeatures = stackalloc FeatureName[1];
+        var requiredFeatures = stackalloc FeatureName[2];
         uint requiredFeatureCount = 0;
         if (Wgpu.AdapterHasFeature(Adapter, FeatureName.Bgra8UnormStorage))
         {
             requiredFeatures[requiredFeatureCount++] = FeatureName.Bgra8UnormStorage;
+        }
+        if (Wgpu.AdapterHasFeature(Adapter, FeatureName.TimestampQuery))
+        {
+            requiredFeatures[requiredFeatureCount++] = FeatureName.TimestampQuery;
         }
 
         var deviceDesc = new DeviceDescriptor
@@ -1373,6 +1407,7 @@ public unsafe partial class WgpuContext : IDisposable
             throw new InvalidOperationException($"Failed to obtain WebGPU Device. {deviceState.Error}");
         }
         Device = (Device*)deviceState.Result;
+        SupportsTimestampQuery = Wgpu.DeviceHasFeature(Device, FeatureName.TimestampQuery);
 
         var deviceLimits = new SupportedLimits();
         Wgpu.DeviceGetLimits(Device, &deviceLimits);

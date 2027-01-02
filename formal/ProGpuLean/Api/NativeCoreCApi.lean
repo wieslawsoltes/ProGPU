@@ -192,4 +192,21 @@ theorem native_rhi_interop_and_custom_spi_gate (spiVersion : Nat) (hasCallbacks 
   unfold customSpiVtableValid rhiCustomSpiVersion
   cases hasCallbacks <;> simp
 
+def frameCaptureMagic : Nat := 0x43464750
+def frameCaptureOptionsSize : Nat := 72
+def frameCaptureSummarySize : Nat := 136
+
+/-- `progpu_native.h`: additive ABI v5 frame-capture constants (`PGFC` magic, `72B` options,
+    `136B` summary) are 8-byte aligned with pairwise-disjoint capture/budget/replay-gate flags
+    and 6 distinct pass kinds `[1..6]`. -/
+theorem native_core_frame_capture_abi_v5_parity :
+    frameCaptureMagic = 0x43464750 ∧
+    frameCaptureOptionsSize % 8 = 0 ∧
+    frameCaptureSummarySize % 8 = 0 ∧
+    ProGpuLean.Core.Models.FileInvariants.pairwiseDisjointMasks [1, 2, 4, 8, 16] = true ∧
+    ProGpuLean.Core.Models.FileInvariants.pairwiseDisjointMasks [1, 2, 4, 8] = true ∧
+    ProGpuLean.Core.Models.FileInvariants.pairwiseDisjointMasks [1, 2, 4, 8, 16, 32, 64] = true ∧
+    ProGpuLean.Core.Models.FileInvariants.allDistinctNat [1, 2, 3, 4, 5, 6] = true := by
+  decide
+
 end ProGpuLean.Api.NativeCoreCApi

@@ -154,6 +154,25 @@ public unsafe interface IWebGpuRenderPassExtendedApi
 }
 
 /// <summary>
+/// Optional WebGPU timestamp query operations for capturing hardware GPU pass durations.
+/// Providers that do not advertise <see cref="FeatureName.TimestampQuery"/> continue to use
+/// <see cref="IWebGpuApi"/> without allocating query sets or stalling queues.
+/// </summary>
+public unsafe interface IWebGpuTimestampQueryApi
+{
+    QuerySet* DeviceCreateQuerySet(Device* device, QuerySetDescriptor* descriptor);
+    void CommandEncoderResolveQuerySet(
+        CommandEncoder* commandEncoder,
+        QuerySet* querySet,
+        uint firstQuery,
+        uint queryCount,
+        WgpuBuffer* destination,
+        ulong destinationOffset);
+    void QuerySetDestroy(QuerySet* querySet);
+    void QuerySetRelease(QuerySet* querySet);
+}
+
+/// <summary>
 /// Optional native-presentation contract for an exact-ABI external WebGPU
 /// backend. It lets a host resize an already selected external device without
 /// routing surface descriptors through a second ABI.
@@ -200,7 +219,7 @@ public interface IWebGpuExternalDeviceLifetime : IDisposable
 
 internal unsafe sealed class SilkWebGpuApi(
     WebGPU api,
-    object synchronizationRoot) : IWebGpuApi, IWebGpuRenderBundleApi, IWebGpuRenderPassExtendedApi, IWebGpuTextureLimitsSource
+    object synchronizationRoot) : IWebGpuApi, IWebGpuRenderBundleApi, IWebGpuRenderPassExtendedApi, IWebGpuTimestampQueryApi, IWebGpuTextureLimitsSource
 {
     public bool TryGetTextureLimits(Device* device, out uint maximumTextureWidth, out uint maximumTextureHeight)
     {
@@ -475,5 +494,25 @@ internal unsafe sealed class SilkWebGpuApi(
     public void TextureViewRelease(TextureView* v)
     {
         lock (synchronizationRoot) api.TextureViewRelease(v);
+    }
+    public QuerySet* DeviceCreateQuerySet(Device* d, QuerySetDescriptor* x)
+    {
+        lock (synchronizationRoot) return api.DeviceCreateQuerySet(d, x);
+    }
+    public void CommandEncoderResolveQuerySet(
+        CommandEncoder* e,
+        QuerySet* q,
+        uint firstQuery,
+        uint queryCount,
+        WgpuBuffer* destination,
+        ulong destinationOffset) =>
+        api.CommandEncoderResolveQuerySet(e, q, firstQuery, queryCount, destination, destinationOffset);
+    public void QuerySetDestroy(QuerySet* q)
+    {
+        lock (synchronizationRoot) api.QuerySetDestroy(q);
+    }
+    public void QuerySetRelease(QuerySet* q)
+    {
+        lock (synchronizationRoot) api.QuerySetRelease(q);
     }
 }
