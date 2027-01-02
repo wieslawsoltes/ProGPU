@@ -96,6 +96,5 @@ unsafe extern "C" {
         frame_id: u32,
         external_texture_id: u32,
         color_space_flags: u32,
-        fallback_texture_id: u32,
     ) -> ::core::ffi::c_int;
 }
