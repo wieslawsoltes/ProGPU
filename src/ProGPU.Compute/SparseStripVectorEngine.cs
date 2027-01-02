@@ -30,31 +30,36 @@ public sealed unsafe class SparseStripVectorEngine : IDisposable
     private readonly GpuComputeExecutionPreference _executionPreference;
     private readonly GpuComputeExecutionPath _resolvedExecutionPath;
 
+    private struct ComputeStage
+    {
+        public BindGroupLayout* Bgl0;
+        public BindGroupLayout* Bgl1;
+        public PipelineLayout* PipelineLayout;
+        public ComputePipeline* Pipeline;
+    }
+
     private ShaderModule* _computeModule;
     private ShaderModule* _compositeModule;
+    private BindGroupLayout* _compositeBindGroupLayout;
+    private PipelineLayout* _compositePipelineLayout;
 
-    private ComputePipeline* _flattenPipeline;
-    private ComputePipeline* _prepareBinPipeline;
-    private ComputePipeline* _binTilesPipeline;
-    private ComputePipeline* _prepareSortPipeline;
-    private ComputePipeline* _padSortPipeline;
-    private ComputePipeline* _bitonicLocalPipeline;
-    private ComputePipeline* _bitonicStepPipeline;
-    private ComputePipeline* _bitonicMergeLocalPipeline;
-    private ComputePipeline* _scanTilesLocalPipeline;
-    private ComputePipeline* _scanBlocksPipeline;
-    private ComputePipeline* _scatterTilesPipeline;
-    private ComputePipeline* _rasterizeTilesPipeline;
-    private ComputePipeline* _countRowsPipeline;
-    private ComputePipeline* _scanRowsLocalPipeline;
-    private ComputePipeline* _scanRowBlocksPipeline;
-    private ComputePipeline* _emitStripsPipeline;
-    private ComputePipeline* _fineCompositePipeline;
-
-    private BindGroupLayout* _bitonicStepLayout;
-    private PipelineLayout* _bitonicStepPipelineLayout;
-    private BindGroupLayout* _bitonicMergeLayout;
-    private PipelineLayout* _bitonicMergePipelineLayout;
+    private ComputeStage _flattenStage;
+    private ComputeStage _prepareBinStage;
+    private ComputeStage _binTilesStage;
+    private ComputeStage _prepareSortStage;
+    private ComputeStage _padSortStage;
+    private ComputeStage _bitonicLocalStage;
+    private ComputeStage _bitonicStepStage;
+    private ComputeStage _bitonicMergeLocalStage;
+    private ComputeStage _scanTilesLocalStage;
+    private ComputeStage _scanBlocksStage;
+    private ComputeStage _scatterTilesStage;
+    private ComputeStage _rasterizeTilesStage;
+    private ComputeStage _countRowsStage;
+    private ComputeStage _scanRowsLocalStage;
+    private ComputeStage _scanRowBlocksStage;
+    private ComputeStage _emitStripsStage;
+    private ComputeStage _fineCompositeStage;
 
     // Frame input staging lists
     private readonly List<SparsePathDescriptor> _paths = new();
@@ -250,70 +255,70 @@ public sealed unsafe class SparseStripVectorEngine : IDisposable
         ComputePassEncoder* pass = _context.Api.CommandEncoderBeginComputePass(encoder, &passDesc);
 
         // Stage 1: Adaptive GPU curve flattening
-        BindGroup* flattenBg0 = CreateAutoComputeBindGroup0(_flattenPipeline, [0, 1, 2, 3, 4]);
-        _context.Api.ComputePassEncoderSetPipeline(pass, _flattenPipeline);
+        BindGroup* flattenBg0 = CreateComputeBindGroup0(_flattenStage.Bgl0, [0, 1, 2, 3, 4]);
+        _context.Api.ComputePassEncoderSetPipeline(pass, _flattenStage.Pipeline);
         _context.Api.ComputePassEncoderSetBindGroup(pass, 0, flattenBg0, 0, null);
         _context.Api.ComputePassEncoderDispatchWorkgroups(pass, ((uint)_rawSegments.Count + 63u) / 64u, 1u, 1u);
 
         // Stage 1b: Prepare indirect dispatch for binning
-        BindGroup* prepBinBg0 = CreateAutoComputeBindGroup0(_prepareBinPipeline, [0, 4, 5]);
-        _context.Api.ComputePassEncoderSetPipeline(pass, _prepareBinPipeline);
+        BindGroup* prepBinBg0 = CreateComputeBindGroup0(_prepareBinStage.Bgl0, [0, 4, 5]);
+        _context.Api.ComputePassEncoderSetPipeline(pass, _prepareBinStage.Pipeline);
         _context.Api.ComputePassEncoderSetBindGroup(pass, 0, prepBinBg0, 0, null);
         _context.Api.ComputePassEncoderDispatchWorkgroups(pass, 1u, 1u, 1u);
 
         // Stage 2: 4x4 tile clipping & binning (indirect)
-        BindGroup* binBg0 = CreateAutoComputeBindGroup0(_binTilesPipeline, [0, 3, 4, 6, 7]);
-        _context.Api.ComputePassEncoderSetPipeline(pass, _binTilesPipeline);
+        BindGroup* binBg0 = CreateComputeBindGroup0(_binTilesStage.Bgl0, [0, 3, 4, 6, 7]);
+        _context.Api.ComputePassEncoderSetPipeline(pass, _binTilesStage.Pipeline);
         _context.Api.ComputePassEncoderSetBindGroup(pass, 0, binBg0, 0, null);
         _context.Api.ComputePassEncoderDispatchWorkgroupsIndirect(
             pass, _indirectSlotsBuffer!.BufferPtr, SparseStripConstants.IndirectBin * 16ul);
 
         // Stage 2b: Prepare sort + scan indirect dispatch args
-        BindGroup* prepSortBg0 = CreateAutoComputeBindGroup0(_prepareSortPipeline, [0, 4, 5, 9]);
-        BindGroup* prepSortBg1 = CreateAutoComputeBindGroup1(_prepareSortPipeline, [7]);
-        _context.Api.ComputePassEncoderSetPipeline(pass, _prepareSortPipeline);
+        BindGroup* prepSortBg0 = CreateComputeBindGroup0(_prepareSortStage.Bgl0, [0, 4, 5, 9]);
+        BindGroup* prepSortBg1 = CreateComputeBindGroup1(_prepareSortStage.Bgl1, [7]);
+        _context.Api.ComputePassEncoderSetPipeline(pass, _prepareSortStage.Pipeline);
         _context.Api.ComputePassEncoderSetBindGroup(pass, 0, prepSortBg0, 0, null);
         _context.Api.ComputePassEncoderSetBindGroup(pass, 1, prepSortBg1, 0, null);
         _context.Api.ComputePassEncoderDispatchWorkgroups(pass, 1u, 1u, 1u);
 
         // Stage 3a: Pad trailing sort slots to power of two
-        BindGroup* padBg0 = CreateAutoComputeBindGroup0(_padSortPipeline, [4, 7]);
-        _context.Api.ComputePassEncoderSetPipeline(pass, _padSortPipeline);
+        BindGroup* padBg0 = CreateComputeBindGroup0(_padSortStage.Bgl0, [4, 7]);
+        _context.Api.ComputePassEncoderSetPipeline(pass, _padSortStage.Pipeline);
         _context.Api.ComputePassEncoderSetBindGroup(pass, 0, padBg0, 0, null);
         _context.Api.ComputePassEncoderDispatchWorkgroupsIndirect(
             pass, _indirectSlotsBuffer.BufferPtr, SparseStripConstants.IndirectPad * 16ul);
 
         // Stage 3b: Workgroup-local bitonic sort (k = 2..512)
-        BindGroup* sortLocalBg0 = CreateAutoComputeBindGroup0(_bitonicLocalPipeline, [7]);
-        _context.Api.ComputePassEncoderSetPipeline(pass, _bitonicLocalPipeline);
+        BindGroup* sortLocalBg0 = CreateComputeBindGroup0(_bitonicLocalStage.Bgl0, [7]);
+        _context.Api.ComputePassEncoderSetPipeline(pass, _bitonicLocalStage.Pipeline);
         _context.Api.ComputePassEncoderSetBindGroup(pass, 0, sortLocalBg0, 0, null);
         _context.Api.ComputePassEncoderDispatchWorkgroupsIndirect(
             pass, _indirectSlotsBuffer.BufferPtr, SparseStripConstants.IndirectSortLocal * 16ul);
 
         // Stage 3c: Outer bitonic stages (k = 1024..maxTileSegments) using dynamic uniform offsets
-        BindGroup* stepBg0 = CreateBitonicStepBindGroup();
-        BindGroup* mergeBg0 = CreateBitonicMergeBindGroup();
+        BindGroup* stepBg0 = CreateComputeBindGroup0(_bitonicStepStage.Bgl0, [4, 7, 8]);
+        BindGroup* mergeBg0 = CreateComputeBindGroup0(_bitonicMergeLocalStage.Bgl0, [7, 8]);
         for (int s = 0; s < _sortStepSpecs.Length; s++)
         {
             uint dynOffset = (uint)s * 256u;
             ulong indirectOffset = (SparseStripConstants.IndirectSortStepsBase + (uint)s) * 16ul;
             if (_sortStepSpecs[s].IsLocalMerge != 0u)
             {
-                _context.Api.ComputePassEncoderSetPipeline(pass, _bitonicMergeLocalPipeline);
+                _context.Api.ComputePassEncoderSetPipeline(pass, _bitonicMergeLocalStage.Pipeline);
                 _context.Api.ComputePassEncoderSetBindGroup(pass, 0, mergeBg0, 1, &dynOffset);
             }
             else
             {
-                _context.Api.ComputePassEncoderSetPipeline(pass, _bitonicStepPipeline);
+                _context.Api.ComputePassEncoderSetPipeline(pass, _bitonicStepStage.Pipeline);
                 _context.Api.ComputePassEncoderSetBindGroup(pass, 0, stepBg0, 1, &dynOffset);
             }
             _context.Api.ComputePassEncoderDispatchWorkgroupsIndirect(pass, _indirectSlotsBuffer.BufferPtr, indirectOffset);
         }
 
         // Stage 4a: Local prefix scan of unique active tiles & active rows
-        BindGroup* scanTilesBg0 = CreateAutoComputeBindGroup0(_scanTilesLocalPipeline, [4, 7]);
-        BindGroup* scanTilesBg1 = CreateAutoComputeBindGroup1(_scanTilesLocalPipeline, [0, 1]);
-        _context.Api.ComputePassEncoderSetPipeline(pass, _scanTilesLocalPipeline);
+        BindGroup* scanTilesBg0 = CreateComputeBindGroup0(_scanTilesLocalStage.Bgl0, [4, 7]);
+        BindGroup* scanTilesBg1 = CreateComputeBindGroup1(_scanTilesLocalStage.Bgl1, [0, 1]);
+        _context.Api.ComputePassEncoderSetPipeline(pass, _scanTilesLocalStage.Pipeline);
         _context.Api.ComputePassEncoderSetBindGroup(pass, 0, scanTilesBg0, 0, null);
         _context.Api.ComputePassEncoderSetBindGroup(pass, 1, scanTilesBg1, 0, null);
         _context.Api.ComputePassEncoderDispatchWorkgroupsIndirect(
@@ -321,60 +326,60 @@ public sealed unsafe class SparseStripVectorEngine : IDisposable
 
         // Stage 4b: Global block-totals scan (single-workgroup direct dispatch avoids
         // conflicting INDIRECT + STORAGE_READ_WRITE usage on _indirectSlotsBuffer).
-        BindGroup* scanBlocksBg0 = CreateAutoComputeBindGroup0(_scanBlocksPipeline, [0, 4, 5]);
-        BindGroup* scanBlocksBg1 = CreateAutoComputeBindGroup1(_scanBlocksPipeline, [1]);
-        _context.Api.ComputePassEncoderSetPipeline(pass, _scanBlocksPipeline);
+        BindGroup* scanBlocksBg0 = CreateComputeBindGroup0(_scanBlocksStage.Bgl0, [0, 4, 5]);
+        BindGroup* scanBlocksBg1 = CreateComputeBindGroup1(_scanBlocksStage.Bgl1, [1]);
+        _context.Api.ComputePassEncoderSetPipeline(pass, _scanBlocksStage.Pipeline);
         _context.Api.ComputePassEncoderSetBindGroup(pass, 0, scanBlocksBg0, 0, null);
         _context.Api.ComputePassEncoderSetBindGroup(pass, 1, scanBlocksBg1, 0, null);
         _context.Api.ComputePassEncoderDispatchWorkgroups(pass, 1u, 1u, 1u);
 
         // Stage 4c: Scatter sorted active tiles & rows
-        BindGroup* scatterBg0 = CreateAutoComputeBindGroup0(_scatterTilesPipeline, [0, 4, 7]);
-        BindGroup* scatterBg1 = CreateAutoComputeBindGroup1(_scatterTilesPipeline, [0, 1, 2, 3]);
-        _context.Api.ComputePassEncoderSetPipeline(pass, _scatterTilesPipeline);
+        BindGroup* scatterBg0 = CreateComputeBindGroup0(_scatterTilesStage.Bgl0, [0, 4, 7]);
+        BindGroup* scatterBg1 = CreateComputeBindGroup1(_scatterTilesStage.Bgl1, [0, 1, 2, 3]);
+        _context.Api.ComputePassEncoderSetPipeline(pass, _scatterTilesStage.Pipeline);
         _context.Api.ComputePassEncoderSetBindGroup(pass, 0, scatterBg0, 0, null);
         _context.Api.ComputePassEncoderSetBindGroup(pass, 1, scatterBg1, 0, null);
         _context.Api.ComputePassEncoderDispatchWorkgroupsIndirect(
             pass, _indirectSlotsBuffer.BufferPtr, SparseStripConstants.IndirectScatterTiles * 16ul);
 
         // Stage 4d: Exact Green's Theorem 4x4 analytical tile rasterization
-        BindGroup* rasterBg0 = CreateAutoComputeBindGroup0(_rasterizeTilesPipeline, [4, 6, 7]);
-        BindGroup* rasterBg1 = CreateAutoComputeBindGroup1(_rasterizeTilesPipeline, [2, 4]);
-        _context.Api.ComputePassEncoderSetPipeline(pass, _rasterizeTilesPipeline);
+        BindGroup* rasterBg0 = CreateComputeBindGroup0(_rasterizeTilesStage.Bgl0, [4, 6, 7]);
+        BindGroup* rasterBg1 = CreateComputeBindGroup1(_rasterizeTilesStage.Bgl1, [2, 4]);
+        _context.Api.ComputePassEncoderSetPipeline(pass, _rasterizeTilesStage.Pipeline);
         _context.Api.ComputePassEncoderSetBindGroup(pass, 0, rasterBg0, 0, null);
         _context.Api.ComputePassEncoderSetBindGroup(pass, 1, rasterBg1, 0, null);
         _context.Api.ComputePassEncoderDispatchWorkgroupsIndirect(
             pass, _indirectSlotsBuffer.BufferPtr, SparseStripConstants.IndirectRasterizeTiles * 16ul);
 
         // Stage 4e: Count strips & alpha columns per active row
-        BindGroup* countRowsBg0 = CreateAutoComputeBindGroup0(_countRowsPipeline, [0, 1, 4]);
-        BindGroup* countRowsBg1 = CreateAutoComputeBindGroup1(_countRowsPipeline, [2, 3]);
-        _context.Api.ComputePassEncoderSetPipeline(pass, _countRowsPipeline);
+        BindGroup* countRowsBg0 = CreateComputeBindGroup0(_countRowsStage.Bgl0, [0, 1, 4]);
+        BindGroup* countRowsBg1 = CreateComputeBindGroup1(_countRowsStage.Bgl1, [2, 3]);
+        _context.Api.ComputePassEncoderSetPipeline(pass, _countRowsStage.Pipeline);
         _context.Api.ComputePassEncoderSetBindGroup(pass, 0, countRowsBg0, 0, null);
         _context.Api.ComputePassEncoderSetBindGroup(pass, 1, countRowsBg1, 0, null);
         _context.Api.ComputePassEncoderDispatchWorkgroupsIndirect(
             pass, _indirectSlotsBuffer.BufferPtr, SparseStripConstants.IndirectCountRows * 16ul);
 
         // Stage 4f: Scan row strip & alpha offsets
-        BindGroup* scanRowsBg0 = CreateAutoComputeBindGroup0(_scanRowsLocalPipeline, [4]);
-        BindGroup* scanRowsBg1 = CreateAutoComputeBindGroup1(_scanRowsLocalPipeline, [1, 3]);
-        _context.Api.ComputePassEncoderSetPipeline(pass, _scanRowsLocalPipeline);
+        BindGroup* scanRowsBg0 = CreateComputeBindGroup0(_scanRowsLocalStage.Bgl0, [4]);
+        BindGroup* scanRowsBg1 = CreateComputeBindGroup1(_scanRowsLocalStage.Bgl1, [1, 3]);
+        _context.Api.ComputePassEncoderSetPipeline(pass, _scanRowsLocalStage.Pipeline);
         _context.Api.ComputePassEncoderSetBindGroup(pass, 0, scanRowsBg0, 0, null);
         _context.Api.ComputePassEncoderSetBindGroup(pass, 1, scanRowsBg1, 0, null);
         _context.Api.ComputePassEncoderDispatchWorkgroupsIndirect(
             pass, _indirectSlotsBuffer.BufferPtr, SparseStripConstants.IndirectScanRowsLocal * 16ul);
 
-        BindGroup* scanRowBlocksBg0 = CreateAutoComputeBindGroup0(_scanRowBlocksPipeline, [0, 4]);
-        BindGroup* scanRowBlocksBg1 = CreateAutoComputeBindGroup1(_scanRowBlocksPipeline, [1, 7]);
-        _context.Api.ComputePassEncoderSetPipeline(pass, _scanRowBlocksPipeline);
+        BindGroup* scanRowBlocksBg0 = CreateComputeBindGroup0(_scanRowBlocksStage.Bgl0, [0, 4]);
+        BindGroup* scanRowBlocksBg1 = CreateComputeBindGroup1(_scanRowBlocksStage.Bgl1, [1, 7]);
+        _context.Api.ComputePassEncoderSetPipeline(pass, _scanRowBlocksStage.Pipeline);
         _context.Api.ComputePassEncoderSetBindGroup(pass, 0, scanRowBlocksBg0, 0, null);
         _context.Api.ComputePassEncoderSetBindGroup(pass, 1, scanRowBlocksBg1, 0, null);
         _context.Api.ComputePassEncoderDispatchWorkgroups(pass, 1u, 1u, 1u);
 
         // Stage 4g: Emit coalesced painter-ordered sparse strips and packed alpha columns
-        BindGroup* emitBg0 = CreateAutoComputeBindGroup0(_emitStripsPipeline, [0, 4]);
-        BindGroup* emitBg1 = CreateAutoComputeBindGroup1(_emitStripsPipeline, [1, 2, 3, 4, 5, 6]);
-        _context.Api.ComputePassEncoderSetPipeline(pass, _emitStripsPipeline);
+        BindGroup* emitBg0 = CreateComputeBindGroup0(_emitStripsStage.Bgl0, [0, 4]);
+        BindGroup* emitBg1 = CreateComputeBindGroup1(_emitStripsStage.Bgl1, [1, 2, 3, 4, 5, 6]);
+        _context.Api.ComputePassEncoderSetPipeline(pass, _emitStripsStage.Pipeline);
         _context.Api.ComputePassEncoderSetBindGroup(pass, 0, emitBg0, 0, null);
         _context.Api.ComputePassEncoderSetBindGroup(pass, 1, emitBg1, 0, null);
         _context.Api.ComputePassEncoderDispatchWorkgroupsIndirect(
@@ -434,6 +439,7 @@ public sealed unsafe class SparseStripVectorEngine : IDisposable
         }
 
         EnsureCompositeShaderModule();
+        EnsureCompositeLayouts();
         string pipelineKey = $"SparseStripComposite_{targetFormat}_{sampleCount}_{blendMode}";
         RenderPipeline* pipeline = _pipelineCache.GetOrCreateRenderPipeline(
             pipelineKey,
@@ -447,6 +453,7 @@ public sealed unsafe class SparseStripVectorEngine : IDisposable
             sampleCount: Math.Max(1u, sampleCount),
             cullMode: CullMode.None,
             blendMode: blendMode,
+            pipelineLayout: _compositePipelineLayout,
             sourceAlphaMode: GpuTextureAlphaMode.Premultiplied);
 
         var entries = stackalloc BindGroupEntry[5];
@@ -456,10 +463,12 @@ public sealed unsafe class SparseStripVectorEngine : IDisposable
         entries[3] = new BindGroupEntry { Binding = 3, Buffer = _stripAlphasBuffer!.BufferPtr, Offset = 0, Size = _stripAlphasBuffer.Size };
         entries[4] = new BindGroupEntry { Binding = 4, Buffer = _gradientStopsBuffer!.BufferPtr, Offset = 0, Size = _gradientStopsBuffer.Size };
 
-        BindGroupLayout* layout = _context.Api.RenderPipelineGetBindGroupLayout(pipeline, 0);
-        var bgDesc = new BindGroupDescriptor { Layout = layout, EntryCount = 5, Entries = entries };
+        var bgDesc = new BindGroupDescriptor { Layout = _compositeBindGroupLayout, EntryCount = 5, Entries = entries };
         BindGroup* bindGroup = _context.Api.DeviceCreateBindGroup(_context.Device, &bgDesc);
-        _context.Api.BindGroupLayoutRelease(layout);
+        if (bindGroup == null)
+        {
+            throw new InvalidOperationException("Failed to create SparseStrip composite bind group.");
+        }
 
         _context.Api.RenderPassEncoderSetPipeline(pass, pipeline);
         _context.Api.RenderPassEncoderSetBindGroup(pass, 0, bindGroup, 0, null);
@@ -562,11 +571,11 @@ public sealed unsafe class SparseStripVectorEngine : IDisposable
                         "SparseStrip Compute Pixels");
                 }
 
-                BindGroup* compBg0 = CreateAutoComputeBindGroup0(_fineCompositePipeline, [0, 1, 4]);
-                BindGroup* compBg1 = CreateAutoComputeBindGroup1(_fineCompositePipeline, [5, 6, 8, 9]);
+                BindGroup* compBg0 = CreateComputeBindGroup0(_fineCompositeStage.Bgl0, [0, 1, 4]);
+                BindGroup* compBg1 = CreateComputeBindGroup1(_fineCompositeStage.Bgl1, [5, 6, 8, 9]);
                 var passDesc = new ComputePassDescriptor();
                 ComputePassEncoder* pass = _context.Api.CommandEncoderBeginComputePass(encoder, &passDesc);
-                _context.Api.ComputePassEncoderSetPipeline(pass, _fineCompositePipeline);
+                _context.Api.ComputePassEncoderSetPipeline(pass, _fineCompositeStage.Pipeline);
                 _context.Api.ComputePassEncoderSetBindGroup(pass, 0, compBg0, 0, null);
                 _context.Api.ComputePassEncoderSetBindGroup(pass, 1, compBg1, 0, null);
                 _context.Api.ComputePassEncoderDispatchWorkgroups(pass, (width + 7u) / 8u, (height + 7u) / 8u, 1u);
@@ -773,6 +782,181 @@ public sealed unsafe class SparseStripVectorEngine : IDisposable
         }
     }
 
+    private void EnsureCompositeLayouts()
+    {
+        if (_compositePipelineLayout != null && _compositeBindGroupLayout != null)
+        {
+            return;
+        }
+
+        var entries = stackalloc BindGroupLayoutEntry[5];
+        entries[0] = new BindGroupLayoutEntry
+        {
+            Binding = 0,
+            Visibility = ShaderStage.Vertex | ShaderStage.Fragment,
+            Buffer = new BufferBindingLayout { Type = BufferBindingType.Uniform }
+        };
+        entries[1] = new BindGroupLayoutEntry
+        {
+            Binding = 1,
+            Visibility = ShaderStage.Vertex | ShaderStage.Fragment,
+            Buffer = new BufferBindingLayout { Type = BufferBindingType.ReadOnlyStorage }
+        };
+        entries[2] = new BindGroupLayoutEntry
+        {
+            Binding = 2,
+            Visibility = ShaderStage.Vertex,
+            Buffer = new BufferBindingLayout { Type = BufferBindingType.ReadOnlyStorage }
+        };
+        entries[3] = new BindGroupLayoutEntry
+        {
+            Binding = 3,
+            Visibility = ShaderStage.Fragment,
+            Buffer = new BufferBindingLayout { Type = BufferBindingType.ReadOnlyStorage }
+        };
+        entries[4] = new BindGroupLayoutEntry
+        {
+            Binding = 4,
+            Visibility = ShaderStage.Fragment,
+            Buffer = new BufferBindingLayout { Type = BufferBindingType.ReadOnlyStorage }
+        };
+
+        var bglDesc = new BindGroupLayoutDescriptor { EntryCount = 5, Entries = entries };
+        _compositeBindGroupLayout = _context.Api.DeviceCreateBindGroupLayout(_context.Device, &bglDesc);
+        if (_compositeBindGroupLayout == null)
+        {
+            throw new InvalidOperationException("Failed to create SparseStrip composite bind-group layout.");
+        }
+
+        BindGroupLayout* bgl = _compositeBindGroupLayout;
+        var plDesc = new PipelineLayoutDescriptor { BindGroupLayoutCount = 1, BindGroupLayouts = &bgl };
+        _compositePipelineLayout = _context.Api.DeviceCreatePipelineLayout(_context.Device, &plDesc);
+        if (_compositePipelineLayout == null)
+        {
+            throw new InvalidOperationException("Failed to create SparseStrip composite pipeline layout.");
+        }
+    }
+
+    private static BufferBindingType GetGroup0BindingType(uint binding) => binding switch
+    {
+        0u or 8u => BufferBindingType.Uniform,
+        1u or 2u or 9u => BufferBindingType.ReadOnlyStorage,
+        _ => BufferBindingType.Storage
+    };
+
+    private static BufferBindingType GetGroup1BindingType(uint binding) =>
+        binding == 8u ? BufferBindingType.ReadOnlyStorage : BufferBindingType.Storage;
+
+    private ComputeStage CreateComputeStage(
+        string key,
+        string entryPoint,
+        ReadOnlySpan<uint> g0Bindings,
+        ReadOnlySpan<uint> g1Bindings)
+    {
+        ComputeStage stage = default;
+        var e0 = stackalloc BindGroupLayoutEntry[g0Bindings.Length];
+        for (int i = 0; i < g0Bindings.Length; i++)
+        {
+            uint b = g0Bindings[i];
+            e0[i] = new BindGroupLayoutEntry
+            {
+                Binding = b,
+                Visibility = ShaderStage.Compute,
+                Buffer = new BufferBindingLayout
+                {
+                    Type = GetGroup0BindingType(b),
+                    HasDynamicOffset = b == 8u,
+                    MinBindingSize = b == 8u ? 16ul : 0ul
+                }
+            };
+        }
+        var bgl0Desc = new BindGroupLayoutDescriptor { EntryCount = (uint)g0Bindings.Length, Entries = e0 };
+        stage.Bgl0 = _context.Api.DeviceCreateBindGroupLayout(_context.Device, &bgl0Desc);
+        if (stage.Bgl0 == null)
+        {
+            throw new InvalidOperationException($"Failed to create SparseStrip group-0 bind-group layout for '{entryPoint}'.");
+        }
+
+        var layouts = stackalloc BindGroupLayout*[2];
+        layouts[0] = stage.Bgl0;
+        uint layoutCount = 1u;
+
+        if (!g1Bindings.IsEmpty)
+        {
+            var e1 = stackalloc BindGroupLayoutEntry[g1Bindings.Length];
+            for (int i = 0; i < g1Bindings.Length; i++)
+            {
+                uint b = g1Bindings[i];
+                e1[i] = new BindGroupLayoutEntry
+                {
+                    Binding = b,
+                    Visibility = ShaderStage.Compute,
+                    Buffer = new BufferBindingLayout { Type = GetGroup1BindingType(b) }
+                };
+            }
+            var bgl1Desc = new BindGroupLayoutDescriptor { EntryCount = (uint)g1Bindings.Length, Entries = e1 };
+            stage.Bgl1 = _context.Api.DeviceCreateBindGroupLayout(_context.Device, &bgl1Desc);
+            if (stage.Bgl1 == null)
+            {
+                ReleaseComputeStageLayouts(ref stage);
+                throw new InvalidOperationException($"Failed to create SparseStrip group-1 bind-group layout for '{entryPoint}'.");
+            }
+            layouts[1] = stage.Bgl1;
+            layoutCount = 2u;
+        }
+
+        var plDesc = new PipelineLayoutDescriptor { BindGroupLayoutCount = layoutCount, BindGroupLayouts = layouts };
+        stage.PipelineLayout = _context.Api.DeviceCreatePipelineLayout(_context.Device, &plDesc);
+        if (stage.PipelineLayout == null)
+        {
+            ReleaseComputeStageLayouts(ref stage);
+            throw new InvalidOperationException($"Failed to create SparseStrip pipeline layout for '{entryPoint}'.");
+        }
+
+        stage.Pipeline = _pipelineCache.GetOrCreateComputePipeline(key, _computeModule, entryPoint, stage.PipelineLayout);
+        return stage;
+    }
+
+    private void ReleaseComputeStageLayouts(ref ComputeStage stage)
+    {
+        if (stage.PipelineLayout != null)
+        {
+            _context.Api.PipelineLayoutRelease(stage.PipelineLayout);
+            stage.PipelineLayout = null;
+        }
+        if (stage.Bgl1 != null)
+        {
+            _context.Api.BindGroupLayoutRelease(stage.Bgl1);
+            stage.Bgl1 = null;
+        }
+        if (stage.Bgl0 != null)
+        {
+            _context.Api.BindGroupLayoutRelease(stage.Bgl0);
+            stage.Bgl0 = null;
+        }
+        stage.Pipeline = null;
+    }
+
+    private void QueueComputeStageLayoutDisposal(ref ComputeStage stage)
+    {
+        if (stage.PipelineLayout != null)
+        {
+            _context.QueuePipelineLayoutDisposal((nint)stage.PipelineLayout);
+            stage.PipelineLayout = null;
+        }
+        if (stage.Bgl1 != null)
+        {
+            _context.QueueBindGroupLayoutDisposal((nint)stage.Bgl1);
+            stage.Bgl1 = null;
+        }
+        if (stage.Bgl0 != null)
+        {
+            _context.QueueBindGroupLayoutDisposal((nint)stage.Bgl0);
+            stage.Bgl0 = null;
+        }
+        stage.Pipeline = null;
+    }
+
     private void EnsureComputePipelines()
     {
         if (_computeModule != null)
@@ -785,70 +969,23 @@ public sealed unsafe class SparseStripVectorEngine : IDisposable
             Shaders.SparseStripComputeShader,
             "SparseStripCompute");
 
-        _flattenPipeline = _pipelineCache.GetOrCreateComputePipeline("SS_Flatten", _computeModule, "cs_flatten_paths");
-        _prepareBinPipeline = _pipelineCache.GetOrCreateComputePipeline("SS_PrepBin", _computeModule, "cs_prepare_bin_dispatch");
-        _binTilesPipeline = _pipelineCache.GetOrCreateComputePipeline("SS_BinTiles", _computeModule, "cs_bin_tile_segments");
-        _prepareSortPipeline = _pipelineCache.GetOrCreateComputePipeline("SS_PrepSort", _computeModule, "cs_prepare_sort_dispatch");
-        _padSortPipeline = _pipelineCache.GetOrCreateComputePipeline("SS_PadSort", _computeModule, "cs_pad_sort_entries");
-        _bitonicLocalPipeline = _pipelineCache.GetOrCreateComputePipeline("SS_BitonicLocal", _computeModule, "cs_bitonic_sort_local");
-        _scanTilesLocalPipeline = _pipelineCache.GetOrCreateComputePipeline("SS_ScanTilesLocal", _computeModule, "cs_scan_unique_tiles_local");
-        _scanBlocksPipeline = _pipelineCache.GetOrCreateComputePipeline("SS_ScanBlocks", _computeModule, "cs_scan_block_totals");
-        _scatterTilesPipeline = _pipelineCache.GetOrCreateComputePipeline("SS_ScatterTiles", _computeModule, "cs_scatter_active_tiles");
-        _rasterizeTilesPipeline = _pipelineCache.GetOrCreateComputePipeline("SS_RasterTiles", _computeModule, "cs_rasterize_active_tiles");
-        _countRowsPipeline = _pipelineCache.GetOrCreateComputePipeline("SS_CountRows", _computeModule, "cs_count_row_strips");
-        _scanRowsLocalPipeline = _pipelineCache.GetOrCreateComputePipeline("SS_ScanRowsLocal", _computeModule, "cs_scan_row_counts_local");
-        _scanRowBlocksPipeline = _pipelineCache.GetOrCreateComputePipeline("SS_ScanRowBlocks", _computeModule, "cs_scan_row_blocks");
-        _emitStripsPipeline = _pipelineCache.GetOrCreateComputePipeline("SS_EmitStrips", _computeModule, "cs_emit_sparse_strips");
-        _fineCompositePipeline = _pipelineCache.GetOrCreateComputePipeline("SS_FineComposite", _computeModule, "cs_fine_composite_strips");
-
-        // Explicit dynamic-offset layouts for outer bitonic sort & local merge pipelines.
-        var stepEntries = stackalloc BindGroupLayoutEntry[3];
-        stepEntries[0] = new BindGroupLayoutEntry
-        {
-            Binding = 4,
-            Visibility = ShaderStage.Compute,
-            Buffer = new BufferBindingLayout { Type = BufferBindingType.Storage }
-        };
-        stepEntries[1] = new BindGroupLayoutEntry
-        {
-            Binding = 7,
-            Visibility = ShaderStage.Compute,
-            Buffer = new BufferBindingLayout { Type = BufferBindingType.Storage }
-        };
-        stepEntries[2] = new BindGroupLayoutEntry
-        {
-            Binding = 8,
-            Visibility = ShaderStage.Compute,
-            Buffer = new BufferBindingLayout { Type = BufferBindingType.Uniform, HasDynamicOffset = true, MinBindingSize = 16 }
-        };
-        var stepBglDesc = new BindGroupLayoutDescriptor { EntryCount = 3, Entries = stepEntries };
-        _bitonicStepLayout = _context.Api.DeviceCreateBindGroupLayout(_context.Device, &stepBglDesc);
-        BindGroupLayout* stepBgl = _bitonicStepLayout;
-        var stepPlDesc = new PipelineLayoutDescriptor { BindGroupLayoutCount = 1, BindGroupLayouts = &stepBgl };
-        _bitonicStepPipelineLayout = _context.Api.DeviceCreatePipelineLayout(_context.Device, &stepPlDesc);
-        _bitonicStepPipeline = _pipelineCache.GetOrCreateComputePipeline(
-            "SS_BitonicStep", _computeModule, "cs_bitonic_sort_step", _bitonicStepPipelineLayout);
-
-        var mergeEntries = stackalloc BindGroupLayoutEntry[2];
-        mergeEntries[0] = new BindGroupLayoutEntry
-        {
-            Binding = 7,
-            Visibility = ShaderStage.Compute,
-            Buffer = new BufferBindingLayout { Type = BufferBindingType.Storage }
-        };
-        mergeEntries[1] = new BindGroupLayoutEntry
-        {
-            Binding = 8,
-            Visibility = ShaderStage.Compute,
-            Buffer = new BufferBindingLayout { Type = BufferBindingType.Uniform, HasDynamicOffset = true, MinBindingSize = 16 }
-        };
-        var mergeBglDesc = new BindGroupLayoutDescriptor { EntryCount = 2, Entries = mergeEntries };
-        _bitonicMergeLayout = _context.Api.DeviceCreateBindGroupLayout(_context.Device, &mergeBglDesc);
-        BindGroupLayout* mergeBgl = _bitonicMergeLayout;
-        var mergePlDesc = new PipelineLayoutDescriptor { BindGroupLayoutCount = 1, BindGroupLayouts = &mergeBgl };
-        _bitonicMergePipelineLayout = _context.Api.DeviceCreatePipelineLayout(_context.Device, &mergePlDesc);
-        _bitonicMergeLocalPipeline = _pipelineCache.GetOrCreateComputePipeline(
-            "SS_BitonicMergeLocal", _computeModule, "cs_bitonic_merge_local", _bitonicMergePipelineLayout);
+        _flattenStage = CreateComputeStage("SS_Flatten", "cs_flatten_paths", [0, 1, 2, 3, 4], []);
+        _prepareBinStage = CreateComputeStage("SS_PrepBin", "cs_prepare_bin_dispatch", [0, 4, 5], []);
+        _binTilesStage = CreateComputeStage("SS_BinTiles", "cs_bin_tile_segments", [0, 3, 4, 6, 7], []);
+        _prepareSortStage = CreateComputeStage("SS_PrepSort", "cs_prepare_sort_dispatch", [0, 4, 5, 9], [7]);
+        _padSortStage = CreateComputeStage("SS_PadSort", "cs_pad_sort_entries", [4, 7], []);
+        _bitonicLocalStage = CreateComputeStage("SS_BitonicLocal", "cs_bitonic_sort_local", [7], []);
+        _bitonicStepStage = CreateComputeStage("SS_BitonicStep", "cs_bitonic_sort_step", [4, 7, 8], []);
+        _bitonicMergeLocalStage = CreateComputeStage("SS_BitonicMergeLocal", "cs_bitonic_merge_local", [7, 8], []);
+        _scanTilesLocalStage = CreateComputeStage("SS_ScanTilesLocal", "cs_scan_unique_tiles_local", [4, 7], [0, 1]);
+        _scanBlocksStage = CreateComputeStage("SS_ScanBlocks", "cs_scan_block_totals", [0, 4, 5], [1]);
+        _scatterTilesStage = CreateComputeStage("SS_ScatterTiles", "cs_scatter_active_tiles", [0, 4, 7], [0, 1, 2, 3]);
+        _rasterizeTilesStage = CreateComputeStage("SS_RasterTiles", "cs_rasterize_active_tiles", [4, 6, 7], [2, 4]);
+        _countRowsStage = CreateComputeStage("SS_CountRows", "cs_count_row_strips", [0, 1, 4], [2, 3]);
+        _scanRowsLocalStage = CreateComputeStage("SS_ScanRowsLocal", "cs_scan_row_counts_local", [4], [1, 3]);
+        _scanRowBlocksStage = CreateComputeStage("SS_ScanRowBlocks", "cs_scan_row_blocks", [0, 4], [1, 7]);
+        _emitStripsStage = CreateComputeStage("SS_EmitStrips", "cs_emit_sparse_strips", [0, 4], [1, 2, 3, 4, 5, 6]);
+        _fineCompositeStage = CreateComputeStage("SS_FineComposite", "cs_fine_composite_strips", [0, 1, 4], [5, 6, 8, 9]);
     }
 
     private void EnsureGpuBuffers(uint viewportWidth, uint viewportHeight, float dpiScale, Vector4 clearColor)
@@ -992,7 +1129,7 @@ public sealed unsafe class SparseStripVectorEngine : IDisposable
         }
     }
 
-    private BindGroup* CreateAutoComputeBindGroup0(ComputePipeline* pipeline, ReadOnlySpan<uint> bindings)
+    private BindGroup* CreateComputeBindGroup0(BindGroupLayout* layout, ReadOnlySpan<uint> bindings)
     {
         var entries = stackalloc BindGroupEntry[bindings.Length];
         for (int i = 0; i < bindings.Length; i++)
@@ -1008,19 +1145,28 @@ public sealed unsafe class SparseStripVectorEngine : IDisposable
                 5u => _indirectSlotsBuffer!,
                 6u => _tileSegmentsBuffer!,
                 7u => _sortEntriesBuffer!,
+                8u => _sortStepUniformsBuffer!,
                 9u => _sortStepSpecsBuffer!,
                 _ => throw new ArgumentOutOfRangeException(nameof(bindings))
             };
-            entries[i] = new BindGroupEntry { Binding = b, Buffer = buf.BufferPtr, Offset = 0, Size = buf.Size };
+            entries[i] = new BindGroupEntry
+            {
+                Binding = b,
+                Buffer = buf.BufferPtr,
+                Offset = 0,
+                Size = b == 8u ? 16ul : buf.Size
+            };
         }
-        BindGroupLayout* layout = _context.Api.ComputePipelineGetBindGroupLayout(pipeline, 0);
         var desc = new BindGroupDescriptor { Layout = layout, EntryCount = (uint)bindings.Length, Entries = entries };
         BindGroup* bg = _context.Api.DeviceCreateBindGroup(_context.Device, &desc);
-        _context.Api.BindGroupLayoutRelease(layout);
+        if (bg == null)
+        {
+            throw new InvalidOperationException("Failed to create SparseStrip compute group-0 bind group.");
+        }
         return bg;
     }
 
-    private BindGroup* CreateAutoComputeBindGroup1(ComputePipeline* pipeline, ReadOnlySpan<uint> bindings)
+    private BindGroup* CreateComputeBindGroup1(BindGroupLayout* layout, ReadOnlySpan<uint> bindings)
     {
         var entries = stackalloc BindGroupEntry[bindings.Length];
         for (int i = 0; i < bindings.Length; i++)
@@ -1042,30 +1188,13 @@ public sealed unsafe class SparseStripVectorEngine : IDisposable
             };
             entries[i] = new BindGroupEntry { Binding = b, Buffer = buf.BufferPtr, Offset = 0, Size = buf.Size };
         }
-        BindGroupLayout* layout = _context.Api.ComputePipelineGetBindGroupLayout(pipeline, 1);
         var desc = new BindGroupDescriptor { Layout = layout, EntryCount = (uint)bindings.Length, Entries = entries };
         BindGroup* bg = _context.Api.DeviceCreateBindGroup(_context.Device, &desc);
-        _context.Api.BindGroupLayoutRelease(layout);
+        if (bg == null)
+        {
+            throw new InvalidOperationException("Failed to create SparseStrip compute group-1 bind group.");
+        }
         return bg;
-    }
-
-    private BindGroup* CreateBitonicStepBindGroup()
-    {
-        var entries = stackalloc BindGroupEntry[3];
-        entries[0] = new BindGroupEntry { Binding = 4, Buffer = _countersBuffer!.BufferPtr, Offset = 0, Size = _countersBuffer.Size };
-        entries[1] = new BindGroupEntry { Binding = 7, Buffer = _sortEntriesBuffer!.BufferPtr, Offset = 0, Size = _sortEntriesBuffer.Size };
-        entries[2] = new BindGroupEntry { Binding = 8, Buffer = _sortStepUniformsBuffer!.BufferPtr, Offset = 0, Size = 16 };
-        var desc = new BindGroupDescriptor { Layout = _bitonicStepLayout, EntryCount = 3, Entries = entries };
-        return _context.Api.DeviceCreateBindGroup(_context.Device, &desc);
-    }
-
-    private BindGroup* CreateBitonicMergeBindGroup()
-    {
-        var entries = stackalloc BindGroupEntry[2];
-        entries[0] = new BindGroupEntry { Binding = 7, Buffer = _sortEntriesBuffer!.BufferPtr, Offset = 0, Size = _sortEntriesBuffer.Size };
-        entries[1] = new BindGroupEntry { Binding = 8, Buffer = _sortStepUniformsBuffer!.BufferPtr, Offset = 0, Size = 16 };
-        var desc = new BindGroupDescriptor { Layout = _bitonicMergeLayout, EntryCount = 2, Entries = entries };
-        return _context.Api.DeviceCreateBindGroup(_context.Device, &desc);
     }
 
     private void ReleaseBindGroup(BindGroup* bg)
@@ -1125,28 +1254,37 @@ public sealed unsafe class SparseStripVectorEngine : IDisposable
         _gradientStopsBuffer?.Dispose();
         _computePixelsBuffer?.Dispose();
 
-        if (_bitonicStepPipelineLayout != null)
+        _pipelineCache.Dispose();
+
+        ReleaseComputeStageLayouts(ref _flattenStage);
+        ReleaseComputeStageLayouts(ref _prepareBinStage);
+        ReleaseComputeStageLayouts(ref _binTilesStage);
+        ReleaseComputeStageLayouts(ref _prepareSortStage);
+        ReleaseComputeStageLayouts(ref _padSortStage);
+        ReleaseComputeStageLayouts(ref _bitonicLocalStage);
+        ReleaseComputeStageLayouts(ref _bitonicStepStage);
+        ReleaseComputeStageLayouts(ref _bitonicMergeLocalStage);
+        ReleaseComputeStageLayouts(ref _scanTilesLocalStage);
+        ReleaseComputeStageLayouts(ref _scanBlocksStage);
+        ReleaseComputeStageLayouts(ref _scatterTilesStage);
+        ReleaseComputeStageLayouts(ref _rasterizeTilesStage);
+        ReleaseComputeStageLayouts(ref _countRowsStage);
+        ReleaseComputeStageLayouts(ref _scanRowsLocalStage);
+        ReleaseComputeStageLayouts(ref _scanRowBlocksStage);
+        ReleaseComputeStageLayouts(ref _emitStripsStage);
+        ReleaseComputeStageLayouts(ref _fineCompositeStage);
+
+        if (_compositePipelineLayout != null)
         {
-            _context.Api.PipelineLayoutRelease(_bitonicStepPipelineLayout);
-            _bitonicStepPipelineLayout = null;
+            _context.Api.PipelineLayoutRelease(_compositePipelineLayout);
+            _compositePipelineLayout = null;
         }
-        if (_bitonicStepLayout != null)
+        if (_compositeBindGroupLayout != null)
         {
-            _context.Api.BindGroupLayoutRelease(_bitonicStepLayout);
-            _bitonicStepLayout = null;
-        }
-        if (_bitonicMergePipelineLayout != null)
-        {
-            _context.Api.PipelineLayoutRelease(_bitonicMergePipelineLayout);
-            _bitonicMergePipelineLayout = null;
-        }
-        if (_bitonicMergeLayout != null)
-        {
-            _context.Api.BindGroupLayoutRelease(_bitonicMergeLayout);
-            _bitonicMergeLayout = null;
+            _context.Api.BindGroupLayoutRelease(_compositeBindGroupLayout);
+            _compositeBindGroupLayout = null;
         }
 
-        _pipelineCache.Dispose();
         GC.SuppressFinalize(this);
     }
 
@@ -1189,25 +1327,32 @@ public sealed unsafe class SparseStripVectorEngine : IDisposable
                     }
                 }
                 _retainedFrameBindGroups.Clear();
-                if (_bitonicStepPipelineLayout != null)
+                QueueComputeStageLayoutDisposal(ref _flattenStage);
+                QueueComputeStageLayoutDisposal(ref _prepareBinStage);
+                QueueComputeStageLayoutDisposal(ref _binTilesStage);
+                QueueComputeStageLayoutDisposal(ref _prepareSortStage);
+                QueueComputeStageLayoutDisposal(ref _padSortStage);
+                QueueComputeStageLayoutDisposal(ref _bitonicLocalStage);
+                QueueComputeStageLayoutDisposal(ref _bitonicStepStage);
+                QueueComputeStageLayoutDisposal(ref _bitonicMergeLocalStage);
+                QueueComputeStageLayoutDisposal(ref _scanTilesLocalStage);
+                QueueComputeStageLayoutDisposal(ref _scanBlocksStage);
+                QueueComputeStageLayoutDisposal(ref _scatterTilesStage);
+                QueueComputeStageLayoutDisposal(ref _rasterizeTilesStage);
+                QueueComputeStageLayoutDisposal(ref _countRowsStage);
+                QueueComputeStageLayoutDisposal(ref _scanRowsLocalStage);
+                QueueComputeStageLayoutDisposal(ref _scanRowBlocksStage);
+                QueueComputeStageLayoutDisposal(ref _emitStripsStage);
+                QueueComputeStageLayoutDisposal(ref _fineCompositeStage);
+                if (_compositePipelineLayout != null)
                 {
-                    _context.QueuePipelineLayoutDisposal((nint)_bitonicStepPipelineLayout);
-                    _bitonicStepPipelineLayout = null;
+                    _context.QueuePipelineLayoutDisposal((nint)_compositePipelineLayout);
+                    _compositePipelineLayout = null;
                 }
-                if (_bitonicStepLayout != null)
+                if (_compositeBindGroupLayout != null)
                 {
-                    _context.QueueBindGroupLayoutDisposal((nint)_bitonicStepLayout);
-                    _bitonicStepLayout = null;
-                }
-                if (_bitonicMergePipelineLayout != null)
-                {
-                    _context.QueuePipelineLayoutDisposal((nint)_bitonicMergePipelineLayout);
-                    _bitonicMergePipelineLayout = null;
-                }
-                if (_bitonicMergeLayout != null)
-                {
-                    _context.QueueBindGroupLayoutDisposal((nint)_bitonicMergeLayout);
-                    _bitonicMergeLayout = null;
+                    _context.QueueBindGroupLayoutDisposal((nint)_compositeBindGroupLayout);
+                    _compositeBindGroupLayout = null;
                 }
                 _context.QueuePipelineCacheDisposal(_pipelineCache);
             }

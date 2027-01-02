@@ -351,20 +351,44 @@ void on_device_req(WGPURequestDeviceStatus st, WGPUDevice dev, const char*, void
     r->done.store(true, std::memory_order_release);
 }
 
+void on_device_lost(WGPUDeviceLostReason reason, const char* message, void*) {
+    if (reason != WGPUDeviceLostReason_Destroyed) {
+        std::cerr << "[SparseStripSlugTest] WebGPU device lost (reason="
+                  << static_cast<int>(reason) << "): "
+                  << (message != nullptr ? message : "") << std::endl;
+    }
+}
+
+void on_uncaptured_error(WGPUErrorType type, const char* message, void*) {
+    std::cerr << "[SparseStripSlugTest] WebGPU error (type="
+              << static_cast<int>(type) << "): "
+              << (message != nullptr ? message : "") << std::endl;
+}
+
+WGPUInstanceBackendFlags platform_backends() {
+#if defined(__APPLE__)
+    return WGPUInstanceBackend_Metal;
+#elif defined(_WIN32)
+    return WGPUInstanceBackend_DX12;
+#else
+    return WGPUInstanceBackend_Vulkan;
+#endif
+}
+
 bool acquire_wgpu_device(WGPUInstance& inst, WGPUAdapter& adapter, WGPUDevice& device, WGPUQueue& queue) {
+    WGPUInstanceExtras extras{};
+    extras.chain.sType = static_cast<WGPUSType>(WGPUSType_InstanceExtras);
+    extras.backends = platform_backends();
+    extras.flags = WGPUInstanceFlag_Validation;
+
     WGPUInstanceDescriptor idesc{};
+    idesc.nextInChain = &extras.chain;
     inst = wgpuCreateInstance(&idesc);
     if (inst == nullptr) {
         return false;
     }
     WGPUInstanceEnumerateAdapterOptions opts{};
-#if defined(__APPLE__)
-    opts.backends = WGPUInstanceBackend_Metal;
-#elif defined(_WIN32)
-    opts.backends = WGPUInstanceBackend_DX12;
-#else
-    opts.backends = WGPUInstanceBackend_Vulkan;
-#endif
+    opts.backends = platform_backends();
     const std::size_t count = wgpuInstanceEnumerateAdapters(inst, &opts, nullptr);
     if (count == 0U) {
         return false;
@@ -376,8 +400,18 @@ bool acquire_wgpu_device(WGPUInstance& inst, WGPUAdapter& adapter, WGPUDevice& d
         wgpuAdapterRelease(adapters[i]);
     }
 
+    WGPUAdapterProperties props{};
+    wgpuAdapterGetProperties(adapter, &props);
+    std::cout << "[SparseStripSlugTest] Adapter='"
+              << (props.name != nullptr ? props.name : "unknown")
+              << "' backend=" << static_cast<int>(props.backendType)
+              << " type=" << static_cast<int>(props.adapterType) << std::endl;
+
     DeviceRequest req{};
     WGPUDeviceDescriptor ddesc{};
+    ddesc.label = "ProGPU SparseStrip & Slug Test Device";
+    ddesc.defaultQueue.label = "ProGPU SparseStrip & Slug Test Queue";
+    ddesc.deviceLostCallback = on_device_lost;
     wgpuAdapterRequestDevice(adapter, &ddesc, on_device_req, &req);
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
     while (!req.done.load(std::memory_order_acquire)) {
@@ -389,6 +423,7 @@ bool acquire_wgpu_device(WGPUInstance& inst, WGPUAdapter& adapter, WGPUDevice& d
     if (req.device == nullptr) {
         return false;
     }
+    wgpuDeviceSetUncapturedErrorCallback(req.device, on_uncaptured_error, nullptr);
     device = req.device;
     queue = wgpuDeviceGetQueue(device);
     return queue != nullptr;
@@ -761,25 +796,32 @@ void test_slug_stem_boost_and_2x2_rgss_differential(WGPUDevice device, WGPUQueue
 }  // namespace
 
 int main() {
+    std::cout << "[SparseStripSlugTest] Phase 1: execution policy" << std::endl;
     test_execution_policy();
 
     WGPUInstance inst = nullptr;
     WGPUAdapter adapter = nullptr;
     WGPUDevice device = nullptr;
     WGPUQueue queue = nullptr;
+    std::cout << "[SparseStripSlugTest] Phase 2: acquire WebGPU device" << std::endl;
     check(acquire_wgpu_device(inst, adapter, device, queue),
-        "WebGPU adapter/device acquisition succeeded on Vulkan/Lavapipe");
+        "WebGPU adapter/device acquisition succeeded");
 
+    std::cout << "[SparseStripSlugTest] Phase 3: sparse-strip 5-path differential" << std::endl;
     test_sparse_strip_all_5_paths(device, queue);
+    std::cout << "[SparseStripSlugTest] Phase 4: semi-transparent clear, zoomed gradients & buffer reuse" << std::endl;
     test_sparse_strip_semitransparent_clear_zoomed_gradients_and_buffer_reuse(device, queue);
+    std::cout << "[SparseStripSlugTest] Phase 5: slug 4-path differential & 20-frame pinch-zoom" << std::endl;
     test_slug_all_4_paths_and_pinch_zoom(device, queue);
+    std::cout << "[SparseStripSlugTest] Phase 6: slug 2x2 RGSS & stem boost differential" << std::endl;
     test_slug_stem_boost_and_2x2_rgss_differential(device, queue);
 
+    std::cout << "[SparseStripSlugTest] Phase 7: cleanup" << std::endl;
     wgpuQueueRelease(queue);
     wgpuDeviceRelease(device);
     wgpuAdapterRelease(adapter);
     wgpuInstanceRelease(inst);
 
-    std::cout << "ALL ProGPU.Native Sparse-Strip & Slug tests PASSED!\n";
+    std::cout << "ALL ProGPU.Native Sparse-Strip & Slug tests PASSED!" << std::endl;
     return 0;
 }

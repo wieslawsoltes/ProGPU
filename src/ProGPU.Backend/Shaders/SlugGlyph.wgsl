@@ -124,7 +124,8 @@ fn slug_cubic_root_between(k: vec4<f32>, start: f32, end: f32, rising: bool) -> 
     var low = start;
     var high = end;
     var t = 0.5 * (start + end);
-    for (var step = 0u; step < SLUG_CUBIC_ROOT_STEPS; step = step + 1u) {
+    let steps = select(0u, SLUG_CUBIC_ROOT_STEPS, start < end);
+    for (var step = 0u; step < steps; step = step + 1u) {
         let val = slug_cubic_value(k, t);
         let before = (val <= 0.0) == rising;
         low = select(low, t, before);
@@ -254,7 +255,8 @@ fn slug_eval_curve_ray_x(
         let turns = slug_cubic_turns(ky);
         var start_t = 0.0;
         var start_below = q0.y <= 0.0;
-        for (var part = 0u; part < 3u; part = part + 1u) {
+        let part_count = select(0u, 3u, kind == SLUG_CURVE_CUBIC);
+        for (var part = 0u; part < part_count; part = part + 1u) {
             let is_last = part == 2u;
             let end_t = select(select(turns.x, turns.y, part == 1u), 1.0, is_last);
             if (end_t <= start_t) {
@@ -460,25 +462,33 @@ fn fs_slug_glyph(input: SlugVertexOutput) -> @location(0) vec4<f32> {
     }
 
     let hdr = slug_headers[input.glyph_index];
-    var raw_cov = 0.0;
-
-    if (input.sample_mode == SLUG_SAMPLE_ALIASED) {
-        raw_cov = slug_evaluate_single_point(input.local_pos, inv_footprint, hdr, true);
-    } else if (input.sample_mode == SLUG_SAMPLE_SUPERSAMPLED_2X2) {
-        // 2x2 rotated grid supersampling (RGSS) for extreme grazing 3D angles & tiny text.
-        let half_inv = inv_footprint * 2.0;
-        let o0 = em_dx * -0.375 + em_dy * -0.125;
-        let o1 = em_dx *  0.125 + em_dy * -0.375;
-        let o2 = em_dx *  0.375 + em_dy *  0.125;
-        let o3 = em_dx * -0.125 + em_dy *  0.375;
-        raw_cov = 0.25 * (
-            slug_evaluate_single_point(input.local_pos + o0, half_inv, hdr, false) +
-            slug_evaluate_single_point(input.local_pos + o1, half_inv, hdr, false) +
-            slug_evaluate_single_point(input.local_pos + o2, half_inv, hdr, false) +
-            slug_evaluate_single_point(input.local_pos + o3, half_inv, hdr, false));
-    } else {
-        raw_cov = slug_evaluate_single_point(input.local_pos, inv_footprint, hdr, false);
+    let has_bands = hdr.h_band_count > 0u || hdr.v_band_count > 0u;
+    let is_aliased = (input.sample_mode == SLUG_SAMPLE_ALIASED);
+    let is_rgss = (input.sample_mode == SLUG_SAMPLE_SUPERSAMPLED_2X2);
+    let sample_count = select(0u, select(1u, 4u, is_rgss), has_bands);
+    let eval_inv_fp = select(inv_footprint, inv_footprint * 2.0, is_rgss);
+    var acc_cov = 0.0;
+    for (var s = 0u; s < sample_count; s = s + 1u) {
+        var offset = vec2<f32>(0.0, 0.0);
+        if (is_rgss) {
+            // 2x2 rotated grid supersampling (RGSS) for extreme grazing 3D angles & tiny text.
+            var ox = -0.375;
+            var oy = -0.125;
+            if (s == 1u) {
+                ox = 0.125;
+                oy = -0.375;
+            } else if (s == 2u) {
+                ox = 0.375;
+                oy = 0.125;
+            } else if (s == 3u) {
+                ox = -0.125;
+                oy = 0.375;
+            }
+            offset = em_dx * ox + em_dy * oy;
+        }
+        acc_cov = acc_cov + slug_evaluate_single_point(input.local_pos + offset, eval_inv_fp, hdr, is_aliased);
     }
+    let raw_cov = select(acc_cov, 0.25 * acc_cov, is_rgss);
 
     let coverage = slug_finalize_coverage(raw_cov, input.extra.x, input.instance_flags, input.extra.z);
     if (coverage <= 0.0) {
@@ -553,23 +563,32 @@ fn cs_slug_glyph(@builtin(global_invocation_id) global_id: vec3<u32>) {
 
         let inv_footprint = vec2<f32>(1.0 / footprint_x, 1.0 / footprint_y);
         let hdr = slug_headers[inst.glyph_index];
-        var raw_cov = 0.0;
-        if (inst.sample_mode == SLUG_SAMPLE_ALIASED) {
-            raw_cov = slug_evaluate_single_point(local_pos, inv_footprint, hdr, true);
-        } else if (inst.sample_mode == SLUG_SAMPLE_SUPERSAMPLED_2X2) {
-            let half_inv = inv_footprint * 2.0;
-            let o0 = local_dx * -0.375 + local_dy * -0.125;
-            let o1 = local_dx *  0.125 + local_dy * -0.375;
-            let o2 = local_dx *  0.375 + local_dy *  0.125;
-            let o3 = local_dx * -0.125 + local_dy *  0.375;
-            raw_cov = 0.25 * (
-                slug_evaluate_single_point(local_pos + o0, half_inv, hdr, false) +
-                slug_evaluate_single_point(local_pos + o1, half_inv, hdr, false) +
-                slug_evaluate_single_point(local_pos + o2, half_inv, hdr, false) +
-                slug_evaluate_single_point(local_pos + o3, half_inv, hdr, false));
-        } else {
-            raw_cov = slug_evaluate_single_point(local_pos, inv_footprint, hdr, false);
+        let has_bands = hdr.h_band_count > 0u || hdr.v_band_count > 0u;
+        let is_aliased = (inst.sample_mode == SLUG_SAMPLE_ALIASED);
+        let is_rgss = (inst.sample_mode == SLUG_SAMPLE_SUPERSAMPLED_2X2);
+        let sample_count = select(0u, select(1u, 4u, is_rgss), has_bands);
+        let eval_inv_fp = select(inv_footprint, inv_footprint * 2.0, is_rgss);
+        var acc_cov = 0.0;
+        for (var s = 0u; s < sample_count; s = s + 1u) {
+            var offset = vec2<f32>(0.0, 0.0);
+            if (is_rgss) {
+                var ox = -0.375;
+                var oy = -0.125;
+                if (s == 1u) {
+                    ox = 0.125;
+                    oy = -0.375;
+                } else if (s == 2u) {
+                    ox = 0.375;
+                    oy = 0.125;
+                } else if (s == 3u) {
+                    ox = -0.125;
+                    oy = 0.375;
+                }
+                offset = local_dx * ox + local_dy * oy;
+            }
+            acc_cov = acc_cov + slug_evaluate_single_point(local_pos + offset, eval_inv_fp, hdr, is_aliased);
         }
+        let raw_cov = select(acc_cov, 0.25 * acc_cov, is_rgss);
 
         let coverage = slug_finalize_coverage(raw_cov, inst.extra.x, inst.flags, inst.extra.z);
         if (coverage > 0.0) {

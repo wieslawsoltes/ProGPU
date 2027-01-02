@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.Numerics;
 using Microsoft.UI.Xaml;
 using ProGPU.Backend;
+using ProGPU.Compute;
 using ProGPU.Fonts.Inter;
 using ProGPU.Scene;
 using ProGPU.Text;
@@ -14,9 +16,67 @@ namespace ProGPU.Tests.Headless;
 [Collection("HeadlessTests")]
 public sealed class SparseStripCompositorRenderTests
 {
+    private sealed class WebGpuErrorCapture : IDisposable
+    {
+        private readonly List<string> _errors = new();
+
+        public WebGpuErrorCapture()
+        {
+            WgpuContext.OnWebGpuError += OnError;
+        }
+
+        private void OnError(ErrorType type, string message)
+        {
+            lock (_errors)
+            {
+                _errors.Add($"[{type}] {message}");
+            }
+        }
+
+        public string Summary
+        {
+            get
+            {
+                lock (_errors)
+                {
+                    return _errors.Count == 0 ? "none" : string.Join(" | ", _errors);
+                }
+            }
+        }
+
+        public int Count
+        {
+            get
+            {
+                lock (_errors)
+                {
+                    return _errors.Count;
+                }
+            }
+        }
+
+        public void Dispose()
+        {
+            WgpuContext.OnWebGpuError -= OnError;
+        }
+    }
+
+    private static string FormatDiagnostics(HeadlessWindow window, WebGpuErrorCapture errors) =>
+        $"Adapter='{window.Context.AdapterName}', Backend={window.Context.AdapterBackendType}, " +
+        $"Dx12Compiler={window.Context.SelectedDx12ShaderCompiler}, " +
+        $"Samples={window.Compositor.Options.PrimarySampleCount}, " +
+        $"SSPath={window.Compositor.SparseStripResolvedExecutionPath}, " +
+        $"SlugPath={window.Compositor.SlugGlyphResolvedExecutionPath}, " +
+        $"SSBatches={window.Compositor.LastFrameSparseStripBatchCount}, " +
+        $"SSPaths={window.Compositor.LastFrameSparseStripPathCount}, " +
+        $"SlugInst={window.Compositor.LastFrameSlugGlyphInstanceCount}, " +
+        $"SlugCached={window.Compositor.SlugGlyphCachedCount}, " +
+        $"WebGpuErrors=[{errors.Summary}]";
+
     [Fact]
     public void DefaultAtlasEngineDoesNotAllocateSparseStripOrSlugResources()
     {
+        using var errors = new WebGpuErrorCapture();
         using var window = new HeadlessWindow(96, 96, renderFormat: TextureFormat.Bgra8Unorm)
         {
             Content = new CadZoomViewportVisual(1.0f)
@@ -27,6 +87,7 @@ public sealed class SparseStripCompositorRenderTests
 
         window.Render();
 
+        Assert.True(errors.Count == 0, $"Unexpected WebGPU errors: {errors.Summary}");
         Assert.Null(window.Compositor.SparseStripResolvedExecutionPath);
         Assert.Null(window.Compositor.SlugGlyphResolvedExecutionPath);
         Assert.Equal(0, window.Compositor.LastFrameSparseStripBatchCount);
@@ -38,6 +99,7 @@ public sealed class SparseStripCompositorRenderTests
     public void SparseStripCompositorPreservesMixedDrawOrderStrokesEvenOddAndGradients()
     {
         const uint size = 96;
+        using var errors = new WebGpuErrorCapture();
         using var window = new HeadlessWindow(size, size, renderFormat: TextureFormat.Bgra8Unorm)
         {
             Content = new MixedSparseStripSceneVisual()
@@ -47,25 +109,28 @@ public sealed class SparseStripCompositorRenderTests
 
         window.Render();
 
+        string diag = FormatDiagnostics(window, errors);
+        Assert.True(errors.Count == 0, $"Unexpected WebGPU errors. {diag}");
+
         // Zero PathAtlas / GlyphAtlas allocations on SparseStrip + Slug path!
         Assert.Equal(0, window.Compositor.PathAtlas.CachedPathCount);
         Assert.Equal(0, window.Compositor.Atlas.CachedGlyphCount);
-        Assert.True(window.Compositor.LastFrameSparseStripPathCount >= 3);
-        Assert.True(window.Compositor.LastFrameSlugGlyphInstanceCount > 0);
-        Assert.True(window.Compositor.LastFrameSparseStripBatchCount >= 2);
+        Assert.True(window.Compositor.LastFrameSparseStripPathCount >= 3, diag);
+        Assert.True(window.Compositor.LastFrameSlugGlyphInstanceCount > 0, diag);
+        Assert.True(window.Compositor.LastFrameSparseStripBatchCount >= 2, diag);
 
         byte[] rgba = window.ReadPixels();
         // Inside red border of filled+stroked box (left edge around x=10, y=48)
         var strokePx = ReadRgba(rgba, size, 10, 48);
-        Assert.True(strokePx.R > 180 && strokePx.G < 80, $"Expected red stroke pixel, got ({strokePx.R},{strokePx.G},{strokePx.B}).");
+        Assert.True(strokePx.R > 180 && strokePx.G < 80, $"Expected red stroke pixel, got ({strokePx.R},{strokePx.G},{strokePx.B},{strokePx.A}). {diag}");
 
         // Inside EvenOdd ring wall at (24, 48) should be green
         var ringWall = ReadRgba(rgba, size, 24, 48);
-        Assert.True(ringWall.G > 180 && ringWall.R < 80, $"Expected green EvenOdd wall, got ({ringWall.R},{ringWall.G},{ringWall.B}).");
+        Assert.True(ringWall.G > 180 && ringWall.R < 80, $"Expected green EvenOdd wall, got ({ringWall.R},{ringWall.G},{ringWall.B},{ringWall.A}). {diag}");
 
         // Later blue SparseStrip rect after text at (72, 72)
         var topBlueRect = ReadRgba(rgba, size, 72, 72);
-        Assert.True(topBlueRect.B > 180 && topBlueRect.R < 80, $"Expected later blue SparseStrip rect on top, got ({topBlueRect.R},{topBlueRect.G},{topBlueRect.B}).");
+        Assert.True(topBlueRect.B > 180 && topBlueRect.R < 80, $"Expected later blue SparseStrip rect on top, got ({topBlueRect.R},{topBlueRect.G},{topBlueRect.B},{topBlueRect.A}). {diag}");
     }
 
     [Fact]
@@ -73,6 +138,7 @@ public sealed class SparseStripCompositorRenderTests
     {
         const uint width = 160;
         const uint height = 160;
+        using var errors = new WebGpuErrorCapture();
         var visual = new CadZoomViewportVisual(1.0f);
         using var window = new HeadlessWindow(width, height, renderFormat: TextureFormat.Bgra8Unorm)
         {
@@ -96,6 +162,9 @@ public sealed class SparseStripCompositorRenderTests
             visual.SetZoom(zoomFactors[frame]);
             window.Render();
 
+            string diag = FormatDiagnostics(window, errors);
+            Assert.True(errors.Count == 0, $"Zoom {zoomFactors[frame]}x hit WebGPU errors. {diag}");
+
             // Zero PathAtlas or GlyphAtlas allocations or evictions throughout the entire pinch-zoom sweep!
             Assert.Equal(0, window.Compositor.PathAtlas.CachedPathCount);
             Assert.Equal(initialPathAtlasGen, window.Compositor.PathAtlas.Generation);
@@ -104,9 +173,9 @@ public sealed class SparseStripCompositorRenderTests
             Assert.Equal(initialGlyphAtlasGen, window.Compositor.Atlas.Generation);
 
             // SparseStrip and Slug actually rendered the CAD geometry & labels
-            Assert.True(window.Compositor.LastFrameSparseStripPathCount > 0);
-            Assert.True(window.Compositor.LastFrameSlugGlyphInstanceCount > 0);
-            Assert.True(window.Compositor.SlugGlyphCachedCount > 0);
+            Assert.True(window.Compositor.LastFrameSparseStripPathCount > 0, diag);
+            Assert.True(window.Compositor.LastFrameSlugGlyphInstanceCount > 0, diag);
+            Assert.True(window.Compositor.SlugGlyphCachedCount > 0, diag);
 
             // After frame 0 cache population, zero curve/band bytes are re-uploaded during pinch-zoom!
             if (frame > 0)
@@ -119,7 +188,7 @@ public sealed class SparseStripCompositorRenderTests
             int coloredPixels = CountNonBackgroundPixels(pixels, bgR: 10, bgG: 10, bgB: 15, tolerance: 12);
             Assert.True(
                 coloredPixels > 100,
-                $"Zoom {zoomFactors[frame]}x produced only {coloredPixels} visible pixels.");
+                $"Zoom {zoomFactors[frame]}x produced only {coloredPixels} visible pixels. {diag}");
         }
     }
 
@@ -128,6 +197,7 @@ public sealed class SparseStripCompositorRenderTests
     {
         const uint logicalSize = 96;
         const uint physicalSize = 192;
+        using var errors = new WebGpuErrorCapture();
         var visual = new CadZoomViewportVisual(1.5f);
         using var window = new HeadlessWindow(
             logicalSize,
@@ -157,12 +227,75 @@ public sealed class SparseStripCompositorRenderTests
             dpiScale: 2.0f,
             highDpiTarget.ViewPtr);
 
+        string diag = FormatDiagnostics(window, errors);
+        Assert.True(errors.Count == 0, $"Unexpected WebGPU errors. {diag}");
         Assert.Equal(0, window.Compositor.PathAtlas.CachedPathCount);
         Assert.Equal(0, window.Compositor.Atlas.CachedGlyphCount);
         byte[] pixels = highDpiTarget.ReadPixels();
         Assert.Equal((int)(physicalSize * physicalSize * 4), pixels.Length);
         int lit = CountNonBackgroundPixels(pixels, 0, 0, 0, tolerance: 8);
-        Assert.True(lit > 500, $"Expected > 500 lit physical pixels at 2x DPI with 4x MSAA, got {lit}.");
+        Assert.True(lit > 500, $"Expected > 500 lit physical pixels at 2x DPI with 4x MSAA, got {lit}. {diag}");
+    }
+
+    [Fact]
+    public void SparseStripAndSlugRenderCleanlySingleSampleAndDirectEngines()
+    {
+        const uint size = 96;
+        using var errors = new WebGpuErrorCapture();
+        using var window = new HeadlessWindow(
+            size,
+            size,
+            compositorOptions: CompositorOptions.Default with { PrimarySampleCount = 1 },
+            renderFormat: TextureFormat.Rgba8Unorm)
+        {
+            Content = new MixedSparseStripSceneVisual()
+        };
+        window.Compositor.ClearColor = new Vector4(0f, 0f, 0f, 1f);
+        window.Compositor.VectorEngine = Compositor.VectorRenderingEngine.SparseStrip;
+
+        window.Render();
+
+        string diag = FormatDiagnostics(window, errors);
+        Assert.True(errors.Count == 0, $"Unexpected WebGPU errors (1x compositor). {diag}");
+        byte[] rgba = window.ReadPixels();
+        var ringWall = ReadRgba(rgba, size, 24, 48);
+        Assert.True(ringWall.G > 180 && ringWall.R < 80, $"1x compositor expected green ring wall, got ({ringWall.R},{ringWall.G},{ringWall.B},{ringWall.A}). {diag}");
+        var topBlueRect = ReadRgba(rgba, size, 72, 72);
+        Assert.True(topBlueRect.B > 180 && topBlueRect.R < 80, $"1x compositor expected blue rect, got ({topBlueRect.R},{topBlueRect.G},{topBlueRect.B},{topBlueRect.A}). {diag}");
+
+        // Direct SparseStripVectorEngine (NativeCompute indirect + RasterShader hybrid)
+        uint[] directPixels = new uint[size * size];
+        using var ssDirect = new SparseStripVectorEngine(window.Context, GpuComputeExecutionPreference.NativeCompute);
+        ssDirect.BeginFrame();
+        ssDirect.AddPath(CreateRectPath(16f, 16f, 80f, 80f), Matrix4x4.Identity, new SolidColorBrush(new Vector4(0f, 1f, 0f, 1f)));
+        SparseCounters ssCounters = ssDirect.RenderToRgbaBuffer(size, size, 1f, new Vector4(0f, 0f, 0f, 1f), directPixels, usePureComputeComposite: false);
+        Assert.True(errors.Count == 0, $"Unexpected WebGPU errors (direct SparseStrip). {diag}");
+        uint centerWord = directPixels[48 * size + 48];
+        Assert.True(
+            ((centerWord >> 8) & 255u) > 200u,
+            $"Direct SparseStrip NativeCompute expected green at center, got 0x{centerWord:X8}, counters=(flat={ssCounters.FlatLineCount}, tileSegs={ssCounters.TileSegCount}, tiles={ssCounters.ActiveTileCount}, rows={ssCounters.ActiveRowCount}, strips={ssCounters.StripCount}, alphas={ssCounters.AlphaColCount}, overflow={ssCounters.OverflowFlags}). {diag}");
+
+        // Direct SlugGlyphEngine (RasterShader fragment path)
+        using var slugDirect = new SlugGlyphEngine(window.Context, GpuComputeExecutionPreference.RasterShader);
+        slugDirect.BeginFrame();
+        var vp = new Matrix4x4(
+            2f / size, 0f, 0f, 0f,
+            0f, -2f / size, 0f, 0f,
+            0f, 0f, 1f, 0f,
+            -1f, 1f, 0f, 1f);
+        ushort gid = InterFontFamily.Regular.GetGlyphIndex('O');
+        Assert.True(slugDirect.AddGlyph(InterFontFamily.Regular, gid, 56f, Matrix4x4.CreateTranslation(24f, 68f, 0f), new Vector4(1f, 1f, 1f, 1f)) >= 0);
+        slugDirect.RenderToRgbaBuffer(in vp, size, size, 1f, directPixels, clearColor: 0xFF000000u);
+        Assert.True(errors.Count == 0, $"Unexpected WebGPU errors (direct Slug). {diag}");
+        int slugLit = 0;
+        for (int i = 0; i < directPixels.Length; i++)
+        {
+            if ((directPixels[i] & 0xFFu) > 20u)
+            {
+                slugLit++;
+            }
+        }
+        Assert.True(slugLit > 50, $"Direct Slug RasterShader expected > 50 lit pixels, got {slugLit}. {diag}");
     }
 
     private static (byte R, byte G, byte B, byte A) ReadRgba(byte[] pixels, uint width, int x, int y)

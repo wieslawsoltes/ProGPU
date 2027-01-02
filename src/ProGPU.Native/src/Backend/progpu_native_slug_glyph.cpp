@@ -506,8 +506,8 @@ inline std::uint32_t blend_slug_pixel(
     }
 #elif defined(PROGPU_SLUG_SIMD_NEON)
     if (use_simd) {
-        const float src_arr[4] = {color[0] * src_a, color[1] * src_a, color[2] * src_a, src_a};
-        const float dst_arr[4] = {
+        alignas(16) const float src_arr[4] = {color[0] * src_a, color[1] * src_a, color[2] * src_a, src_a};
+        alignas(16) const float dst_arr[4] = {
             static_cast<float>(dst_word & 255U),
             static_cast<float>((dst_word >> 8U) & 255U),
             static_cast<float>((dst_word >> 16U) & 255U),
@@ -517,7 +517,7 @@ inline std::uint32_t blend_slug_pixel(
         const float32x4_t v_dst = vmulq_f32(vld1q_f32(dst_arr), vdupq_n_f32(1.0F / 255.0F));
         const float32x4_t v_res = vaddq_f32(v_src, vmulq_f32(v_dst, vdupq_n_f32(1.0F - src_a)));
         const float32x4_t v_clamped = vminq_f32(vmaxq_f32(v_res, vdupq_n_f32(0.0F)), vdupq_n_f32(1.0F));
-        float out[4];
+        alignas(16) float out[4];
         vst1q_f32(out, vmulq_f32(v_clamped, vdupq_n_f32(255.0F)));
         return static_cast<std::uint32_t>(std::lround(out[0])) |
                (static_cast<std::uint32_t>(std::lround(out[1])) << 8U) |
@@ -1055,7 +1055,7 @@ void render_simd(
     }
     const float inv_w = 2.0F / static_cast<float>(width);
     const float inv_h = 2.0F / static_cast<float>(height);
-    const float offs_init[4] = {0.5F, 1.5F, 2.5F, 3.5F};
+    alignas(16) const float offs_init[4] = {0.5F, 1.5F, 2.5F, 3.5F};
     const float32x4_t v_lane_offs = vld1q_f32(offs_init);
     const float32x4_t v_inv_w = vdupq_n_f32(inv_w);
     const float32x4_t v_one = vdupq_n_f32(1.0F);
@@ -1114,7 +1114,14 @@ void render_simd(
                 const float32x4_t fp_x = vmaxq_f32(vsqrtq_f32(vaddq_f32(vmulq_f32(dxx, dxx), vmulq_f32(dyx, dyx))), v_eps);
                 const float32x4_t fp_y = vmaxq_f32(vsqrtq_f32(vaddq_f32(vmulq_f32(dxy, dxy), vmulq_f32(dyy, dyy))), v_eps);
 
-                float a_ex[4], a_ey[4], a_dxx[4], a_dxy[4], a_dyx[4], a_dyy[4], a_fpx[4], a_fpy[4];
+                alignas(16) float a_ex[4];
+                alignas(16) float a_ey[4];
+                alignas(16) float a_dxx[4];
+                alignas(16) float a_dxy[4];
+                alignas(16) float a_dyx[4];
+                alignas(16) float a_dyy[4];
+                alignas(16) float a_fpx[4];
+                alignas(16) float a_fpy[4];
                 vst1q_f32(a_ex, ex);
                 vst1q_f32(a_ey, ey);
                 vst1q_f32(a_dxx, dxx);

@@ -508,8 +508,8 @@ CpuStripBuildResult build_strips_cpu_impl(
         } else
 #elif defined(PROGPU_SPARSE_SIMD_NEON)
         if (use_simd) {
-            const float r0_init[4] = {0.0F, 1.0F, 2.0F, 3.0F};
-            const float r1_init[4] = {1.0F, 2.0F, 3.0F, 4.0F};
+            alignas(16) const float r0_init[4] = {0.0F, 1.0F, 2.0F, 3.0F};
+            alignas(16) const float r1_init[4] = {1.0F, 2.0F, 3.0F, 4.0F};
             const float32x4_t v_r0 = vld1q_f32(r0_init);
             const float32x4_t v_r1 = vld1q_f32(r1_init);
             const float32x4_t v_zero = vdupq_n_f32(0.0F);
@@ -571,9 +571,13 @@ CpuStripBuildResult build_strips_cpu_impl(
                 }
             }
 
-            vst1q_f32(row_delta.data(), v_row_delta);
+            alignas(16) float rd_arr[4];
+            vst1q_f32(rd_arr, v_row_delta);
+            for (int r = 0; r < 4; ++r) {
+                row_delta[static_cast<std::size_t>(r)] = rd_arr[r];
+            }
             for (int c = 0; c < 4; ++c) {
-                float col_arr[4];
+                alignas(16) float col_arr[4];
                 vst1q_f32(col_arr, v_col_area[c]);
                 for (int r = 0; r < 4; ++r) {
                     area[static_cast<std::size_t>(r)][static_cast<std::size_t>(c)] = col_arr[r];
@@ -845,8 +849,8 @@ inline std::uint32_t blend_src_over_pixel(
     }
 #elif defined(PROGPU_SPARSE_SIMD_NEON)
     if (use_simd) {
-        const float src_arr[4] = {paint[0] * src_a, paint[1] * src_a, paint[2] * src_a, src_a};
-        const float dst_arr[4] = {
+        alignas(16) const float src_arr[4] = {paint[0] * src_a, paint[1] * src_a, paint[2] * src_a, src_a};
+        alignas(16) const float dst_arr[4] = {
             static_cast<float>(dst_word & 255U),
             static_cast<float>((dst_word >> 8U) & 255U),
             static_cast<float>((dst_word >> 16U) & 255U),
@@ -856,7 +860,7 @@ inline std::uint32_t blend_src_over_pixel(
         const float32x4_t v_dst = vmulq_f32(vld1q_f32(dst_arr), vdupq_n_f32(1.0F / 255.0F));
         const float32x4_t v_res = vaddq_f32(v_src, vmulq_f32(v_dst, vdupq_n_f32(1.0F - src_a)));
         const float32x4_t v_clamped = vminq_f32(vmaxq_f32(v_res, vdupq_n_f32(0.0F)), vdupq_n_f32(1.0F));
-        float out[4];
+        alignas(16) float out[4];
         vst1q_f32(out, vmulq_f32(v_clamped, vdupq_n_f32(255.0F)));
         return static_cast<std::uint32_t>(std::lround(out[0])) |
                (static_cast<std::uint32_t>(std::lround(out[1])) << 8U) |
@@ -1984,22 +1988,51 @@ struct progpu_native_sparse_strip_context final {
                 return PROGPU_NATIVE_STATUS_INTERNAL_ERROR;
             }
 
+            bool dispatch_ok = true;
             auto dispatch_direct = [&](const ComputeStage& st, const std::vector<std::uint32_t>& b0, const std::vector<std::uint32_t>& b1, std::uint32_t x, std::uint32_t y) {
+                if (!dispatch_ok) {
+                    return;
+                }
                 WGPUBindGroup bg0 = make_bg(st.bgl0, g0_bufs, b0, true);
+                if (bg0 == nullptr) {
+                    dispatch_ok = false;
+                    return;
+                }
+                WGPUBindGroup bg1 = nullptr;
+                if (!b1.empty()) {
+                    bg1 = make_bg(st.bgl1, g1_bufs, b1, false);
+                    if (bg1 == nullptr) {
+                        dispatch_ok = false;
+                        return;
+                    }
+                }
                 wgpuComputePassEncoderSetPipeline(pass, st.pipeline);
                 wgpuComputePassEncoderSetBindGroup(pass, 0U, bg0, 0U, nullptr);
-                if (!b1.empty()) {
-                    WGPUBindGroup bg1 = make_bg(st.bgl1, g1_bufs, b1, false);
+                if (bg1 != nullptr) {
                     wgpuComputePassEncoderSetBindGroup(pass, 1U, bg1, 0U, nullptr);
                 }
                 wgpuComputePassEncoderDispatchWorkgroups(pass, x, y, 1U);
             };
             auto dispatch_indirect = [&](const ComputeStage& st, const std::vector<std::uint32_t>& b0, const std::vector<std::uint32_t>& b1, std::uint32_t slot) {
+                if (!dispatch_ok) {
+                    return;
+                }
                 WGPUBindGroup bg0 = make_bg(st.bgl0, g0_bufs, b0, true);
+                if (bg0 == nullptr) {
+                    dispatch_ok = false;
+                    return;
+                }
+                WGPUBindGroup bg1 = nullptr;
+                if (!b1.empty()) {
+                    bg1 = make_bg(st.bgl1, g1_bufs, b1, false);
+                    if (bg1 == nullptr) {
+                        dispatch_ok = false;
+                        return;
+                    }
+                }
                 wgpuComputePassEncoderSetPipeline(pass, st.pipeline);
                 wgpuComputePassEncoderSetBindGroup(pass, 0U, bg0, 0U, nullptr);
-                if (!b1.empty()) {
-                    WGPUBindGroup bg1 = make_bg(st.bgl1, g1_bufs, b1, false);
+                if (bg1 != nullptr) {
                     wgpuComputePassEncoderSetBindGroup(pass, 1U, bg1, 0U, nullptr);
                 }
                 wgpuComputePassEncoderDispatchWorkgroupsIndirect(pass, indirect_slots_buf.buf, static_cast<std::uint64_t>(slot) * 16U);
@@ -2016,7 +2049,7 @@ struct progpu_native_sparse_strip_context final {
             // Stage 3: Pad & GPU bitonic sort
             dispatch_indirect(pad_sort, {4U, 7U}, {}, kIndirectPad);
             dispatch_indirect(bitonic_local, {7U}, {}, kIndirectSortLocal);
-            for (std::size_t s = 0U; s < cached_sort_specs.size(); ++s) {
+            for (std::size_t s = 0U; dispatch_ok && s < cached_sort_specs.size(); ++s) {
                 const std::uint32_t dyn_off = static_cast<std::uint32_t>(s) * 256U;
                 const std::uint64_t ind_off = (static_cast<std::uint64_t>(kIndirectSortStepsBase) + s) * 16U;
                 if (cached_sort_specs[s].is_local_merge != 0U) {
@@ -2048,6 +2081,12 @@ struct progpu_native_sparse_strip_context final {
 
             wgpuComputePassEncoderEnd(pass);
             wgpuComputePassEncoderRelease(pass);
+
+            if (!dispatch_ok) {
+                wgpuCommandEncoderRelease(encoder);
+                release_bgs();
+                return PROGPU_NATIVE_STATUS_INTERNAL_ERROR;
+            }
 
             WGPUCommandBufferDescriptor cb_desc{};
             WGPUCommandBuffer compute_cmd = wgpuCommandEncoderFinish(encoder, &cb_desc);

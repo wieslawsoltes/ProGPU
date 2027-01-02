@@ -24,6 +24,10 @@ public sealed unsafe class SlugGlyphEngine : IDisposable
     private readonly GpuComputeExecutionPath _resolvedExecutionPath;
 
     private ShaderModule* _shaderModule;
+    private BindGroupLayout* _renderBindGroupLayout;
+    private PipelineLayout* _renderPipelineLayout;
+    private BindGroupLayout* _computeBindGroupLayout;
+    private PipelineLayout* _computePipelineLayout;
     private ComputePipeline* _computePipeline;
 
     private GpuBuffer? _uniformBuffer;
@@ -222,6 +226,7 @@ public sealed unsafe class SlugGlyphEngine : IDisposable
         }
 
         EnsureShaderModule();
+        EnsureRenderLayouts();
         string pipelineKey = $"SlugGlyph_{targetFormat}_{sampleCount}_{blendMode}";
         RenderPipeline* pipeline = _pipelineCache.GetOrCreateRenderPipeline(
             pipelineKey,
@@ -235,6 +240,7 @@ public sealed unsafe class SlugGlyphEngine : IDisposable
             sampleCount: Math.Max(1u, sampleCount),
             cullMode: CullMode.None,
             blendMode: blendMode,
+            pipelineLayout: _renderPipelineLayout,
             sourceAlphaMode: GpuTextureAlphaMode.Premultiplied);
 
         var entries = stackalloc BindGroupEntry[6];
@@ -245,10 +251,12 @@ public sealed unsafe class SlugGlyphEngine : IDisposable
         entries[4] = new BindGroupEntry { Binding = 4, Buffer = _curvesBuffer!.BufferPtr, Offset = 0, Size = _curvesBuffer.Size };
         entries[5] = new BindGroupEntry { Binding = 5, Buffer = _instancesBuffer.BufferPtr, Offset = 0, Size = _instancesBuffer.Size };
 
-        BindGroupLayout* layout = _context.Api.RenderPipelineGetBindGroupLayout(pipeline, 0);
-        var bgDesc = new BindGroupDescriptor { Layout = layout, EntryCount = 6, Entries = entries };
+        var bgDesc = new BindGroupDescriptor { Layout = _renderBindGroupLayout, EntryCount = 6, Entries = entries };
         BindGroup* bindGroup = _context.Api.DeviceCreateBindGroup(_context.Device, &bgDesc);
-        _context.Api.BindGroupLayoutRelease(layout);
+        if (bindGroup == null)
+        {
+            throw new InvalidOperationException("Failed to create SlugGlyph render bind group.");
+        }
 
         _context.Api.RenderPassEncoderSetPipeline(pass, pipeline);
         _context.Api.RenderPassEncoderSetBindGroup(pass, 0, bindGroup, 0, null);
@@ -340,9 +348,14 @@ public sealed unsafe class SlugGlyphEngine : IDisposable
     private void RenderViaComputeShader(uint width, uint height, Span<uint> rgbaPixels, uint clearColor)
     {
         EnsureShaderModule();
+        EnsureComputeLayouts();
         if (_computePipeline == null)
         {
-            _computePipeline = _pipelineCache.GetOrCreateComputePipeline("SlugGlyphCompute", _shaderModule, "cs_slug_glyph");
+            _computePipeline = _pipelineCache.GetOrCreateComputePipeline(
+                "SlugGlyphCompute",
+                _shaderModule,
+                "cs_slug_glyph",
+                _computePipelineLayout);
         }
 
         uint pixelCount = checked(width * height);
@@ -369,10 +382,12 @@ public sealed unsafe class SlugGlyphEngine : IDisposable
         entries[5] = new BindGroupEntry { Binding = 5, Buffer = _instancesBuffer!.BufferPtr, Offset = 0, Size = _instancesBuffer.Size };
         entries[6] = new BindGroupEntry { Binding = 6, Buffer = _computePixelsBuffer.BufferPtr, Offset = 0, Size = _computePixelsBuffer.Size };
 
-        BindGroupLayout* layout = _context.Api.ComputePipelineGetBindGroupLayout(_computePipeline, 0);
-        var bgDesc = new BindGroupDescriptor { Layout = layout, EntryCount = 7, Entries = entries };
+        var bgDesc = new BindGroupDescriptor { Layout = _computeBindGroupLayout, EntryCount = 7, Entries = entries };
         BindGroup* bindGroup = _context.Api.DeviceCreateBindGroup(_context.Device, &bgDesc);
-        _context.Api.BindGroupLayoutRelease(layout);
+        if (bindGroup == null)
+        {
+            throw new InvalidOperationException("Failed to create SlugGlyph compute bind group.");
+        }
 
         var encoderDesc = new CommandEncoderDescriptor();
         CommandEncoder* encoder = _context.Api.DeviceCreateCommandEncoder(_context.Device, &encoderDesc);
@@ -399,6 +414,113 @@ public sealed unsafe class SlugGlyphEngine : IDisposable
         if (_shaderModule == null)
         {
             _shaderModule = _pipelineCache.GetOrCreateShader("SlugGlyphShader", Shaders.SlugGlyphShader, "SlugGlyph");
+        }
+    }
+
+    private void EnsureRenderLayouts()
+    {
+        if (_renderPipelineLayout != null && _renderBindGroupLayout != null)
+        {
+            return;
+        }
+
+        var entries = stackalloc BindGroupLayoutEntry[6];
+        entries[0] = new BindGroupLayoutEntry
+        {
+            Binding = 0,
+            Visibility = ShaderStage.Vertex | ShaderStage.Fragment,
+            Buffer = new BufferBindingLayout { Type = BufferBindingType.Uniform }
+        };
+        entries[1] = new BindGroupLayoutEntry
+        {
+            Binding = 1,
+            Visibility = ShaderStage.Vertex | ShaderStage.Fragment,
+            Buffer = new BufferBindingLayout { Type = BufferBindingType.ReadOnlyStorage }
+        };
+        entries[2] = new BindGroupLayoutEntry
+        {
+            Binding = 2,
+            Visibility = ShaderStage.Fragment,
+            Buffer = new BufferBindingLayout { Type = BufferBindingType.ReadOnlyStorage }
+        };
+        entries[3] = new BindGroupLayoutEntry
+        {
+            Binding = 3,
+            Visibility = ShaderStage.Fragment,
+            Buffer = new BufferBindingLayout { Type = BufferBindingType.ReadOnlyStorage }
+        };
+        entries[4] = new BindGroupLayoutEntry
+        {
+            Binding = 4,
+            Visibility = ShaderStage.Fragment,
+            Buffer = new BufferBindingLayout { Type = BufferBindingType.ReadOnlyStorage }
+        };
+        entries[5] = new BindGroupLayoutEntry
+        {
+            Binding = 5,
+            Visibility = ShaderStage.Vertex | ShaderStage.Fragment,
+            Buffer = new BufferBindingLayout { Type = BufferBindingType.ReadOnlyStorage }
+        };
+
+        var bglDesc = new BindGroupLayoutDescriptor { EntryCount = 6, Entries = entries };
+        _renderBindGroupLayout = _context.Api.DeviceCreateBindGroupLayout(_context.Device, &bglDesc);
+        if (_renderBindGroupLayout == null)
+        {
+            throw new InvalidOperationException("Failed to create SlugGlyph render bind-group layout.");
+        }
+
+        BindGroupLayout* bgl = _renderBindGroupLayout;
+        var plDesc = new PipelineLayoutDescriptor { BindGroupLayoutCount = 1, BindGroupLayouts = &bgl };
+        _renderPipelineLayout = _context.Api.DeviceCreatePipelineLayout(_context.Device, &plDesc);
+        if (_renderPipelineLayout == null)
+        {
+            throw new InvalidOperationException("Failed to create SlugGlyph render pipeline layout.");
+        }
+    }
+
+    private void EnsureComputeLayouts()
+    {
+        if (_computePipelineLayout != null && _computeBindGroupLayout != null)
+        {
+            return;
+        }
+
+        var entries = stackalloc BindGroupLayoutEntry[7];
+        entries[0] = new BindGroupLayoutEntry
+        {
+            Binding = 0,
+            Visibility = ShaderStage.Compute,
+            Buffer = new BufferBindingLayout { Type = BufferBindingType.Uniform }
+        };
+        for (uint i = 1u; i <= 5u; i++)
+        {
+            entries[i] = new BindGroupLayoutEntry
+            {
+                Binding = i,
+                Visibility = ShaderStage.Compute,
+                Buffer = new BufferBindingLayout { Type = BufferBindingType.ReadOnlyStorage }
+            };
+        }
+        entries[6] = new BindGroupLayoutEntry
+        {
+            Binding = 6,
+            Visibility = ShaderStage.Compute,
+            Buffer = new BufferBindingLayout { Type = BufferBindingType.Storage }
+        };
+
+        var bglDesc = new BindGroupLayoutDescriptor { EntryCount = 7, Entries = entries };
+        _computeBindGroupLayout = _context.Api.DeviceCreateBindGroupLayout(_context.Device, &bglDesc);
+        if (_computeBindGroupLayout == null)
+        {
+            throw new InvalidOperationException("Failed to create SlugGlyph compute bind-group layout.");
+        }
+
+        BindGroupLayout* bgl = _computeBindGroupLayout;
+        var plDesc = new PipelineLayoutDescriptor { BindGroupLayoutCount = 1, BindGroupLayouts = &bgl };
+        _computePipelineLayout = _context.Api.DeviceCreatePipelineLayout(_context.Device, &plDesc);
+        if (_computePipelineLayout == null)
+        {
+            throw new InvalidOperationException("Failed to create SlugGlyph compute pipeline layout.");
         }
     }
 
@@ -516,6 +638,28 @@ public sealed unsafe class SlugGlyphEngine : IDisposable
         _instancesBuffer?.Dispose();
         _computePixelsBuffer?.Dispose();
         _pipelineCache.Dispose();
+
+        if (_renderPipelineLayout != null)
+        {
+            _context.Api.PipelineLayoutRelease(_renderPipelineLayout);
+            _renderPipelineLayout = null;
+        }
+        if (_renderBindGroupLayout != null)
+        {
+            _context.Api.BindGroupLayoutRelease(_renderBindGroupLayout);
+            _renderBindGroupLayout = null;
+        }
+        if (_computePipelineLayout != null)
+        {
+            _context.Api.PipelineLayoutRelease(_computePipelineLayout);
+            _computePipelineLayout = null;
+        }
+        if (_computeBindGroupLayout != null)
+        {
+            _context.Api.BindGroupLayoutRelease(_computeBindGroupLayout);
+            _computeBindGroupLayout = null;
+        }
+
         GC.SuppressFinalize(this);
     }
 
@@ -543,6 +687,26 @@ public sealed unsafe class SlugGlyphEngine : IDisposable
                     }
                 }
                 _retainedFrameBindGroups.Clear();
+                if (_renderPipelineLayout != null)
+                {
+                    _context.QueuePipelineLayoutDisposal((nint)_renderPipelineLayout);
+                    _renderPipelineLayout = null;
+                }
+                if (_renderBindGroupLayout != null)
+                {
+                    _context.QueueBindGroupLayoutDisposal((nint)_renderBindGroupLayout);
+                    _renderBindGroupLayout = null;
+                }
+                if (_computePipelineLayout != null)
+                {
+                    _context.QueuePipelineLayoutDisposal((nint)_computePipelineLayout);
+                    _computePipelineLayout = null;
+                }
+                if (_computeBindGroupLayout != null)
+                {
+                    _context.QueueBindGroupLayoutDisposal((nint)_computeBindGroupLayout);
+                    _computeBindGroupLayout = null;
+                }
                 _context.QueuePipelineCacheDisposal(_pipelineCache);
             }
         }
