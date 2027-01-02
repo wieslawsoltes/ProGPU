@@ -102,4 +102,28 @@ theorem font_api_mobile_browser_search_dirs_nonempty (platform : FontPlatformKin
     2 ≤ platformTotalFontDirCount platform true := by
   cases platform <;> decide
 
+/-- `src/ProGPU.Text/OpenTypeTextShaper.cs`: thread-local 2-generation shaping cache admits only
+    context-free, variation-free, default-feature runs of length `≤ 512`, and caps each
+    generation at `2048` entries (`≤ 4096` total). -/
+def admitDesignUnitShapingCache
+    (textLen : Nat) (hasContext : Bool) (hasVariations : Bool) (hasCustomFeatures : Bool) : Bool :=
+  decide (textLen ≤ 512) && !hasContext && !hasVariations && !hasCustomFeatures
+
+def rotateTwoGenCache (currentCount prevCount maxPerGen : Nat) : Nat × Nat :=
+  if currentCount ≥ maxPerGen then (1, min currentCount maxPerGen) else (currentCount + 1, prevCount)
+
+theorem open_type_design_unit_cache_admissibility_and_bound
+    (textLen cur prev : Nat) (hcur : cur ≤ 2048) (hprev : prev ≤ 2048) :
+    admitDesignUnitShapingCache 513 false false false = false ∧
+    admitDesignUnitShapingCache textLen true false false = false ∧
+    admitDesignUnitShapingCache textLen false true false = false ∧
+    admitDesignUnitShapingCache textLen false false true = false ∧
+    (rotateTwoGenCache cur prev 2048).1 + (rotateTwoGenCache cur prev 2048).2 ≤ 4096 := by
+  refine ⟨by decide, ?_, ?_, ?_, ?_⟩
+  · simp [admitDesignUnitShapingCache]
+  · simp [admitDesignUnitShapingCache]
+  · simp [admitDesignUnitShapingCache]
+  · unfold rotateTwoGenCache
+    split <;> omega
+
 end ProGpuLean.Src.ProGPUText.Root
