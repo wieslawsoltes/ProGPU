@@ -132,7 +132,7 @@ inline void populate_frame_capture_summary(
     summary.archive_checksum = cap.trailer.archive_checksum;
 }
 
-inline void ensure_frame_capture_timestamp_resources(
+PROGPU_NATIVE_NOINLINE void ensure_frame_capture_timestamp_resources(
     progpu_native_engine& engine) noexcept {
     const bool want_timestamps = engine.frame_capture_enabled &&
         (engine.frame_capture_options.flags & PROGPU_NATIVE_FRAME_CAPTURE_OPT_TIMESTAMPS) != 0U;
@@ -498,141 +498,18 @@ inline std::uint64_t saturating_add_u64(std::uint64_t a, std::uint64_t b) noexce
         : (a + b);
 }
 
-template<typename RenderFn>
-inline progpu_native_status execute_render_with_optional_frame_capture(
+PROGPU_NATIVE_NOINLINE void finalize_frame_capture_slow(
     progpu_native_engine* engine,
     const progpu_native_scene_frame& target,
     const void* stream_bytes,
     std::size_t stream_size,
-    RenderFn&& render_fn) noexcept {
-    if (!engine->frame_capture_enabled || engine->frame_capture_in_bands) {
-        return render_fn();
-    }
-
-    ensure_frame_capture_timestamp_resources(*engine);
-    engine->frame_capture_active_passes.clear();
-
-    frame_capture_session session{};
-    session.engine = engine;
-
-    struct frame_capture_sink_guard final {
-        progpu::native::webgpu::counted::frame_capture_pass_sink* previous;
-        explicit frame_capture_sink_guard(
-            progpu::native::webgpu::counted::frame_capture_pass_sink* current) noexcept
-            : previous(progpu::native::webgpu::counted::active_frame_capture_sink) {
-            progpu::native::webgpu::counted::active_frame_capture_sink = current;
-        }
-        ~frame_capture_sink_guard() noexcept {
-            progpu::native::webgpu::counted::active_frame_capture_sink = previous;
-        }
-    };
-
-    progpu::native::webgpu::counted::frame_capture_pass_sink sink{};
-    sink.user_data = &session;
-    sink.query_set = engine->frame_capture_query_set;
-    sink.resolve_buffer = engine->frame_capture_timestamp_resolve_buffer;
-    sink.readback_buffer = engine->frame_capture_timestamp_readback_buffer;
-    sink.max_timestamp_slots = engine->frame_capture_allocated_max_passes * 2U;
-    sink.on_begin_pass = [](
-        void* ud,
-        void* encoder,
-        bool is_compute,
-        bool allow_timestamp,
-        std::string_view label,
-        std::uint32_t& begin_slot,
-        std::uint32_t& end_slot) noexcept -> bool {
-        auto* sess = static_cast<frame_capture_session*>(ud);
-        auto* eng = sess->engine;
-        if (eng->frame_capture_active_passes.size() >= progpu::profiler::kPgfcMaxPasses) {
-            return false;
-        }
-        const std::uint32_t idx =
-            static_cast<std::uint32_t>(eng->frame_capture_active_passes.size());
-        bool has_ts = false;
-        if (allow_timestamp &&
-            eng->frame_capture_query_set != nullptr &&
-            progpu::profiler::try_allocate_timestamp_pair(
-                sess->next_timestamp_pass,
-                eng->frame_capture_allocated_max_passes,
-                begin_slot,
-                end_slot)) {
-            ++sess->next_timestamp_pass;
-            has_ts = true;
-            sess->record_encoder_slots(encoder, begin_slot, end_slot);
-        }
-        progpu::profiler::frame_pass_record rec{};
-        rec.pass_index = idx;
-        rec.kind = is_compute ? progpu::profiler::frame_pass_kind::compute
-                              : progpu::profiler::frame_pass_kind::render;
-        rec.parent_pass_index = progpu::profiler::kPgfcNoParentPass;
-        rec.begin_timestamp_slot = has_ts ? begin_slot : progpu::profiler::kPgfcNoTimestampSlot;
-        rec.end_timestamp_slot = has_ts ? end_slot : progpu::profiler::kPgfcNoTimestampSlot;
-        try {
-            rec.label = label.empty()
-                ? (is_compute ? "ProGPU::ComputePass" : "ProGPU::RenderPass")
-                : std::string(label);
-            eng->frame_capture_active_passes.push_back(std::move(rec));
-            sess->pass_open = true;
-            sess->pass_start = std::chrono::steady_clock::now();
-        } catch (...) {
-            return false;
-        }
-        return has_ts;
-    };
-    sink.on_end_pass = [](void* ud) noexcept {
-        auto* sess = static_cast<frame_capture_session*>(ud);
-        auto* eng = sess->engine;
-        if (sess->pass_open && !eng->frame_capture_active_passes.empty()) {
-            const auto elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                std::chrono::steady_clock::now() - sess->pass_start).count();
-            eng->frame_capture_active_passes.back().cpu_encode_ns =
-                elapsed > 0 ? static_cast<std::uint64_t>(elapsed) : 0ULL;
-            sess->pass_open = false;
-        }
-    };
-    sink.on_draw = [](void* ud, std::uint32_t primitives) noexcept {
-        auto* sess = static_cast<frame_capture_session*>(ud);
-        auto* eng = sess->engine;
-        if (!eng->frame_capture_active_passes.empty()) {
-            auto& active = eng->frame_capture_active_passes.back();
-            active.draw_calls = saturating_add_u32(active.draw_calls, 1U);
-            active.primitive_count = saturating_add_u32(active.primitive_count, primitives);
-        }
-    };
-    sink.on_dispatch = [](void* ud, std::uint32_t workgroups) noexcept {
-        auto* sess = static_cast<frame_capture_session*>(ud);
-        auto* eng = sess->engine;
-        if (!eng->frame_capture_active_passes.empty()) {
-            auto& active = eng->frame_capture_active_passes.back();
-            active.dispatch_calls = saturating_add_u32(active.dispatch_calls, 1U);
-            active.primitive_count = saturating_add_u32(active.primitive_count, workgroups);
-        }
-    };
-    sink.on_finish_encoder = [](
-        void* ud,
-        void* encoder,
-        std::uint32_t& out_first_slot,
-        std::uint32_t& out_slot_count) noexcept {
-        auto* sess = static_cast<frame_capture_session*>(ud);
-        sess->take_encoder_slots(encoder, out_first_slot, out_slot_count);
-    };
-
-    progpu_native_status render_status = PROGPU_NATIVE_STATUS_SUCCESS;
-    {
-        const frame_capture_sink_guard sink_guard(&sink);
-        render_status = render_fn();
-    }
-    if (render_status != PROGPU_NATIVE_STATUS_SUCCESS) {
-        engine->frame_capture_active_passes.clear();
-        return render_status;
-    }
-
+    std::uint32_t resolved_slot_count) noexcept {
     try {
         bool has_hw_timestamps = false;
         std::uint64_t total_gpu_duration_ns = 0ULL;
-        if (session.resolved_slot_count > 0U) {
+        if (resolved_slot_count > 0U) {
             std::vector<std::uint64_t> ticks;
-            if (readback_frame_capture_timestamps(*engine, session.resolved_slot_count, ticks)) {
+            if (readback_frame_capture_timestamps(*engine, resolved_slot_count, ticks)) {
                 has_hw_timestamps = true;
                 for (auto& pass : engine->frame_capture_active_passes) {
                     if (pass.begin_timestamp_slot != progpu::profiler::kPgfcNoTimestampSlot &&
@@ -754,53 +631,53 @@ inline progpu_native_status execute_render_with_optional_frame_capture(
             1.0f,
             mem);
 
-        progpu::profiler::frame_graph_capture draft{};
-        draft.frame_index = engine->webgpu_dispatch.counters != nullptr
+        auto draft = std::make_unique<progpu::profiler::frame_graph_capture>();
+        draft->frame_index = engine->webgpu_dispatch.counters != nullptr
             ? (engine->webgpu_dispatch.counters->frames + 1ULL)
             : target.generation;
-        draft.viewport_width = target.width;
-        draft.viewport_height = target.height;
-        draft.dpi_scale = target.dpi_scale;
-        draft.target_format = static_cast<std::uint32_t>(engine->target_format);
-        draft.flags = 0U;
+        draft->viewport_width = target.width;
+        draft->viewport_height = target.height;
+        draft->dpi_scale = target.dpi_scale;
+        draft->target_format = static_cast<std::uint32_t>(engine->target_format);
+        draft->flags = 0U;
         if (has_hw_timestamps) {
-            draft.flags |= progpu::profiler::kCaptureFlagHasTimestamps;
+            draft->flags |= progpu::profiler::kCaptureFlagHasTimestamps;
         }
         if (stream_bytes != nullptr && stream_size > 0U) {
-            draft.flags |= progpu::profiler::kCaptureFlagHasCommandStream;
+            draft->flags |= progpu::profiler::kCaptureFlagHasCommandStream;
             const auto* raw_stream = static_cast<const std::uint8_t*>(stream_bytes);
-            draft.command_stream.assign(raw_stream, raw_stream + stream_size);
+            draft->command_stream.assign(raw_stream, raw_stream + stream_size);
         }
         if (!od_grid.empty()) {
-            draft.flags |= progpu::profiler::kCaptureFlagHasOverdraw;
+            draft->flags |= progpu::profiler::kCaptureFlagHasOverdraw;
         }
         if (engine->frame_capture_options.text_proof_digest != 0ULL &&
             engine->frame_capture_options.geometry_proof_digest != 0ULL) {
-            draft.flags |= progpu::profiler::kCaptureFlagHasFormalAttestation;
+            draft->flags |= progpu::profiler::kCaptureFlagHasFormalAttestation;
         }
-        draft.passes = engine->frame_capture_active_passes;
-        draft.memory_budget = mem;
-        draft.overdraw_width = od_w;
-        draft.overdraw_height = od_h;
-        draft.overdraw_grid = std::move(od_grid);
-        draft.trailer.text_proof_digest = engine->frame_capture_options.text_proof_digest;
-        draft.trailer.geometry_proof_digest = engine->frame_capture_options.geometry_proof_digest;
-        draft.trailer.gate_flags = 0U;
+        draft->passes = engine->frame_capture_active_passes;
+        draft->memory_budget = mem;
+        draft->overdraw_width = od_w;
+        draft->overdraw_height = od_h;
+        draft->overdraw_grid = std::move(od_grid);
+        draft->trailer.text_proof_digest = engine->frame_capture_options.text_proof_digest;
+        draft->trailer.geometry_proof_digest = engine->frame_capture_options.geometry_proof_digest;
+        draft->trailer.gate_flags = 0U;
         if (mem.is_within_budget()) {
-            draft.trailer.gate_flags |= progpu::profiler::kReplayGateFlagMemoryBudgetPassed;
+            draft->trailer.gate_flags |= progpu::profiler::kReplayGateFlagMemoryBudgetPassed;
         }
-        if (draft.trailer.text_proof_digest != 0ULL) {
-            draft.trailer.gate_flags |= progpu::profiler::kReplayGateFlagTextProofAttested;
+        if (draft->trailer.text_proof_digest != 0ULL) {
+            draft->trailer.gate_flags |= progpu::profiler::kReplayGateFlagTextProofAttested;
         }
-        if (draft.trailer.geometry_proof_digest != 0ULL) {
-            draft.trailer.gate_flags |= progpu::profiler::kReplayGateFlagGeometryProofAttested;
+        if (draft->trailer.geometry_proof_digest != 0ULL) {
+            draft->trailer.gate_flags |= progpu::profiler::kReplayGateFlagGeometryProofAttested;
         }
         std::vector<std::uint8_t> encoded;
-        progpu::profiler::frame_graph_capture decoded{};
-        if (progpu::profiler::encode_pgfc(draft, encoded) &&
-            progpu::profiler::decode_pgfc(encoded.data(), encoded.size(), decoded)) {
+        auto decoded = std::make_unique<progpu::profiler::frame_graph_capture>();
+        if (progpu::profiler::encode_pgfc(*draft, encoded) &&
+            progpu::profiler::decode_pgfc(encoded.data(), encoded.size(), *decoded)) {
             engine->frame_capture_last_bytes = std::move(encoded);
-            engine->frame_capture_last = std::move(decoded);
+            engine->frame_capture_last = std::move(*decoded);
             engine->frame_capture_has_result = true;
         } else {
             engine->frame_capture_has_result = false;
@@ -812,6 +689,146 @@ inline progpu_native_status execute_render_with_optional_frame_capture(
         engine->frame_capture_last = {};
         engine->frame_capture_last_bytes.clear();
     }
+}
+
+PROGPU_NATIVE_NOINLINE progpu_native_status execute_render_with_frame_capture_slow(
+    progpu_native_engine* engine,
+    const progpu_native_scene_frame* frame,
+    const void* stream_bytes,
+    std::size_t stream_size,
+    progpu_native_status (*render_fn)(void*) noexcept,
+    void* render_ctx) noexcept {
+    if (!engine->frame_capture_enabled || engine->frame_capture_in_bands || frame == nullptr) {
+        return render_fn(render_ctx);
+    }
+
+    progpu_native_scene_frame target{};
+    std::memcpy(&target, frame, std::min<std::size_t>(frame->struct_size, sizeof(target)));
+
+    ensure_frame_capture_timestamp_resources(*engine);
+    engine->frame_capture_active_passes.clear();
+
+    frame_capture_session session{};
+    session.engine = engine;
+
+    struct frame_capture_sink_guard final {
+        progpu::native::webgpu::counted::frame_capture_pass_sink* previous;
+        explicit frame_capture_sink_guard(
+            progpu::native::webgpu::counted::frame_capture_pass_sink* current) noexcept
+            : previous(progpu::native::webgpu::counted::active_frame_capture_sink) {
+            progpu::native::webgpu::counted::active_frame_capture_sink = current;
+        }
+        ~frame_capture_sink_guard() noexcept {
+            progpu::native::webgpu::counted::active_frame_capture_sink = previous;
+        }
+    };
+
+    progpu::native::webgpu::counted::frame_capture_pass_sink sink{};
+    sink.user_data = &session;
+    sink.query_set = engine->frame_capture_query_set;
+    sink.resolve_buffer = engine->frame_capture_timestamp_resolve_buffer;
+    sink.readback_buffer = engine->frame_capture_timestamp_readback_buffer;
+    sink.max_timestamp_slots = engine->frame_capture_allocated_max_passes * 2U;
+    sink.on_begin_pass = [](
+        void* ud,
+        void* encoder,
+        bool is_compute,
+        bool allow_timestamp,
+        std::string_view label,
+        std::uint32_t& begin_slot,
+        std::uint32_t& end_slot) noexcept -> bool {
+        auto* sess = static_cast<frame_capture_session*>(ud);
+        auto* eng = sess->engine;
+        if (eng->frame_capture_active_passes.size() >= progpu::profiler::kPgfcMaxPasses) {
+            return false;
+        }
+        const std::uint32_t idx =
+            static_cast<std::uint32_t>(eng->frame_capture_active_passes.size());
+        bool has_ts = false;
+        if (allow_timestamp &&
+            eng->frame_capture_query_set != nullptr &&
+            progpu::profiler::try_allocate_timestamp_pair(
+                sess->next_timestamp_pass,
+                eng->frame_capture_allocated_max_passes,
+                begin_slot,
+                end_slot)) {
+            ++sess->next_timestamp_pass;
+            has_ts = true;
+            sess->record_encoder_slots(encoder, begin_slot, end_slot);
+        }
+        progpu::profiler::frame_pass_record rec{};
+        rec.pass_index = idx;
+        rec.kind = is_compute ? progpu::profiler::frame_pass_kind::compute
+                              : progpu::profiler::frame_pass_kind::render;
+        rec.parent_pass_index = progpu::profiler::kPgfcNoParentPass;
+        rec.begin_timestamp_slot = has_ts ? begin_slot : progpu::profiler::kPgfcNoTimestampSlot;
+        rec.end_timestamp_slot = has_ts ? end_slot : progpu::profiler::kPgfcNoTimestampSlot;
+        try {
+            rec.label = label.empty()
+                ? (is_compute ? "ProGPU::ComputePass" : "ProGPU::RenderPass")
+                : std::string(label);
+            eng->frame_capture_active_passes.push_back(std::move(rec));
+            sess->pass_open = true;
+            sess->pass_start = std::chrono::steady_clock::now();
+        } catch (...) {
+            return false;
+        }
+        return has_ts;
+    };
+    sink.on_end_pass = [](void* ud) noexcept {
+        auto* sess = static_cast<frame_capture_session*>(ud);
+        auto* eng = sess->engine;
+        if (sess->pass_open && !eng->frame_capture_active_passes.empty()) {
+            const auto elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                std::chrono::steady_clock::now() - sess->pass_start).count();
+            eng->frame_capture_active_passes.back().cpu_encode_ns =
+                elapsed > 0 ? static_cast<std::uint64_t>(elapsed) : 0ULL;
+            sess->pass_open = false;
+        }
+    };
+    sink.on_draw = [](void* ud, std::uint32_t primitives) noexcept {
+        auto* sess = static_cast<frame_capture_session*>(ud);
+        auto* eng = sess->engine;
+        if (!eng->frame_capture_active_passes.empty()) {
+            auto& active = eng->frame_capture_active_passes.back();
+            active.draw_calls = saturating_add_u32(active.draw_calls, 1U);
+            active.primitive_count = saturating_add_u32(active.primitive_count, primitives);
+        }
+    };
+    sink.on_dispatch = [](void* ud, std::uint32_t workgroups) noexcept {
+        auto* sess = static_cast<frame_capture_session*>(ud);
+        auto* eng = sess->engine;
+        if (!eng->frame_capture_active_passes.empty()) {
+            auto& active = eng->frame_capture_active_passes.back();
+            active.dispatch_calls = saturating_add_u32(active.dispatch_calls, 1U);
+            active.primitive_count = saturating_add_u32(active.primitive_count, workgroups);
+        }
+    };
+    sink.on_finish_encoder = [](
+        void* ud,
+        void* encoder,
+        std::uint32_t& out_first_slot,
+        std::uint32_t& out_slot_count) noexcept {
+        auto* sess = static_cast<frame_capture_session*>(ud);
+        sess->take_encoder_slots(encoder, out_first_slot, out_slot_count);
+    };
+
+    progpu_native_status render_status = PROGPU_NATIVE_STATUS_SUCCESS;
+    {
+        const frame_capture_sink_guard sink_guard(&sink);
+        render_status = render_fn(render_ctx);
+    }
+    if (render_status != PROGPU_NATIVE_STATUS_SUCCESS) {
+        engine->frame_capture_active_passes.clear();
+        return render_status;
+    }
+
+    finalize_frame_capture_slow(
+        engine,
+        target,
+        stream_bytes,
+        stream_size,
+        session.resolved_slot_count);
     return render_status;
 }
 
@@ -1616,23 +1633,28 @@ progpu_native_status progpu_native_engine_render_scene(
     const progpu::native::frame_counter_frame counted(
         *engine->webgpu_dispatch.counters);
     engine->begin_semantic_image_frame();
-    if (!engine->frame_capture_enabled || frame == nullptr) {
+    if (!engine->frame_capture_enabled || engine->frame_capture_in_bands || frame == nullptr) {
         return progpu::native::execution::render_scene(engine, frame, metrics);
     }
-    progpu_native_scene_frame target{};
-    std::memcpy(&target, frame, std::min<std::size_t>(frame->struct_size, sizeof(target)));
+    struct render_scene_ctx {
+        progpu_native_engine* engine;
+        const progpu_native_scene_frame* frame;
+        progpu_native_scene_frame_metrics* metrics;
+    } ctx{engine, frame, metrics};
     const void* stream_ptr = engine->semantic_scene_snapshot.empty()
         ? nullptr
         : static_cast<const void*>(engine->semantic_scene_snapshot.data());
     const std::size_t stream_len = engine->semantic_scene_snapshot.size();
-    return execute_render_with_optional_frame_capture(
+    return execute_render_with_frame_capture_slow(
         engine,
-        target,
+        frame,
         stream_ptr,
         stream_len,
-        [&]() noexcept {
-            return progpu::native::execution::render_scene(engine, frame, metrics);
-        });
+        [](void* raw) noexcept {
+            auto* c = static_cast<render_scene_ctx*>(raw);
+            return progpu::native::execution::render_scene(c->engine, c->frame, c->metrics);
+        },
+        &ctx);
 }
 
 progpu_native_status progpu_native_engine_render_scene_borrowed(
@@ -1788,14 +1810,24 @@ progpu_native_status progpu_native_engine_render_scene_borrowed(
     target.scene_id = header.scene_id;
     target.generation = header.generation;
     engine->begin_semantic_image_frame();
-    return execute_render_with_optional_frame_capture(
+    if (!engine->frame_capture_enabled || engine->frame_capture_in_bands) {
+        return progpu::native::execution::render_scene(engine, &target, frame_metrics);
+    }
+    struct borrowed_render_ctx {
+        progpu_native_engine* engine;
+        const progpu_native_scene_frame* target;
+        progpu_native_scene_frame_metrics* frame_metrics;
+    } ctx{engine, &target, frame_metrics};
+    return execute_render_with_frame_capture_slow(
         engine,
-        target,
+        &target,
         stream,
         stream_size,
-        [&]() noexcept {
-            return progpu::native::execution::render_scene(engine, &target, frame_metrics);
-        });
+        [](void* raw) noexcept {
+            auto* c = static_cast<borrowed_render_ctx*>(raw);
+            return progpu::native::execution::render_scene(c->engine, c->target, c->frame_metrics);
+        },
+        &ctx);
 }
 
 progpu_native_status progpu_native_engine_render_scene_bands_borrowed(
@@ -2361,22 +2393,55 @@ progpu_native_status progpu_native_engine_submit_scene_stream(
         // WebGPU procedures of the engine are those of its dispatch (a provider
         // resolves them at run time).
         const progpu::native::webgpu::dispatch_scope dispatch_scope(&engine->webgpu_dispatch);
-        const progpu_native_status rendered = execute_render_with_optional_frame_capture(
-            engine,
-            target,
-            stream,
-            stream_size,
-            [&]() noexcept {
-                return progpu::native::execution::render_group_tree(
-                    engine,
-                    target,
-                    header.scene_id,
-                    header.generation,
-                    delta_metrics.record_count != 0U,
-                    scene_metrics,
-                    frame_metrics,
-                    drawn);
-            });
+        progpu_native_status rendered = PROGPU_NATIVE_STATUS_SUCCESS;
+        if (!engine->frame_capture_enabled || engine->frame_capture_in_bands) {
+            rendered = progpu::native::execution::render_group_tree(
+                engine,
+                target,
+                header.scene_id,
+                header.generation,
+                delta_metrics.record_count != 0U,
+                scene_metrics,
+                frame_metrics,
+                drawn);
+        } else {
+            struct group_tree_ctx {
+                progpu_native_engine* engine;
+                const progpu_native_scene_frame* target;
+                std::uint64_t scene_id;
+                std::uint64_t generation;
+                bool changed;
+                progpu_native_scene_metrics* scene_metrics;
+                progpu_native_scene_frame_metrics* frame_metrics;
+                bool* drawn;
+            } ctx{
+                engine,
+                &target,
+                header.scene_id,
+                header.generation,
+                delta_metrics.record_count != 0U,
+                scene_metrics,
+                frame_metrics,
+                &drawn};
+            rendered = execute_render_with_frame_capture_slow(
+                engine,
+                &target,
+                stream,
+                stream_size,
+                [](void* raw) noexcept {
+                    auto* c = static_cast<group_tree_ctx*>(raw);
+                    return progpu::native::execution::render_group_tree(
+                        c->engine,
+                        *c->target,
+                        c->scene_id,
+                        c->generation,
+                        c->changed,
+                        c->scene_metrics,
+                        c->frame_metrics,
+                        *c->drawn);
+                },
+                &ctx);
+        }
         if (rendered != PROGPU_NATIVE_STATUS_SUCCESS || drawn) {
             // The flattened stream no longer follows the tree.
             engine->group_streams.erase(header.scene_id);
@@ -2410,14 +2475,24 @@ progpu_native_status progpu_native_engine_submit_scene_stream(
     std::memcpy(&target, frame, std::min<std::size_t>(frame->struct_size, sizeof(target)));
     target.scene_id = header.scene_id;
     target.generation = header.generation;
-    return execute_render_with_optional_frame_capture(
+    if (!engine->frame_capture_enabled || engine->frame_capture_in_bands) {
+        return progpu::native::execution::render_scene(engine, &target, frame_metrics);
+    }
+    struct submit_render_ctx {
+        progpu_native_engine* engine;
+        const progpu_native_scene_frame* target;
+        progpu_native_scene_frame_metrics* frame_metrics;
+    } ctx{engine, &target, frame_metrics};
+    return execute_render_with_frame_capture_slow(
         engine,
-        target,
+        &target,
         capture_stream_ptr,
         capture_stream_size,
-        [&]() noexcept {
-            return progpu::native::execution::render_scene(engine, &target, frame_metrics);
-        });
+        [](void* raw) noexcept {
+            auto* c = static_cast<submit_render_ctx*>(raw);
+            return progpu::native::execution::render_scene(c->engine, c->target, c->frame_metrics);
+        },
+        &ctx);
 }
 
 progpu_native_status progpu_native_engine_get_last_submission(

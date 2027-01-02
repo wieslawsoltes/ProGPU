@@ -2253,7 +2253,7 @@ if(EMSCRIPTEN)
         $<$<CONFIG:Release>:-O3> $<$<CONFIG:Release>:-flto>)
     target_link_options(progpu_native_browser_module PRIVATE
         --use-port=emdawnwebgpu:cpp_bindings=false --no-entry
-        -sMODULARIZE=1 -sEXPORT_ES6=1 -sALLOW_MEMORY_GROWTH=1
+        -sMODULARIZE=1 -sEXPORT_ES6=1 -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=262144
         -sEXIT_RUNTIME=0 -sENVIRONMENT=web -sFILESYSTEM=0
         -sDISABLE_EXCEPTION_CATCHING=0
         "-sEXPORTED_FUNCTIONS=['_malloc','_free']"
@@ -2317,6 +2317,7 @@ if(EMSCRIPTEN)
         --pre-js=${CMAKE_CURRENT_SOURCE_DIR}/browser/pre.js
         --shell-file=${CMAKE_CURRENT_SOURCE_DIR}/browser/shell.html
         -sALLOW_MEMORY_GROWTH=1
+        -sSTACK_SIZE=262144
         -sEXIT_RUNTIME=0
         -sENVIRONMENT=web
         -sASSERTIONS=1)
@@ -2373,6 +2374,7 @@ if(EMSCRIPTEN)
         --pre-js=${CMAKE_CURRENT_SOURCE_DIR}/browser/gallery_pre.js
         --shell-file=${CMAKE_CURRENT_SOURCE_DIR}/browser/gallery_shell.html
         -sALLOW_MEMORY_GROWTH=1
+        -sSTACK_SIZE=262144
         -sEXIT_RUNTIME=0
         -sENVIRONMENT=web
         -sFILESYSTEM=0

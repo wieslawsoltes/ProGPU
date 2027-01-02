@@ -1560,10 +1560,49 @@ inline void query_set_release_opt(WGPUQuerySet query_set) noexcept {
 #endif
 }
 
+#if !defined(PROGPU_NATIVE_NOINLINE)
+#if defined(_MSC_VER)
+#define PROGPU_NATIVE_NOINLINE __declspec(noinline)
+#elif defined(__GNUC__) || defined(__clang__)
+#define PROGPU_NATIVE_NOINLINE __attribute__((noinline))
+#else
+#define PROGPU_NATIVE_NOINLINE
+#endif
+#endif
+
 template<class Device, class Descriptor>
 inline auto device_create_command_encoder(Device device, Descriptor descriptor) noexcept {
     note_command_encoder();
     return wgpuDeviceCreateCommandEncoder(device, descriptor);
+}
+
+template<class Encoder, class Descriptor>
+PROGPU_NATIVE_NOINLINE inline auto command_encoder_begin_render_pass_captured(
+    Encoder encoder, Descriptor descriptor, frame_capture_pass_sink* sink) noexcept {
+    const bool allow_ts =
+        sink->query_set != nullptr && descriptor->timestampWrites == nullptr;
+    std::uint32_t begin_slot = 0xffffffffU;
+    std::uint32_t end_slot = 0xffffffffU;
+    const bool want_ts = sink->on_begin_pass(
+        sink->user_data,
+        static_cast<void*>(encoder),
+        false,
+        allow_ts,
+        label_text(descriptor->label),
+        begin_slot,
+        end_slot);
+    if (want_ts && allow_ts) {
+        auto patched = *descriptor;
+        using TsWrites = std::remove_const_t<
+            std::remove_pointer_t<decltype(patched.timestampWrites)>>;
+        TsWrites ts_writes{};
+        ts_writes.querySet = sink->query_set;
+        ts_writes.beginningOfPassWriteIndex = begin_slot;
+        ts_writes.endOfPassWriteIndex = end_slot;
+        patched.timestampWrites = &ts_writes;
+        return wgpuCommandEncoderBeginRenderPass(encoder, &patched);
+    }
+    return wgpuCommandEncoderBeginRenderPass(encoder, descriptor);
 }
 
 template<class Encoder, class Descriptor>
@@ -1574,32 +1613,68 @@ inline auto command_encoder_begin_render_pass(Encoder encoder, Descriptor descri
     if constexpr (!std::is_same_v<std::decay_t<Descriptor>, std::nullptr_t>) {
         if (auto* sink = active_frame_capture_sink;
             sink != nullptr && sink->on_begin_pass != nullptr && descriptor != nullptr) {
-            const bool allow_ts =
-                sink->query_set != nullptr && descriptor->timestampWrites == nullptr;
-            std::uint32_t begin_slot = 0xffffffffU;
-            std::uint32_t end_slot = 0xffffffffU;
-            const bool want_ts = sink->on_begin_pass(
-                sink->user_data,
-                static_cast<void*>(encoder),
-                false,
-                allow_ts,
-                label_text(descriptor->label),
-                begin_slot,
-                end_slot);
-            if (want_ts && allow_ts) {
-                auto patched = *descriptor;
-                using TsWrites = std::remove_const_t<
-                    std::remove_pointer_t<decltype(patched.timestampWrites)>>;
-                TsWrites ts_writes{};
-                ts_writes.querySet = sink->query_set;
-                ts_writes.beginningOfPassWriteIndex = begin_slot;
-                ts_writes.endOfPassWriteIndex = end_slot;
-                patched.timestampWrites = &ts_writes;
-                return wgpuCommandEncoderBeginRenderPass(encoder, &patched);
-            }
+            return command_encoder_begin_render_pass_captured(encoder, descriptor, sink);
         }
     }
     return wgpuCommandEncoderBeginRenderPass(encoder, descriptor);
+}
+
+template<class Encoder, class Descriptor>
+PROGPU_NATIVE_NOINLINE inline auto command_encoder_begin_compute_pass_captured(
+    Encoder encoder, Descriptor descriptor, frame_capture_pass_sink* sink) noexcept {
+    if constexpr (std::is_same_v<std::decay_t<Descriptor>, std::nullptr_t>) {
+        const bool allow_ts = sink->query_set != nullptr;
+        std::uint32_t begin_slot = 0xffffffffU;
+        std::uint32_t end_slot = 0xffffffffU;
+        const bool want_ts = sink->on_begin_pass(
+            sink->user_data,
+            static_cast<void*>(encoder),
+            true,
+            allow_ts,
+            std::string_view{},
+            begin_slot,
+            end_slot);
+        if (want_ts && allow_ts) {
+            WGPUComputePassDescriptor patched{};
+            using TsWrites = std::remove_const_t<
+                std::remove_pointer_t<decltype(patched.timestampWrites)>>;
+            TsWrites ts_writes{};
+            ts_writes.querySet = sink->query_set;
+            ts_writes.beginningOfPassWriteIndex = begin_slot;
+            ts_writes.endOfPassWriteIndex = end_slot;
+            patched.timestampWrites = &ts_writes;
+            return wgpuCommandEncoderBeginComputePass(encoder, &patched);
+        }
+    } else {
+        const bool has_desc = descriptor != nullptr;
+        const bool allow_ts = sink->query_set != nullptr &&
+            (!has_desc || descriptor->timestampWrites == nullptr);
+        std::uint32_t begin_slot = 0xffffffffU;
+        std::uint32_t end_slot = 0xffffffffU;
+        const bool want_ts = sink->on_begin_pass(
+            sink->user_data,
+            static_cast<void*>(encoder),
+            true,
+            allow_ts,
+            has_desc ? label_text(descriptor->label) : std::string_view{},
+            begin_slot,
+            end_slot);
+        if (want_ts && allow_ts) {
+            WGPUComputePassDescriptor patched{};
+            if (has_desc) {
+                patched = *descriptor;
+            }
+            using TsWrites = std::remove_const_t<
+                std::remove_pointer_t<decltype(patched.timestampWrites)>>;
+            TsWrites ts_writes{};
+            ts_writes.querySet = sink->query_set;
+            ts_writes.beginningOfPassWriteIndex = begin_slot;
+            ts_writes.endOfPassWriteIndex = end_slot;
+            patched.timestampWrites = &ts_writes;
+            return wgpuCommandEncoderBeginComputePass(encoder, &patched);
+        }
+    }
+    return wgpuCommandEncoderBeginComputePass(encoder, descriptor);
 }
 
 template<class Encoder, class Descriptor>
@@ -1609,58 +1684,7 @@ inline auto command_encoder_begin_compute_pass(Encoder encoder, Descriptor descr
     }
     if (auto* sink = active_frame_capture_sink;
         sink != nullptr && sink->on_begin_pass != nullptr) {
-        if constexpr (std::is_same_v<std::decay_t<Descriptor>, std::nullptr_t>) {
-            const bool allow_ts = sink->query_set != nullptr;
-            std::uint32_t begin_slot = 0xffffffffU;
-            std::uint32_t end_slot = 0xffffffffU;
-            const bool want_ts = sink->on_begin_pass(
-                sink->user_data,
-                static_cast<void*>(encoder),
-                true,
-                allow_ts,
-                std::string_view{},
-                begin_slot,
-                end_slot);
-            if (want_ts && allow_ts) {
-                WGPUComputePassDescriptor patched{};
-                using TsWrites = std::remove_const_t<
-                    std::remove_pointer_t<decltype(patched.timestampWrites)>>;
-                TsWrites ts_writes{};
-                ts_writes.querySet = sink->query_set;
-                ts_writes.beginningOfPassWriteIndex = begin_slot;
-                ts_writes.endOfPassWriteIndex = end_slot;
-                patched.timestampWrites = &ts_writes;
-                return wgpuCommandEncoderBeginComputePass(encoder, &patched);
-            }
-        } else {
-            const bool has_desc = descriptor != nullptr;
-            const bool allow_ts = sink->query_set != nullptr &&
-                (!has_desc || descriptor->timestampWrites == nullptr);
-            std::uint32_t begin_slot = 0xffffffffU;
-            std::uint32_t end_slot = 0xffffffffU;
-            const bool want_ts = sink->on_begin_pass(
-                sink->user_data,
-                static_cast<void*>(encoder),
-                true,
-                allow_ts,
-                has_desc ? label_text(descriptor->label) : std::string_view{},
-                begin_slot,
-                end_slot);
-            if (want_ts && allow_ts) {
-                WGPUComputePassDescriptor patched{};
-                if (has_desc) {
-                    patched = *descriptor;
-                }
-                using TsWrites = std::remove_const_t<
-                    std::remove_pointer_t<decltype(patched.timestampWrites)>>;
-                TsWrites ts_writes{};
-                ts_writes.querySet = sink->query_set;
-                ts_writes.beginningOfPassWriteIndex = begin_slot;
-                ts_writes.endOfPassWriteIndex = end_slot;
-                patched.timestampWrites = &ts_writes;
-                return wgpuCommandEncoderBeginComputePass(encoder, &patched);
-            }
-        }
+        return command_encoder_begin_compute_pass_captured(encoder, descriptor, sink);
     }
     return wgpuCommandEncoderBeginComputePass(encoder, descriptor);
 }
@@ -1683,6 +1707,35 @@ inline void compute_pass_end(Pass pass) noexcept {
     }
 }
 
+template<class Encoder>
+PROGPU_NATIVE_NOINLINE inline void command_encoder_finish_resolve_captured(
+    Encoder encoder, frame_capture_pass_sink* sink) noexcept {
+    std::uint32_t first_slot = 0U;
+    std::uint32_t slot_count = 0U;
+    sink->on_finish_encoder(
+        sink->user_data, static_cast<void*>(encoder), first_slot, slot_count);
+    if (slot_count > 0U &&
+        first_slot <= sink->max_timestamp_slots &&
+        slot_count <= sink->max_timestamp_slots - first_slot) {
+        const std::uint64_t byte_offset = static_cast<std::uint64_t>(first_slot) * 8ULL;
+        const std::uint64_t byte_size = static_cast<std::uint64_t>(slot_count) * 8ULL;
+        command_encoder_resolve_query_set_opt(
+            encoder,
+            sink->query_set,
+            first_slot,
+            slot_count,
+            sink->resolve_buffer,
+            byte_offset);
+        wgpuCommandEncoderCopyBufferToBuffer(
+            encoder,
+            sink->resolve_buffer,
+            byte_offset,
+            sink->readback_buffer,
+            byte_offset,
+            byte_size);
+    }
+}
+
 template<class Encoder, class Descriptor>
 inline auto command_encoder_finish(Encoder encoder, Descriptor descriptor) noexcept {
     if (auto* sink = active_frame_capture_sink;
@@ -1691,30 +1744,7 @@ inline auto command_encoder_finish(Encoder encoder, Descriptor descriptor) noexc
         sink->query_set != nullptr &&
         sink->resolve_buffer != nullptr &&
         sink->readback_buffer != nullptr) {
-        std::uint32_t first_slot = 0U;
-        std::uint32_t slot_count = 0U;
-        sink->on_finish_encoder(
-            sink->user_data, static_cast<void*>(encoder), first_slot, slot_count);
-        if (slot_count > 0U &&
-            first_slot <= sink->max_timestamp_slots &&
-            slot_count <= sink->max_timestamp_slots - first_slot) {
-            const std::uint64_t byte_offset = static_cast<std::uint64_t>(first_slot) * 8ULL;
-            const std::uint64_t byte_size = static_cast<std::uint64_t>(slot_count) * 8ULL;
-            command_encoder_resolve_query_set_opt(
-                encoder,
-                sink->query_set,
-                first_slot,
-                slot_count,
-                sink->resolve_buffer,
-                byte_offset);
-            wgpuCommandEncoderCopyBufferToBuffer(
-                encoder,
-                sink->resolve_buffer,
-                byte_offset,
-                sink->readback_buffer,
-                byte_offset,
-                byte_size);
-        }
+        command_encoder_finish_resolve_captured(encoder, sink);
     }
     return wgpuCommandEncoderFinish(encoder, descriptor);
 }
