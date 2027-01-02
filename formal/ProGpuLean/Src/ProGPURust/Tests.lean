@@ -1,3 +1,4 @@
+import ProGpuLean.Src.ProGPURust.Tests.Cad3D
 import ProGpuLean.Src.ProGPURust.Tests.Root
 import ProGpuLean.Src.ProGPURust.Tests.RootFilesPart01
 import ProGpuLean.Src.ProGPURust.Tests.RootFilesPart02

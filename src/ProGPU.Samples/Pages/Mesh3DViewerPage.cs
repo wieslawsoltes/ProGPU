@@ -9,6 +9,7 @@ using Microsoft.UI.Xaml.Media.Media3D;
 using ProGPU.Vector;
 using ProGPU.Layout;
 using ProGPU.Scene;
+using ProGPU.Scene.Cad3D;
 using ProGPU.Scene.Extensions;
 using System.IO;
 
@@ -279,7 +280,19 @@ public static class Mesh3DViewerPage
     private static string _selectedMeshType = "Torus";
     private static MeshGeometry3D? _activeMeshGeometry;
     private static LoadedObjModel? _activeLoadedModel;
+    private static LoadedGltfAsset? _activeGltfAsset;
     private static MeshGeometry3D? _lastMeshGeometry;
+
+    private static bool _useEngineeringCadPipeline = false;
+    private static CadVisualizationMode _cadVisualizationMode = CadVisualizationMode.PbrRealistic;
+    private static CadColormap _cadColormap = CadColormap.Viridis;
+    private static CadTransparencyMode _cadTransparencyMode = CadTransparencyMode.WeightedBlendedOit;
+    private static string _cadMaterialPreset = "Machined Aluminum";
+    private static bool _sectionPlaneEnabled = false;
+    private static bool _sectionStencilCapEnabled = true;
+    private static float _sectionPlaneY = 0.0f;
+    private static bool _cadWireframeEnabled = false;
+    private static bool _cadFeatureEdgesEnabled = true;
 
     private static Vector4 _activeModelColor = new Vector4(0.70f, 0.70f, 0.72f, 1.0f); // Default premium clay warm gray
     private static Border? _pickerPopup;
@@ -291,6 +304,7 @@ public static class Mesh3DViewerPage
     private static Run? _statsTrianglesRun;
     private static Run? _statsBoundsRun;
     private static Run? _statsMemoryRun;
+    private static Run? _cadTelemetryRun;
     private static string _customObjPath = "";
 
     private static RichTextBlock? _statsNameBlock;
@@ -298,6 +312,7 @@ public static class Mesh3DViewerPage
     private static RichTextBlock? _statsTrianglesBlock;
     private static RichTextBlock? _statsBoundsBlock;
     private static RichTextBlock? _statsMemoryBlock;
+    private static RichTextBlock? _cadTelemetryBlock;
 
     public static FrameworkElement Create()
     {
@@ -378,9 +393,10 @@ public static class Mesh3DViewerPage
         shapeCombo.Items.Add(new ComboBoxItem { Text = "Sphere" });
         shapeCombo.Items.Add(new ComboBoxItem { Text = "Torus" });
         shapeCombo.Items.Add(new ComboBoxItem { Text = "Procedural Terrain" });
+        shapeCombo.Items.Add(new ComboBoxItem { Text = "CAD: Instanced Assembly (PBR + OIT)" });
         shapeCombo.Items.Add(new ComboBoxItem { Text = "OBJ: Spacecraft" });
         shapeCombo.Items.Add(new ComboBoxItem { Text = "OBJ: Faceted Jewel" });
-        shapeCombo.Items.Add(new ComboBoxItem { Text = "OBJ: Custom Path" });
+        shapeCombo.Items.Add(new ComboBoxItem { Text = "OBJ / glTF: Custom Path" });
         shapeCombo.SelectedItem = (ComboBoxItem)shapeCombo.Items[2]; // Default to Torus
 
         // Combobox for Render Mode selection
@@ -457,7 +473,7 @@ public static class Mesh3DViewerPage
         };
         
         var pathHeader = new RichTextBlock { Font = AppState.GetFont(), FontSize = 11f, Margin = new Thickness(0, 0, 0, 4) };
-        pathHeader.Inlines.Add(new Bold(new Run("OBJ FILE PATH:")));
+        pathHeader.Inlines.Add(new Bold(new Run("OBJ / glTF / GLB FILE PATH:")));
         pathInputStack.AddChild(pathHeader);
 
         var pathErrorText = new RichTextBlock 
@@ -476,7 +492,7 @@ public static class Mesh3DViewerPage
 
         var pathTextBox = new TextBox
         {
-            PlaceholderText = "Enter .obj path...",
+            PlaceholderText = "Enter .obj, .gltf, or .glb path...",
             HeightConstraint = 32f,
             Font = AppState.GetFont()
         };
@@ -487,10 +503,9 @@ public static class Mesh3DViewerPage
                 try
                 {
                     _customObjPath = pathTextBox.Text;
-                    shapeCombo.SelectedItem = (ComboBoxItem)shapeCombo.Items[6]; // OBJ: Custom Path
-                    _selectedMeshType = "OBJ: Custom Path";
-                    _activeLoadedModel = ObjReader.LoadObj(_customObjPath);
-                    _activeMeshGeometry = ObjReader.MergeParts(_activeLoadedModel);
+                    shapeCombo.SelectedItem = (ComboBoxItem)shapeCombo.Items[7];
+                    _selectedMeshType = "OBJ / glTF: Custom Path";
+                    LoadCustomModelPath(_customObjPath);
                     UpdateViewportModels();
                 }
                 catch (Exception ex)
@@ -526,6 +541,10 @@ public static class Mesh3DViewerPage
                 _selectedMeshType = selectedItem.Text;
                 
                 pathErrorText.Visibility = Visibility.Collapsed;
+                if (_selectedMeshType == "CAD: Instanced Assembly (PBR + OIT)")
+                {
+                    _useEngineeringCadPipeline = true;
+                }
                 
                 RegenerateMeshGeometry();
                 UpdateViewportModels();
@@ -538,6 +557,8 @@ public static class Mesh3DViewerPage
             {
                 var picker = new FileOpenPicker();
                 picker.FileTypeFilter.Add(".obj");
+                picker.FileTypeFilter.Add(".gltf");
+                picker.FileTypeFilter.Add(".glb");
                 var file = await picker.PickSingleFileAsync();
                 if (file != null)
                 {
@@ -545,11 +566,9 @@ public static class Mesh3DViewerPage
                     pathErrorText.Visibility = Visibility.Collapsed;
                     
                     _customObjPath = file.Path;
-                    shapeCombo.SelectedItem = (ComboBoxItem)shapeCombo.Items[6]; // OBJ: Custom Path
-                    _selectedMeshType = "OBJ: Custom Path";
-                    
-                    _activeLoadedModel = ObjReader.LoadObj(file.Path);
-                    _activeMeshGeometry = ObjReader.MergeParts(_activeLoadedModel);
+                    shapeCombo.SelectedItem = (ComboBoxItem)shapeCombo.Items[7];
+                    _selectedMeshType = "OBJ / glTF: Custom Path";
+                    LoadCustomModelPath(file.Path);
                     UpdateViewportModels();
                 }
             }
@@ -568,6 +587,249 @@ public static class Mesh3DViewerPage
         sidebarStack.AddChild(shadingModeHeader);
         sidebarStack.AddChild(shadingModeCombo);
         sidebarStack.AddChild(pathInputStack);
+
+        // 1.4 Engineering CAD & Scientific Pipeline Controls
+        var cadCard = new Border
+        {
+            Background = new ThemeResourceBrush("ControlBackgroundHover"),
+            BorderBrush = new ThemeResourceBrush("ControlBorder"),
+            BorderThickness = new Thickness(1f),
+            CornerRadius = 6f,
+            Padding = new Thickness(12f),
+            Margin = new Thickness(0, 0, 0, 16f),
+            HorizontalAlignment = HorizontalAlignment.Stretch
+        };
+        var cadStack = new Microsoft.UI.Xaml.Controls.StackPanel { Orientation = Orientation.Vertical };
+        cadCard.Child = cadStack;
+
+        var cadHeader = new RichTextBlock { Font = AppState.GetFont(), FontSize = 12f, Margin = new Thickness(0, 0, 0, 8f) };
+        cadHeader.Inlines.Add(new Bold(new Run("Engineering CAD 3D Pipeline")));
+        cadStack.AddChild(cadHeader);
+
+        var cadEnableText = new RichTextBlock { Font = AppState.GetFont(), FontSize = 11.5f };
+        cadEnableText.Inlines.Add(new Run("GPU Indirect PBR / Culling / OIT"));
+        var cadEnableChk = new CheckBox
+        {
+            Content = cadEnableText,
+            IsChecked = _useEngineeringCadPipeline,
+            Margin = new Thickness(0, 0, 0, 8f)
+        };
+        cadEnableChk.CheckedChanged += (s, e) =>
+        {
+            _useEngineeringCadPipeline = cadEnableChk.IsChecked;
+            UpdateViewportModels();
+        };
+        cadStack.AddChild(cadEnableChk);
+
+        var cadVizCombo = new ComboBox
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Margin = new Thickness(0, 0, 0, 8f)
+        };
+        cadVizCombo.Items.Add(new ComboBoxItem { Text = "PBR Realistic (glTF 2.0)" });
+        cadVizCombo.Items.Add(new ComboBoxItem { Text = "CAD Shaded" });
+        cadVizCombo.Items.Add(new ComboBoxItem { Text = "Zebra Continuity Stripes" });
+        cadVizCombo.Items.Add(new ComboBoxItem { Text = "Scalar Colormap + Isolines" });
+        cadVizCombo.Items.Add(new ComboBoxItem { Text = "Mean Curvature Analysis" });
+        cadVizCombo.Items.Add(new ComboBoxItem { Text = "CAM Draft Angle Analysis" });
+        cadVizCombo.Items.Add(new ComboBoxItem { Text = "Gooch Technical" });
+        cadVizCombo.Items.Add(new ComboBoxItem { Text = "Clay Matcap" });
+        cadVizCombo.SelectedItem = (ComboBoxItem)cadVizCombo.Items[0];
+        cadVizCombo.SelectionChanged += (s, e) =>
+        {
+            if (cadVizCombo.SelectedItem is ComboBoxItem item)
+            {
+                _cadVisualizationMode = item.Text switch
+                {
+                    "CAD Shaded" => CadVisualizationMode.CadShaded,
+                    "Zebra Continuity Stripes" => CadVisualizationMode.ZebraStripes,
+                    "Scalar Colormap + Isolines" => CadVisualizationMode.ScalarColormap,
+                    "Mean Curvature Analysis" => CadVisualizationMode.CurvatureAnalysis,
+                    "CAM Draft Angle Analysis" => CadVisualizationMode.DraftAngleAnalysis,
+                    "Gooch Technical" => CadVisualizationMode.GoochTechnical,
+                    "Clay Matcap" => CadVisualizationMode.MatcapClay,
+                    _ => CadVisualizationMode.PbrRealistic,
+                };
+                _useEngineeringCadPipeline = true;
+                cadEnableChk.IsChecked = true;
+                UpdateViewportModels();
+            }
+        };
+        cadStack.AddChild(cadVizCombo);
+
+        var cadMatCombo = new ComboBox
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Margin = new Thickness(0, 0, 0, 8f)
+        };
+        cadMatCombo.Items.Add(new ComboBoxItem { Text = "Machined Aluminum" });
+        cadMatCombo.Items.Add(new ComboBoxItem { Text = "Anodized Titanium" });
+        cadMatCombo.Items.Add(new ComboBoxItem { Text = "Automotive Clearcoat" });
+        cadMatCombo.Items.Add(new ComboBoxItem { Text = "Optical Glass (OIT)" });
+        cadMatCombo.Items.Add(new ComboBoxItem { Text = "Engineering Polymer" });
+        cadMatCombo.Items.Add(new ComboBoxItem { Text = "Machined Brass" });
+        cadMatCombo.SelectedItem = (ComboBoxItem)cadMatCombo.Items[0];
+        cadMatCombo.SelectionChanged += (s, e) =>
+        {
+            if (cadMatCombo.SelectedItem is ComboBoxItem item)
+            {
+                _cadMaterialPreset = item.Text;
+                _useEngineeringCadPipeline = true;
+                cadEnableChk.IsChecked = true;
+                UpdateViewportModels();
+            }
+        };
+        cadStack.AddChild(cadMatCombo);
+
+        var cadColormapCombo = new ComboBox
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Margin = new Thickness(0, 0, 0, 8f)
+        };
+        cadColormapCombo.Items.Add(new ComboBoxItem { Text = "Colormap: Viridis" });
+        cadColormapCombo.Items.Add(new ComboBoxItem { Text = "Colormap: Plasma" });
+        cadColormapCombo.Items.Add(new ComboBoxItem { Text = "Colormap: Turbo" });
+        cadColormapCombo.Items.Add(new ComboBoxItem { Text = "Colormap: Coolwarm" });
+        cadColormapCombo.Items.Add(new ComboBoxItem { Text = "Colormap: Grayscale" });
+        cadColormapCombo.Items.Add(new ComboBoxItem { Text = "Colormap: Inferno" });
+        cadColormapCombo.SelectedItem = (ComboBoxItem)cadColormapCombo.Items[0];
+        cadColormapCombo.SelectionChanged += (s, e) =>
+        {
+            if (cadColormapCombo.SelectedItem is ComboBoxItem item)
+            {
+                _cadColormap = item.Text switch
+                {
+                    "Colormap: Plasma" => CadColormap.Plasma,
+                    "Colormap: Turbo" => CadColormap.Turbo,
+                    "Colormap: Coolwarm" => CadColormap.Coolwarm,
+                    "Colormap: Grayscale" => CadColormap.Grayscale,
+                    "Colormap: Inferno" => CadColormap.Inferno,
+                    _ => CadColormap.Viridis,
+                };
+                _useEngineeringCadPipeline = true;
+                cadEnableChk.IsChecked = true;
+                UpdateViewportModels();
+            }
+        };
+        cadStack.AddChild(cadColormapCombo);
+
+        var cadTransCombo = new ComboBox
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Margin = new Thickness(0, 0, 0, 8f)
+        };
+        cadTransCombo.Items.Add(new ComboBoxItem { Text = "Transparency: WBOIT (OIT)" });
+        cadTransCombo.Items.Add(new ComboBoxItem { Text = "Transparency: Sorted Alpha" });
+        cadTransCombo.SelectedItem = (ComboBoxItem)cadTransCombo.Items[0];
+        cadTransCombo.SelectionChanged += (s, e) =>
+        {
+            if (cadTransCombo.SelectedItem is ComboBoxItem item)
+            {
+                _cadTransparencyMode = item.Text == "Transparency: Sorted Alpha"
+                    ? CadTransparencyMode.SortedAlpha
+                    : CadTransparencyMode.WeightedBlendedOit;
+                UpdateViewportModels();
+            }
+        };
+        cadStack.AddChild(cadTransCombo);
+
+        var sectionText = new RichTextBlock { Font = AppState.GetFont(), FontSize = 11.5f };
+        sectionText.Inlines.Add(new Run("Analytic Section Plane"));
+        var sectionChk = new CheckBox
+        {
+            Content = sectionText,
+            IsChecked = _sectionPlaneEnabled,
+            Margin = new Thickness(0, 0, 0, 4f)
+        };
+        sectionChk.CheckedChanged += (s, e) =>
+        {
+            _sectionPlaneEnabled = sectionChk.IsChecked;
+            if (_sectionPlaneEnabled)
+            {
+                _useEngineeringCadPipeline = true;
+                cadEnableChk.IsChecked = true;
+            }
+            UpdateViewportModels();
+        };
+        cadStack.AddChild(sectionChk);
+
+        var stencilCapText = new RichTextBlock { Font = AppState.GetFont(), FontSize = 11.5f };
+        stencilCapText.Inlines.Add(new Run("Stencil Solid Section Cap"));
+        var stencilCapChk = new CheckBox
+        {
+            Content = stencilCapText,
+            IsChecked = _sectionStencilCapEnabled,
+            Margin = new Thickness(0, 0, 0, 4f)
+        };
+        stencilCapChk.CheckedChanged += (s, e) =>
+        {
+            _sectionStencilCapEnabled = stencilCapChk.IsChecked;
+            if (_sectionPlaneEnabled)
+            {
+                UpdateViewportModels();
+            }
+        };
+        cadStack.AddChild(stencilCapChk);
+
+        var sectionSlider = new Microsoft.UI.Xaml.Controls.Slider
+        {
+            Minimum = -2.0f,
+            Maximum = 2.0f,
+            Value = 0.0f,
+            Margin = new Thickness(0, 0, 0, 8f)
+        };
+        sectionSlider.ValueChanged += (s, e) =>
+        {
+            _sectionPlaneY = (float)sectionSlider.Value;
+            if (_sectionPlaneEnabled)
+            {
+                UpdateViewportModels();
+            }
+        };
+        cadStack.AddChild(sectionSlider);
+
+        var wireText = new RichTextBlock { Font = AppState.GetFont(), FontSize = 11.5f };
+        wireText.Inlines.Add(new Run("GPU Barycentric Wireframe"));
+        var wireChk = new CheckBox
+        {
+            Content = wireText,
+            IsChecked = _cadWireframeEnabled,
+            Margin = new Thickness(0, 0, 0, 4f)
+        };
+        wireChk.CheckedChanged += (s, e) =>
+        {
+            _cadWireframeEnabled = wireChk.IsChecked;
+            UpdateViewportModels();
+        };
+        cadStack.AddChild(wireChk);
+
+        var edgeText = new RichTextBlock { Font = AppState.GetFont(), FontSize = 11.5f };
+        edgeText.Inlines.Add(new Run("GPU CAD Feature Edges"));
+        var edgeChk = new CheckBox
+        {
+            Content = edgeText,
+            IsChecked = _cadFeatureEdgesEnabled,
+            Margin = new Thickness(0, 0, 0, 6f)
+        };
+        edgeChk.CheckedChanged += (s, e) =>
+        {
+            _cadFeatureEdgesEnabled = edgeChk.IsChecked;
+            UpdateViewportModels();
+        };
+        cadStack.AddChild(edgeChk);
+
+        _cadTelemetryRun = new Run("Click Persp viewport to pick CAD part");
+        _cadTelemetryBlock = new RichTextBlock
+        {
+            Font = AppState.GetFont(),
+            FontSize = 10.5f,
+            Foreground = new ThemeResourceBrush("TextSecondary"),
+            Margin = new Thickness(0, 2f, 0, 0),
+        };
+        _cadTelemetryBlock.Inlines.Add(_cadTelemetryRun);
+        cadStack.AddChild(_cadTelemetryBlock);
+
+        sidebarStack.AddChild(cadCard);
 
         // 1.5 Mesh Statistics Card
         var statsCard = new Border
@@ -936,6 +1198,36 @@ public static class Mesh3DViewerPage
         };
         _model4 = new ModelVisual3D();
         _viewport4.Children.Add(_model4);
+        _viewport4.PointerPressed += (s, e) =>
+        {
+            if (_viewport4 == null || !e.IsLeftButtonPressed)
+            {
+                return;
+            }
+            if (_viewport4.TryPickCadInstance(e.Position, out CadPickResult hit))
+            {
+                if (hit.Visual is InstancedMeshVisual3D instVis)
+                {
+                    for (int i = 0; i < instVis.Instances.Count; i++)
+                    {
+                        instVis.Instances[i].IsSelected = i == hit.InstanceIndex;
+                    }
+                    _viewport4.Invalidate();
+                }
+                if (_cadTelemetryRun != null)
+                {
+                    CadCullingStatistics cs = _viewport4.LastCadFrameMetrics.CullingStatistics;
+                    _cadTelemetryRun.Text = $"Picked ID #{hit.ObjectId} (tri {hit.TriangleIndex}) | Vis: {cs.VisibleOpaqueCount}O/{cs.VisibleTransparentCount}T Culled: {cs.FrustumCulledCount}F/{cs.OcclusionCulledCount}Z";
+                    _cadTelemetryBlock?.Invalidate();
+                }
+            }
+            else if (_cadTelemetryRun != null)
+            {
+                CadCullingStatistics cs = _viewport4.LastCadFrameMetrics.CullingStatistics;
+                _cadTelemetryRun.Text = $"No hit | Vis: {cs.VisibleOpaqueCount}O/{cs.VisibleTransparentCount}T Culled: {cs.FrustumCulledCount}F/{cs.OcclusionCulledCount}Z";
+                _cadTelemetryBlock?.Invalidate();
+            }
+        };
         viewportStack4.AddChild(_viewport4);
 
         var headerStack4 = new Microsoft.UI.Xaml.Controls.StackPanel
@@ -1082,9 +1374,83 @@ public static class Mesh3DViewerPage
         return rowGrid;
     }
 
+    private static void LoadCustomModelPath(string path)
+    {
+        string ext = Path.GetExtension(path);
+        if (ext.Equals(".gltf", StringComparison.OrdinalIgnoreCase) ||
+            ext.Equals(".glb", StringComparison.OrdinalIgnoreCase))
+        {
+            _activeLoadedModel = null;
+            _activeGltfAsset = GltfReader.LoadFile(path);
+            _activeMeshGeometry = _activeGltfAsset.Geometries.Count > 0
+                ? _activeGltfAsset.Geometries[0]
+                : MeshBuilder.CreateCube();
+            _useEngineeringCadPipeline = true;
+        }
+        else
+        {
+            _activeGltfAsset = null;
+            _activeLoadedModel = ObjReader.LoadObj(path);
+            _activeMeshGeometry = ObjReader.MergeParts(_activeLoadedModel);
+        }
+    }
+
+    private static PbrMaterial3D CreateActiveCadMaterial() => _cadMaterialPreset switch
+    {
+        "Anodized Titanium" => PbrMaterial3D.CreateAnodizedTitanium(),
+        "Automotive Clearcoat" => PbrMaterial3D.CreateAutomotiveClearcoat(),
+        "Optical Glass (OIT)" => PbrMaterial3D.CreateArchitecturalGlass(),
+        "Engineering Polymer" => PbrMaterial3D.CreateEngineeringPolymer(),
+        "Machined Brass" => PbrMaterial3D.CreateMachinedBrass(),
+        _ => PbrMaterial3D.CreateMachinedAluminum(),
+    };
+
+    private static void PopulateCadAssemblyVisual(ModelVisual3D host)
+    {
+        var baseMesh = MeshBuilder.CreateTorus(2.0f, 0.55f, 32, 24);
+        var boltMesh = MeshBuilder.CreateCube();
+        var shroudMesh = MeshBuilder.CreateSphere(2.85f, 28, 20);
+
+        host.Children.Add(new ModelVisual3D
+        {
+            Content = new GeometryModel3D
+            {
+                Geometry = baseMesh,
+                Material = CreateActiveCadMaterial(),
+            }
+        });
+
+        var bolts = new InstancedMeshVisual3D
+        {
+            Name = "FlangeFasteners",
+            Geometry = boltMesh,
+            DefaultMaterial = PbrMaterial3D.CreateMachinedBrass(),
+        };
+        bolts.AddBoltCircle(
+            count: 24,
+            radius: 2.0f,
+            yOffset: 0.62f,
+            instanceScale: new Vector3(0.14f, 0.22f, 0.14f));
+        if (bolts.Instances.Count > 0)
+        {
+            bolts.Instances[0].IsSelected = true;
+        }
+        host.Children.Add(bolts);
+
+        host.Children.Add(new ModelVisual3D
+        {
+            Content = new GeometryModel3D
+            {
+                Geometry = shroudMesh,
+                Material = PbrMaterial3D.CreateArchitecturalGlass(opacity: 0.28f),
+            }
+        });
+    }
+
     private static void RegenerateMeshGeometry()
     {
         _activeLoadedModel = null;
+        _activeGltfAsset = null;
 
         if (_selectedMeshType == "Cube")
         {
@@ -1101,6 +1467,10 @@ public static class Mesh3DViewerPage
         else if (_selectedMeshType == "Procedural Terrain")
         {
             _activeMeshGeometry = MeshBuilder.CreateTerrain(5.0f, 24, 1.8f);
+        }
+        else if (_selectedMeshType == "CAD: Instanced Assembly (PBR + OIT)")
+        {
+            _activeMeshGeometry = MeshBuilder.CreateSphere(2.85f, 28, 20);
         }
         else if (_selectedMeshType == "OBJ: Spacecraft")
         {
@@ -1129,6 +1499,33 @@ public static class Mesh3DViewerPage
                 Console.WriteLine($"[Mesh3DViewerPage] Error loading jewel.obj: {ex.Message}");
                 _activeMeshGeometry = MeshBuilder.CreateCube(); // Fallback
             }
+        }
+    }
+
+    private static void ConfigureViewportCadState(Viewport3D vp)
+    {
+        vp.PipelineMode = _useEngineeringCadPipeline
+            ? Viewport3DPipelineMode.EngineeringCad
+            : Viewport3DPipelineMode.Auto;
+        vp.VisualizationMode = _cadVisualizationMode;
+        vp.ScientificOptions = vp.ScientificOptions with { Colormap = _cadColormap };
+        vp.CullingMode = CadCullingMode.All;
+        vp.TransparencyMode = _cadTransparencyMode;
+        vp.EnableCullingReadback = _useEngineeringCadPipeline && ReferenceEquals(vp, _viewport4);
+        vp.WireframeStyle = _cadWireframeEnabled ? CadWireframeStyle.CadDefault : CadWireframeStyle.Disabled;
+        vp.EdgeHighlightStyle = _cadFeatureEdgesEnabled && _useEngineeringCadPipeline
+            ? CadEdgeHighlightStyle.EngineeringDefault
+            : CadEdgeHighlightStyle.Disabled;
+        vp.ClippingPlanes.Clear();
+        if (_sectionPlaneEnabled)
+        {
+            CadSectionPlaneFlags planeFlags = _sectionStencilCapEnabled
+                ? CadSectionPlaneFlags.Default | CadSectionPlaneFlags.StencilCap
+                : CadSectionPlaneFlags.Default;
+            vp.AddSectionPlane(
+                new Vector3(0f, _sectionPlaneY, 0f),
+                -Vector3.UnitY,
+                flags: planeFlags);
         }
     }
 
@@ -1164,7 +1561,7 @@ public static class Mesh3DViewerPage
         if (_statsNameRun != null)
         {
             string name = _selectedMeshType;
-            if (name == "OBJ: Custom Path")
+            if (name == "OBJ / glTF: Custom Path")
             {
                 name = string.IsNullOrEmpty(_customObjPath) ? "custom.obj" : Path.GetFileName(_customObjPath);
             }
@@ -1202,13 +1599,35 @@ public static class Mesh3DViewerPage
         _viewport3.ShadingMode = _selectedShadingMode;
         _viewport4.ShadingMode = _selectedShadingMode;
 
+        ConfigureViewportCadState(_viewport1);
+        ConfigureViewportCadState(_viewport2);
+        ConfigureViewportCadState(_viewport3);
+        ConfigureViewportCadState(_viewport4);
+
         // Clear all model children
         _model1.Children.Clear();
         _model2.Children.Clear();
         _model3.Children.Clear();
         _model4.Children.Clear();
 
-        if (_activeLoadedModel != null && _activeLoadedModel.Parts.Count > 0)
+        if (_selectedMeshType == "CAD: Instanced Assembly (PBR + OIT)")
+        {
+            PopulateCadAssemblyVisual(_model1);
+            PopulateCadAssemblyVisual(_model2);
+            PopulateCadAssemblyVisual(_model3);
+            PopulateCadAssemblyVisual(_model4);
+        }
+        else if (_activeGltfAsset != null && _activeGltfAsset.Visuals.Count > 0)
+        {
+            foreach (Visual3D v in _activeGltfAsset.Visuals)
+            {
+                _model1.Children.Add(v);
+                _model2.Children.Add(v);
+                _model3.Children.Add(v);
+                _model4.Children.Add(v);
+            }
+        }
+        else if (_activeLoadedModel != null && _activeLoadedModel.Parts.Count > 0)
         {
             bool isDefaultClayColor = _activeModelColor == new Vector4(0.70f, 0.70f, 0.72f, 1.0f);
 
@@ -1234,6 +1653,14 @@ public static class Mesh3DViewerPage
                 _model3.Children.Add(new ModelVisual3D { Content = new GeometryModel3D { Geometry = part.Geometry, Material = material } });
                 _model4.Children.Add(new ModelVisual3D { Content = new GeometryModel3D { Geometry = part.Geometry, Material = material } });
             }
+        }
+        else if (_useEngineeringCadPipeline)
+        {
+            PbrMaterial3D material = CreateActiveCadMaterial();
+            _model1.Children.Add(new ModelVisual3D { Content = new GeometryModel3D { Geometry = _activeMeshGeometry, Material = material } });
+            _model2.Children.Add(new ModelVisual3D { Content = new GeometryModel3D { Geometry = _activeMeshGeometry, Material = material } });
+            _model3.Children.Add(new ModelVisual3D { Content = new GeometryModel3D { Geometry = _activeMeshGeometry, Material = material } });
+            _model4.Children.Add(new ModelVisual3D { Content = new GeometryModel3D { Geometry = _activeMeshGeometry, Material = material } });
         }
         else
         {

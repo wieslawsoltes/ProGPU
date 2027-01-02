@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Controls;
 using ProGPU.Vector;
 using ProGPU.Text;
 using ProGPU.Scene;
+using ProGPU.Scene.Cad3D;
 using ProGPU.Scene.Extensions;
 using ProGPU.Backend;
 using ProGPU.Media.Playback;
@@ -29,7 +30,12 @@ namespace Microsoft.UI.Xaml.Media.Media3D
     {
         private Vector3[] _positions = Array.Empty<Vector3>();
         private Vector3[] _normals = Array.Empty<Vector3>();
+        private Vector4[] _tangents = Array.Empty<Vector4>();
         private Vector2[] _textureCoordinates = Array.Empty<Vector2>();
+        private Vector2[] _secondaryTextureCoordinates = Array.Empty<Vector2>();
+        private Vector4[] _vertexColors = Array.Empty<Vector4>();
+        private float[] _scalarValues = Array.Empty<float>();
+        private uint[] _subPartIds = Array.Empty<uint>();
         private int[] _triangleIndices = Array.Empty<int>();
         private MeshEdge3D[] _edges = Array.Empty<MeshEdge3D>();
 
@@ -45,10 +51,40 @@ namespace Microsoft.UI.Xaml.Media.Media3D
             set { _normals = value; Invalidate(); }
         }
 
+        public Vector4[] Tangents
+        {
+            get => _tangents;
+            set { _tangents = value ?? Array.Empty<Vector4>(); Invalidate(); }
+        }
+
         public Vector2[] TextureCoordinates
         {
             get => _textureCoordinates;
             set { _textureCoordinates = value; Invalidate(); }
+        }
+
+        public Vector2[] SecondaryTextureCoordinates
+        {
+            get => _secondaryTextureCoordinates;
+            set { _secondaryTextureCoordinates = value ?? Array.Empty<Vector2>(); Invalidate(); }
+        }
+
+        public Vector4[] VertexColors
+        {
+            get => _vertexColors;
+            set { _vertexColors = value ?? Array.Empty<Vector4>(); Invalidate(); }
+        }
+
+        public float[] ScalarValues
+        {
+            get => _scalarValues;
+            set { _scalarValues = value ?? Array.Empty<float>(); Invalidate(); }
+        }
+
+        public uint[] SubPartIds
+        {
+            get => _subPartIds;
+            set { _subPartIds = value ?? Array.Empty<uint>(); Invalidate(); }
         }
 
         public int[] TriangleIndices
@@ -111,6 +147,41 @@ namespace Microsoft.UI.Xaml.Media.Media3D
             }
 
             return computed;
+        }
+
+        public Vector4[] GetTangentsOrCompute()
+        {
+            if (Tangents.Length == Positions.Length && Positions.Length > 0)
+            {
+                return Tangents;
+            }
+            Vector3[] normals = GetNormalsOrCompute();
+            uint[] indices = ToUIntIndices(TriangleIndices);
+            return CadGeometryProcessor.ComputeTangents(Positions, normals, TextureCoordinates, indices);
+        }
+
+        public GpuCadFeatureEdge[] ExtractFeatureEdges()
+        {
+            uint[] indices = ToUIntIndices(TriangleIndices);
+            return CadGeometryProcessor.ExtractFeatureEdges(
+                Positions,
+                indices,
+                SubPartIds.Length == Positions.Length ? SubPartIds : default);
+        }
+
+        internal static uint[] ToUIntIndices(int[] indices)
+        {
+            if (indices.Length == 0)
+            {
+                return Array.Empty<uint>();
+            }
+            var result = new uint[indices.Length];
+            for (int i = 0; i < indices.Length; i++)
+            {
+                int idx = indices[i];
+                result[i] = idx > 0 ? (uint)idx : 0u;
+            }
+            return result;
         }
     }
 
@@ -798,7 +869,7 @@ namespace Microsoft.UI.Xaml.Controls
         }
     }
 
-    public class Viewport3D : Control
+    public partial class Viewport3D : Control
     {
         public const int MaximumLassoPointCount = 4_096;
 
@@ -1173,6 +1244,7 @@ namespace Microsoft.UI.Xaml.Controls
             _depthTexture = null;
             _textureSampleCount = 0;
             _textureContext = null;
+            ClearCadCaches();
         }
 
         protected override Vector2 MeasureOverride(Vector2 availableSize)
@@ -1231,12 +1303,14 @@ namespace Microsoft.UI.Xaml.Controls
             uint width = (uint)Math.Max(1, Size.X * dpiScale);
             uint height = (uint)Math.Max(1, Size.Y * dpiScale);
             uint sampleCount = dpiScale >= 1.5f ? 1u : 4u;
+            bool useCadPipeline = ShouldUseEngineeringCadPipeline();
 
-            // Recreate offscreen textures if size changed
+            // Recreate offscreen textures if size, MSAA, or CAD depth-binding requirements changed
             if (_colorTexture == null ||
                 _colorTexture.Width != width ||
                 _colorTexture.Height != height ||
-                _textureSampleCount != sampleCount)
+                _textureSampleCount != sampleCount ||
+                (useCadPipeline && !_depthTextureHasBindingUsage))
             {
                 _colorTexture?.Dispose();
                 _colorTexture = new GpuTexture(wgpuContext, width, height, TextureFormat.Rgba8Unorm, TextureUsage.RenderAttachment | TextureUsage.TextureBinding, "Viewport3D Color Texture", alphaMode: GpuTextureAlphaMode.Premultiplied);
@@ -1247,7 +1321,11 @@ namespace Microsoft.UI.Xaml.Controls
                     : null;
 
                 _depthTexture?.Dispose();
-                _depthTexture = new GpuTexture(wgpuContext, width, height, TextureFormat.Depth24PlusStencil8, TextureUsage.RenderAttachment, "Viewport3D Depth Texture", sampleCount: sampleCount);
+                TextureUsage depthUsage = useCadPipeline
+                    ? TextureUsage.RenderAttachment | TextureUsage.TextureBinding
+                    : TextureUsage.RenderAttachment;
+                _depthTexture = new GpuTexture(wgpuContext, width, height, TextureFormat.Depth24PlusStencil8, depthUsage, "Viewport3D Depth Texture", sampleCount: sampleCount);
+                _depthTextureHasBindingUsage = useCadPipeline;
                 _textureSampleCount = sampleCount;
             }
 
@@ -1256,6 +1334,15 @@ namespace Microsoft.UI.Xaml.Controls
             // 1. Setup projection and camera view matrices
             var projection = Camera.GetProjectionMatrix(aspectRatio);
             var view = Camera.GetViewMatrix();
+
+            if (useCadPipeline)
+            {
+                CompileAndSubmitCadPipeline(context, projection, view, sampleCount);
+                DrawRegionSelection(context);
+                DrawCoordinateCompass(context, view);
+                base.OnRender(context);
+                return;
+            }
 
             // 2. Build or reuse the generation-owned recursive payload.
             Viewport3DCompilationPayload payload =

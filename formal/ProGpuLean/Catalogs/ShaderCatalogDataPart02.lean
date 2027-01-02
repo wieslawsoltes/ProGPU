@@ -67,6 +67,12 @@ def shaderChunk6 : List ShaderCatalogEntry := [
 ]
 
 def shaderChunk7 : List ShaderCatalogEntry := [
+  ⟨"src/ProGPU.Scene/Shaders/CadCullCompute.wgsl", false, .scene3dRtEffects, 0, 64, 2, "ProGpuLean.Src.ProGPUScene.ShadersCad3D.cad_cull_compute_dispatch_and_capacity_clamp"⟩,
+  ⟨"src/ProGPU.Scene/Shaders/CadEdgeHighlight.wgsl", false, .scene3dRtEffects, 1, 0, 5, "ProGpuLean.Src.ProGPUScene.ShadersCad3D.cad_edge_highlight_near_clip_positive_w"⟩,
+  ⟨"src/ProGPU.Scene/Shaders/CadHiZBuild.wgsl", false, .scene3dRtEffects, 1, 64, 3, "ProGpuLean.Src.ProGPUScene.ShadersCad3D.cad_hiz_build_footprint_nonempty_and_contiguous"⟩,
+  ⟨"src/ProGPU.Scene/Shaders/CadOitComposite.wgsl", false, .scene3dRtEffects, 0, 0, 3, "ProGpuLean.Src.ProGPUScene.ShadersCad3D.cad_oit_composite_coverage_and_denom_safe"⟩,
+  ⟨"src/ProGPU.Scene/Shaders/CadPbrSurface.wgsl", false, .scene3dRtEffects, 2, 0, 7, "ProGpuLean.Src.ProGPUScene.ShadersCad3D.cad_pbr_surface_clip_lights_and_colormaps"⟩,
+  ⟨"src/ProGPU.Scene/Shaders/CadWireframe.wgsl", false, .scene3dRtEffects, 1, 0, 2, "ProGpuLean.Src.ProGPUScene.ShadersCad3D.cad_wireframe_min_barycentric_bounded"⟩,
   ⟨"src/ProGPU.Scene/Shaders/CustomGrid.wgsl", false, .vectorPath, 0, 0, 2, "ProGpuLean.Src.ProGPUBackend.ShadersPart01.clamped_premul_always_valid"⟩,
   ⟨"src/ProGPU.Scene/Shaders/GpuLineSeries.wgsl", false, .textureMediaCharts, 0, 0, 2, "ProGpuLean.Src.ProGPUBackend.ShadersPart03.chart_scatter_fixed_smoothstep_always_valid"⟩,
   ⟨"src/ProGPU.Scene/Shaders/GpuScatterSeries.wgsl", false, .textureMediaCharts, 0, 0, 2, "ProGpuLean.Src.ProGPUBackend.ShadersPart03.chart_scatter_fixed_smoothstep_always_valid"⟩,

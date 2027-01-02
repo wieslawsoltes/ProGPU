@@ -25,6 +25,12 @@ include = [
     "/src/ProGPU.Scene/Shaders/Mesh3DSolid.wgsl",
     "/src/ProGPU.Scene/Shaders/Mesh3DWireframe.wgsl",
     "/src/ProGPU.Scene/Shaders/Mesh3DEdges.wgsl",
+    "/src/ProGPU.Scene/Shaders/CadHiZBuild.wgsl",
+    "/src/ProGPU.Scene/Shaders/CadCullCompute.wgsl",
+    "/src/ProGPU.Scene/Shaders/CadPbrSurface.wgsl",
+    "/src/ProGPU.Scene/Shaders/CadOitComposite.wgsl",
+    "/src/ProGPU.Scene/Shaders/CadWireframe.wgsl",
+    "/src/ProGPU.Scene/Shaders/CadEdgeHighlight.wgsl",
     "/src/ProGPU.Scene/Shaders/CustomGrid.wgsl",
     "/src/ProGPU.Vector/Shaders/GpuHitTesting.wgsl",
     "/src/ProGPU.Native/Shaders/*.wgsl",
@@ -439,6 +445,10 @@ path = "src/ProGPU.Rust/examples/managed_mapping_benchmark.rs"
 [[test]]
 name = "ray_tracing"
 path = "src/ProGPU.Rust/tests/ray_tracing.rs"
+
+[[test]]
+name = "cad3d_pipeline"
+path = "src/ProGPU.Rust/tests/cad3d_pipeline.rs"
 
 [[test]]
 name = "direct2d_cross_platform_tests"

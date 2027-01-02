@@ -1,4 +1,5 @@
 #include "progpu_native.h"
+#include "progpu_native_cad_3d.h"
 #include "progpu_native_geometry.hpp"
 #include "progpu_native_scene.hpp"
 #include "progpu_native_semantic_state.hpp"
@@ -2838,7 +2839,72 @@ void scene_presentation_descriptor_is_transactional_and_versioned() {
     rejected();
 }
 
+void cad_3d_abi_capabilities_frustum_and_aabb_contracts() {
+    progpu_native_cad_3d_capabilities caps{};
+    PROGPU_REQUIRE(progpu_native_query_cad_3d_capabilities(nullptr) ==
+                   PROGPU_NATIVE_STATUS_INVALID_ARGUMENT);
+    caps.struct_size = 12U;
+    PROGPU_REQUIRE(progpu_native_query_cad_3d_capabilities(&caps) ==
+                   PROGPU_NATIVE_STATUS_INVALID_ARGUMENT);
+    caps.struct_size = sizeof(caps);
+    PROGPU_REQUIRE(progpu_native_query_cad_3d_capabilities(&caps) ==
+                   PROGPU_NATIVE_STATUS_SUCCESS);
+    PROGPU_REQUIRE(caps.supports_indirect_instancing == 1U);
+    PROGPU_REQUIRE(caps.supports_bindless_texture_array == 1U);
+    PROGPU_REQUIRE(caps.supports_compute_frustum_hiz_culling == 1U);
+    PROGPU_REQUIRE(caps.supports_analytic_section_planes == 1U);
+    PROGPU_REQUIRE(caps.supports_stencil_section_caps == 1U);
+    PROGPU_REQUIRE(caps.supports_weighted_blended_oit == 1U);
+    PROGPU_REQUIRE(caps.supports_gpu_wireframe_and_edges == 1U);
+    PROGPU_REQUIRE(caps.max_clipping_planes == 8U);
+    PROGPU_REQUIRE(caps.max_bindless_texture_layers == 128U);
+    PROGPU_REQUIRE(caps.max_lights == 16U);
+    PROGPU_REQUIRE(caps.gpu_vertex_stride_bytes == 80U);
+    PROGPU_REQUIRE(caps.gpu_material_stride_bytes == 192U);
+    PROGPU_REQUIRE(caps.gpu_instance_stride_bytes == 224U);
+    PROGPU_REQUIRE(caps.gpu_feature_edge_stride_bytes == 80U);
+    PROGPU_REQUIRE(sizeof(progpu_native_cad_light) == 80U);
+    PROGPU_REQUIRE(sizeof(progpu_native_cad_viewport_uniforms) == 1024U);
+    PROGPU_REQUIRE(PROGPU_NATIVE_CAD_COLORMAP_INFERNO == 5);
+
+    // Row-vector identity orthographic clip box [-1,1] x [-1,1] x [0,1]
+    const float identity[16] = {
+        1.0F, 0.0F, 0.0F, 0.0F,
+        0.0F, 1.0F, 0.0F, 0.0F,
+        0.0F, 0.0F, 1.0F, 0.0F,
+        0.0F, 0.0F, 0.0F, 1.0F
+    };
+    float planes[24]{};
+    PROGPU_REQUIRE(progpu_native_cad_3d_extract_frustum_planes(identity, planes) ==
+                   PROGPU_NATIVE_STATUS_SUCCESS);
+    // Point (0, 0, 0.5) must be strictly inside all 6 planes
+    for (int p = 0; p < 6; ++p) {
+        const float* pl = &planes[p * 4];
+        const float len = std::sqrt(pl[0] * pl[0] + pl[1] * pl[1] + pl[2] * pl[2]);
+        PROGPU_REQUIRE(std::abs(len - 1.0F) < 1e-4F);
+        PROGPU_REQUIRE(pl[0] * 0.0F + pl[1] * 0.0F + pl[2] * 0.5F + pl[3] > 0.0F);
+    }
+
+    // Arvo AABB transform under non-uniform scale (2, 3, 4) + translation (10, -5, 2)
+    const float model[16] = {
+        2.0F, 0.0F, 0.0F, 0.0F,
+        0.0F, 3.0F, 0.0F, 0.0F,
+        0.0F, 0.0F, 4.0F, 0.0F,
+        10.0F, -5.0F, 2.0F, 1.0F
+    };
+    const float lmin[3] = {-1.0F, -1.0F, -1.0F};
+    const float lmax[3] = {1.0F, 1.0F, 1.0F};
+    float wmin[3]{};
+    float wmax[3]{};
+    PROGPU_REQUIRE(progpu_native_cad_3d_transform_aabb(lmin, lmax, model, wmin, wmax) ==
+                   PROGPU_NATIVE_STATUS_SUCCESS);
+    PROGPU_REQUIRE(nearly_equal(wmin[0], 8.0F) && nearly_equal(wmax[0], 12.0F));
+    PROGPU_REQUIRE(nearly_equal(wmin[1], -8.0F) && nearly_equal(wmax[1], -2.0F));
+    PROGPU_REQUIRE(nearly_equal(wmin[2], -2.0F) && nearly_equal(wmax[2], 6.0F));
+}
+
 int main() {
+    cad_3d_abi_capabilities_frustum_and_aabb_contracts();
     scene_presentation_descriptor_is_transactional_and_versioned();
     api_contract_is_versioned();
     semantic_scene_stream_validates_mixed_order_and_stack();

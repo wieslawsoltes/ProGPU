@@ -340,6 +340,12 @@ pub const MODULES: &[(&str, &str)] = &[
     ("mesh3d_solid", MESH_3D_SOLID),
     ("mesh3d_wireframe", MESH_3D_WIREFRAME),
     ("mesh3d_edges", MESH_3D_EDGES),
+    ("cad_hiz_build", CAD_HIZ_BUILD),
+    ("cad_cull_compute", CAD_CULL_COMPUTE),
+    ("cad_pbr_surface", CAD_PBR_SURFACE),
+    ("cad_oit_composite", CAD_OIT_COMPOSITE),
+    ("cad_wireframe", CAD_WIREFRAME),
+    ("cad_edge_highlight", CAD_EDGE_HIGHLIGHT),
     ("hatch", HATCH),
     ("line_3d", LINE_3D),
     ("acis_solid", ACIS_SOLID),
@@ -423,6 +429,19 @@ pub const MESH_3D_SOLID: &str = include_str!("../../ProGPU.Scene/Shaders/Mesh3DS
 pub const MESH_3D_WIREFRAME: &str = include_str!("../../ProGPU.Scene/Shaders/Mesh3DWireframe.wgsl");
 /// Original Mesh3D visible and occluded edge program.
 pub const MESH_3D_EDGES: &str = include_str!("../../ProGPU.Scene/Shaders/Mesh3DEdges.wgsl");
+/// Engineering CAD 3D conservative Hi-Z depth pyramid compute shader.
+pub const CAD_HIZ_BUILD: &str = include_str!("../../ProGPU.Scene/Shaders/CadHiZBuild.wgsl");
+/// Engineering CAD 3D GPU indirect draw reset and frustum/section/Hi-Z occlusion culling compute shader.
+pub const CAD_CULL_COMPUTE: &str = include_str!("../../ProGPU.Scene/Shaders/CadCullCompute.wgsl");
+/// Engineering CAD 3D glTF 2.0 PBR, bindless texture array, analytic section clipping, scientific visualization, and WBOIT surface shader.
+pub const CAD_PBR_SURFACE: &str = include_str!("../../ProGPU.Scene/Shaders/CadPbrSurface.wgsl");
+/// Engineering CAD 3D Weighted Blended OIT fullscreen resolve shader.
+pub const CAD_OIT_COMPOSITE: &str = include_str!("../../ProGPU.Scene/Shaders/CadOitComposite.wgsl");
+/// Engineering CAD 3D storage-pulled anti-aliased barycentric wireframe overlay shader.
+pub const CAD_WIREFRAME: &str = include_str!("../../ProGPU.Scene/Shaders/CadWireframe.wgsl");
+/// Engineering CAD 3D GPU feature edge, occluded hidden-line, and selection/hover edge-highlight shader.
+pub const CAD_EDGE_HIGHLIGHT: &str =
+    include_str!("../../ProGPU.Scene/Shaders/CadEdgeHighlight.wgsl");
 /// Original ShaderToy projection, inputs and opacity-mask evaluation.
 pub const SHADER_TOY_HEADER: &str = include_str!("../../ProGPU.Scene/Shaders/ShaderToyHeader.wgsl");
 /// Original straight-alpha ShaderToy fragment wrapper.

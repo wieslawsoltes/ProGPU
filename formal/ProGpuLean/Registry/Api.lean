@@ -40,7 +40,8 @@ def laws : List LawEntry := [
   LawEntry.mk "ProGpuLean.Api.RustVectorHitTestApi.rust_vector_hit_test_line_fill_empty_and_half_stroke_pos" "Api/RustHitTest" "src/ProGPU.Rust/src/vector/hit_test.rs" "L1-L60" "line_contains_fill is identically false and GeometryTolerance::half_stroke is strictly positive for thickness > 0.",
   LawEntry.mk "ProGpuLean.Api.NativeCoreCApi.native_core_adapter_policy_abi_parity" "Api/NativeCAbi" "src/ProGPU.Native/include/progpu_native.h" "L500-L570" "Adapter policy C-ABI enums (adapter_type, software_driver_preference, software_driver_kind) have pairwise distinct discriminants matching C# and Rust.",
   LawEntry.mk "ProGpuLean.Api.NativeCoreCApi.native_dx12_adapter_and_frames_in_flight" "Api/NativeCAbi" "src/ProGPU.Native/include/progpu_native_dx12.h" "L1-L150" "DX12 adapter ABI v1, 3-frame ring slot indexing, 6 disjoint feature bitmasks, and 8 distinct resource states.",
-  LawEntry.mk "ProGpuLean.Api.NativeCoreCApi.native_rhi_interop_and_custom_spi_gate" "Api/NativeCAbi" "src/ProGPU.Native/include/progpu_native_rhi_interop.h" "L1-L220" "Vulkan/Metal external command-buffer ABI v1 and Closed-Console Partner Custom RHI SPI v1 fail-closed vtable validation."
+  LawEntry.mk "ProGpuLean.Api.NativeCoreCApi.native_rhi_interop_and_custom_spi_gate" "Api/NativeCAbi" "src/ProGPU.Native/include/progpu_native_rhi_interop.h" "L1-L220" "Vulkan/Metal external command-buffer ABI v1 and Closed-Console Partner Custom RHI SPI v1 fail-closed vtable validation.",
+  LawEntry.mk "ProGpuLean.Api.NativeCoreCApi.native_cad_3d_abi_layout_and_capabilities" "Api/NativeCAbi" "src/ProGPU.Native/include/progpu_native_cad_3d.h" "L1-L216" "Engineering CAD 3D C-ABI defines 11 distinct viz modes, 6 colormaps, 4 disjoint cull flags, 8 clip planes, 16 lights, and 128 bindless layers."
 ]
 
 end ProGpuLean.Registry.Api

@@ -13,6 +13,7 @@ pub use wgpu;
 
 pub use progpu_core::CoreError;
 
+pub mod cad3d;
 pub mod canvas;
 pub mod composition;
 pub mod effects;

@@ -192,4 +192,22 @@ theorem native_rhi_interop_and_custom_spi_gate (spiVersion : Nat) (hasCallbacks 
   unfold customSpiVtableValid rhiCustomSpiVersion
   cases hasCallbacks <;> simp
 
+def cad3dMaxClipPlanes : Nat := 8
+def cad3dMaxLights : Nat := 16
+def cad3dMaxTextureLayers : Nat := 128
+def cad3dVizModeList : List Nat := [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+def cad3dColormapList : List Nat := [0, 1, 2, 3, 4, 5]
+def cad3dCullFlagList : List Nat := [1, 2, 4, 8]
+
+/-- `progpu_native_cad_3d.h`: CAD 3D C-ABI defines 11 distinct visualization modes, 6 colormaps,
+    4 pairwise-disjoint culling flags, 8 clip planes, 16 lights, and 128 bindless texture layers. -/
+theorem native_cad_3d_abi_layout_and_capabilities :
+    cad3dMaxClipPlanes = 8 ∧
+    cad3dMaxLights = 16 ∧
+    cad3dMaxTextureLayers = 128 ∧
+    ProGpuLean.Core.Models.FileInvariants.allDistinctNat cad3dVizModeList = true ∧
+    ProGpuLean.Core.Models.FileInvariants.allDistinctNat cad3dColormapList = true ∧
+    ProGpuLean.Core.Models.FileInvariants.pairwiseDisjointMasks cad3dCullFlagList = true := by
+  decide
+
 end ProGpuLean.Api.NativeCoreCApi
