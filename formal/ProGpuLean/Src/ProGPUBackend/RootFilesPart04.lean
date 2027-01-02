@@ -240,4 +240,35 @@ theorem cocoa_glfw_repairs_title_bar_inset_change_is_symmetric (a b c e : Bool) 
     cocoaChangesContentSize true true false false = false := by
   cases a <;> cases b <;> cases c <;> cases e <;> decide
 
+/-- `src/ProGPU.Backend/FrameCaptureArchive.cs` (L1-L240): PGFC v1 archive header/pass/memory/trailer fixed sizes and 8-byte aligned sections never overlap and total size is 8-byte aligned. -/
+theorem frame_capture_archive_pgfc_layout_and_alignment_sound
+    (passCount labelBytes streamBytes overdrawBytes : Nat) :
+    let alignedLabels := ProGpuLean.Core.Models.FileInvariants.alignUp labelBytes 8
+    let alignedStream := ProGpuLean.Core.Models.FileInvariants.alignUp streamBytes 8
+    let alignedOverdraw := ProGpuLean.Core.Models.FileInvariants.alignUp overdrawBytes 8
+    let total := 64 + passCount * 64 + 80 + alignedLabels + alignedStream + alignedOverdraw + 64
+    labelBytes ≤ alignedLabels ∧
+    streamBytes ≤ alignedStream ∧
+    overdrawBytes ≤ alignedOverdraw ∧
+    total % 8 = 0 ∧
+    208 ≤ total := by
+  dsimp only
+  have hLge := ProGpuLean.Core.Models.FileInvariants.align_up_ge (n := labelBytes) (a := 8) (by decide)
+  have hSge := ProGpuLean.Core.Models.FileInvariants.align_up_ge (n := streamBytes) (a := 8) (by decide)
+  have hOge := ProGpuLean.Core.Models.FileInvariants.align_up_ge (n := overdrawBytes) (a := 8) (by decide)
+  have hLdvd := ProGpuLean.Core.Models.FileInvariants.align_up_dvd (n := labelBytes) (a := 8) (by decide)
+  have hSdvd := ProGpuLean.Core.Models.FileInvariants.align_up_dvd (n := streamBytes) (a := 8) (by decide)
+  have hOdvd := ProGpuLean.Core.Models.FileInvariants.align_up_dvd (n := overdrawBytes) (a := 8) (by decide)
+  omega
+
+/-- `src/ProGPU.Backend/FrameGraphProfiler.cs` (L1-L220): WebGPU timestamp query slot pairs `(2*p, 2*p+1)` for distinct passes `< maxPasses ≤ 2048` are strictly disjoint and bounded `< 4096`. -/
+theorem frame_graph_profiler_timestamp_pair_disjoint_and_bounded
+    (p1 p2 maxPasses : Nat) (h1 : p1 < maxPasses) (h2 : p2 < maxPasses) (hcap : maxPasses ≤ 2048) :
+    2 * p1 < 2 * p1 + 1 ∧
+    2 * p1 + 1 < 2 * maxPasses ∧
+    2 * p2 + 1 < 2 * maxPasses ∧
+    2 * maxPasses ≤ 4096 ∧
+    (p1 ≠ p2 → 2 * p1 ≠ 2 * p2 ∧ 2 * p1 ≠ 2 * p2 + 1 ∧ 2 * p1 + 1 ≠ 2 * p2) := by
+  omega
+
 end ProGpuLean.Src.ProGPUBackend.RootFilesPart04

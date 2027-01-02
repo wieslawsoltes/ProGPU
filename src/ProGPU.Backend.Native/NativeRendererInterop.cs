@@ -396,4 +396,72 @@ internal static unsafe class NativeRendererInterop
         kind == NativeRendererInteropKind.Dawn
             ? NativeDawnMethods.WaitPrewarm(engine)
             : NativeMethods.WaitPrewarm(engine);
+
+    internal static NativeRendererStatus SetFrameCaptureOptions(
+        NativeRendererInteropKind kind, nint engine, NativeMethods.FrameCaptureOptions* options) =>
+        kind == NativeRendererInteropKind.Dawn
+            ? NativeDawnMethods.SetFrameCaptureOptions(engine, options)
+            : NativeMethods.SetFrameCaptureOptions(engine, options);
+
+    internal static NativeRendererStatus GetFrameCaptureSummary(
+        NativeRendererInteropKind kind, nint engine, NativeMethods.FrameCaptureSummary* summary) =>
+        kind == NativeRendererInteropKind.Dawn
+            ? NativeDawnMethods.GetFrameCaptureSummary(engine, summary)
+            : NativeMethods.GetFrameCaptureSummary(engine, summary);
+
+    internal static NativeRendererStatus ExportFrameCapture(
+        NativeRendererInteropKind kind, nint engine, byte* destination, nuint destinationCapacity, nuint* writtenBytes) =>
+        kind == NativeRendererInteropKind.Dawn
+            ? NativeDawnMethods.ExportFrameCapture(engine, destination, destinationCapacity, writtenBytes)
+            : NativeMethods.ExportFrameCapture(engine, destination, destinationCapacity, writtenBytes);
+
+    internal static NativeRendererStatus VerifyFrameCaptureReplay(
+        NativeRendererInteropKind kind,
+        nint engine,
+        byte* baselinePgfc,
+        nuint baselinePgfcSize,
+        uint requireFormalAttestation,
+        uint* outGateFlags,
+        uint* outBudgetViolations) =>
+        kind == NativeRendererInteropKind.Dawn
+            ? NativeDawnMethods.VerifyFrameCaptureReplay(
+                engine, baselinePgfc, baselinePgfcSize, requireFormalAttestation, outGateFlags, outBudgetViolations)
+            : NativeMethods.VerifyFrameCaptureReplay(
+                engine, baselinePgfc, baselinePgfcSize, requireFormalAttestation, outGateFlags, outBudgetViolations);
+
+    internal static NativeRendererStatus ReplayFrameCapture(
+        NativeRendererInteropKind kind,
+        nint engine,
+        NativeMethods.SceneFrame* frame,
+        byte* baselinePgfc,
+        nuint baselinePgfcSize,
+        uint requireFormalAttestation,
+        uint* outGateFlags,
+        uint* outBudgetViolations,
+        NativeMethods.FrameCaptureSummary* outReplaySummary) =>
+        kind == NativeRendererInteropKind.Dawn
+            ? NativeDawnMethods.ReplayFrameCapture(
+                engine, frame, baselinePgfc, baselinePgfcSize, requireFormalAttestation, outGateFlags, outBudgetViolations, outReplaySummary)
+            : NativeMethods.ReplayFrameCapture(
+                engine, frame, baselinePgfc, baselinePgfcSize, requireFormalAttestation, outGateFlags, outBudgetViolations, outReplaySummary);
+
+    internal static NativeRendererStatus ExportFrameCaptureChromeTrace(
+        NativeRendererInteropKind kind, nint engine, byte* destination, nuint destinationCapacity, nuint* writtenBytes) =>
+        kind == NativeRendererInteropKind.Dawn
+            ? NativeDawnMethods.ExportFrameCaptureChromeTrace(engine, destination, destinationCapacity, writtenBytes)
+            : NativeMethods.ExportFrameCaptureChromeTrace(engine, destination, destinationCapacity, writtenBytes);
+
+    internal static NativeRendererStatus ExportFrameCaptureOverdrawRgba8(
+        NativeRendererInteropKind kind,
+        nint engine,
+        byte* destination,
+        nuint destinationCapacity,
+        uint* outWidth,
+        uint* outHeight,
+        nuint* writtenBytes) =>
+        kind == NativeRendererInteropKind.Dawn
+            ? NativeDawnMethods.ExportFrameCaptureOverdrawRgba8(
+                engine, destination, destinationCapacity, outWidth, outHeight, writtenBytes)
+            : NativeMethods.ExportFrameCaptureOverdrawRgba8(
+                engine, destination, destinationCapacity, outWidth, outHeight, writtenBytes);
 }

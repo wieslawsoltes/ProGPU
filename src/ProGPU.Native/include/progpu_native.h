@@ -4930,6 +4930,117 @@ progpu_native_device_set_stage_shader_factory(
     progpu_native_stage_shader_factory_fn factory,
     void* user_data);
 
+/*
+ * Deterministic Frame Capture, WebGPU Timestamp Profiler, Overdraw Heatmap &
+ * PGFC v1 Replay Gate API (strictly additive on ABI v5).
+ */
+#if defined(__cplusplus)
+enum : uint32_t {
+#else
+enum {
+#endif
+    PROGPU_NATIVE_FRAME_CAPTURE_MAGIC = 0x43464750U,
+    PROGPU_NATIVE_FRAME_CAPTURE_VERSION = 1U,
+    PROGPU_NATIVE_FRAME_CAPTURE_FLAG_HAS_TIMESTAMPS = 1U << 0U,
+    PROGPU_NATIVE_FRAME_CAPTURE_FLAG_HAS_OVERDRAW = 1U << 1U,
+    PROGPU_NATIVE_FRAME_CAPTURE_FLAG_HAS_COMMAND_STREAM = 1U << 2U,
+    PROGPU_NATIVE_FRAME_CAPTURE_FLAG_HAS_FRAMEBUFFER_HASH = 1U << 3U,
+    PROGPU_NATIVE_FRAME_CAPTURE_FLAG_HAS_FORMAL_ATTESTATION = 1U << 4U,
+    PROGPU_NATIVE_FRAME_CAPTURE_OPT_ENABLE = 1U << 0U,
+    PROGPU_NATIVE_FRAME_CAPTURE_OPT_TIMESTAMPS = 1U << 1U,
+    PROGPU_NATIVE_FRAME_CAPTURE_OPT_OVERDRAW = 1U << 2U,
+    PROGPU_NATIVE_FRAME_CAPTURE_OPT_REQUIRE_FORMAL = 1U << 3U
+};
+
+/* PROGPU_CSHARP_STRUCT: NativeMethods.FrameCaptureOptions */
+typedef struct progpu_native_frame_capture_options {
+    uint32_t struct_size;
+    uint32_t flags;
+    uint32_t max_profiled_passes;
+    uint32_t max_overdraw_depth;
+    uint32_t max_mean_overdraw_milli;
+    uint32_t reserved0;
+    uint64_t max_gpu_bytes;
+    uint64_t max_staging_bytes;
+    uint64_t suspend_target_bytes;
+    uint64_t max_frame_gpu_duration_ns;
+    uint64_t text_proof_digest;
+    uint64_t geometry_proof_digest;
+} progpu_native_frame_capture_options;
+
+/* PROGPU_CSHARP_STRUCT: NativeMethods.FrameCaptureSummary */
+typedef struct progpu_native_frame_capture_summary {
+    uint32_t struct_size;
+    uint32_t flags;
+    uint64_t frame_index;
+    uint32_t viewport_width;
+    uint32_t viewport_height;
+    uint32_t pass_count;
+    uint32_t budget_flags;
+    uint32_t utilization_bps;
+    uint32_t max_overdraw;
+    uint32_t mean_overdraw_milli;
+    uint32_t gate_flags;
+    uint64_t total_gpu_duration_ns;
+    uint64_t total_cpu_encode_ns;
+    uint64_t owned_gpu_bytes;
+    uint64_t archive_byte_size;
+    uint64_t command_stream_hash;
+    uint64_t pass_graph_hash;
+    uint64_t overdraw_hash;
+    uint64_t framebuffer_hash;
+    uint64_t text_proof_digest;
+    uint64_t geometry_proof_digest;
+    uint64_t archive_checksum;
+} progpu_native_frame_capture_summary;
+
+PROGPU_NATIVE_API progpu_native_status
+progpu_native_engine_set_frame_capture_options(
+    progpu_native_engine* engine,
+    const progpu_native_frame_capture_options* options);
+PROGPU_NATIVE_API progpu_native_status
+progpu_native_engine_get_frame_capture_summary(
+    const progpu_native_engine* engine,
+    progpu_native_frame_capture_summary* summary);
+PROGPU_NATIVE_API progpu_native_status
+progpu_native_engine_export_frame_capture(
+    const progpu_native_engine* engine,
+    uint8_t* destination,
+    size_t destination_capacity,
+    size_t* written_bytes);
+PROGPU_NATIVE_API progpu_native_status
+progpu_native_engine_verify_frame_capture_replay(
+    const progpu_native_engine* engine,
+    const uint8_t* baseline_pgfc,
+    size_t baseline_pgfc_size,
+    uint32_t require_formal_attestation,
+    uint32_t* out_gate_flags,
+    uint32_t* out_budget_violations);
+PROGPU_NATIVE_API progpu_native_status
+progpu_native_engine_replay_frame_capture(
+    progpu_native_engine* engine,
+    const progpu_native_scene_frame* frame,
+    const uint8_t* baseline_pgfc,
+    size_t baseline_pgfc_size,
+    uint32_t require_formal_attestation,
+    uint32_t* out_gate_flags,
+    uint32_t* out_budget_violations,
+    progpu_native_frame_capture_summary* out_replay_summary);
+PROGPU_NATIVE_API progpu_native_status
+progpu_native_engine_export_frame_capture_chrome_trace(
+    const progpu_native_engine* engine,
+    uint8_t* destination,
+    size_t destination_capacity,
+    size_t* written_bytes);
+PROGPU_NATIVE_API progpu_native_status
+progpu_native_engine_export_frame_capture_overdraw_rgba8(
+    const progpu_native_engine* engine,
+    uint8_t* destination,
+    size_t destination_capacity,
+    uint32_t* out_width,
+    uint32_t* out_height,
+    size_t* written_bytes);
+
 #ifdef __cplusplus
 }
 #endif

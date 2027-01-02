@@ -92,6 +92,8 @@ private def structSizeByName (name : String) : Option Nat :=
   | "HitTestQuery"            => some (layoutStruct hitTestQuerySpec).size
   | "HitTestPrimitive"        => some (layoutStruct hitTestPrimitiveSpec).size
   | "HitTestResult"           => some (layoutStruct hitTestResultSpec).size
+  | "FrameCaptureOptions"     => some ProGpuLean.Api.NativeCoreCApi.frameCaptureOptionsSize
+  | "FrameCaptureSummary"     => some ProGpuLean.Api.NativeCoreCApi.frameCaptureSummarySize
   | _                         => none
 
 private def handleLine (line : String) : String :=
@@ -410,6 +412,59 @@ private def handleLine (line : String) : String :=
     let tag := ProGpuLean.Src.ProGPUBackend.Root.softwareTelemetryTag ty kind
     let ok := ProGpuLean.Src.ProGPUBackend.Root.isHardwareQualificationAdmissible ty tag
     if ok then "1" else "0"
+  | ["pgfc_total_bytes", passesS, labelsS, streamS, odS] =>
+    toString (ProGpuLean.Interconnected.FrameCaptureProfilerReplayGate.pgfcArchiveTotalBytes
+      (passesS.toNat?.getD 0) (labelsS.toNat?.getD 0) (streamS.toNat?.getD 0) (odS.toNat?.getD 0))
+  | ["timestamp_pair", pS, maxS] =>
+    match ProGpuLean.Interconnected.FrameCaptureProfilerReplayGate.allocateTimestampPair
+      (pS.toNat?.getD 0) (maxS.toNat?.getD 0) with
+    | some (b, e) => s!"{b} {e}"
+    | none => "none"
+  | ["timestamp_dur_ns", bS, eS, pNumS, pDenS] =>
+    toString (ProGpuLean.Interconnected.FrameCaptureProfilerReplayGate.timestampDurationNs
+      (bS.toNat?.getD 0) (eS.toNat?.getD 0) (pNumS.toNat?.getD 1) (pDenS.toNat?.getD 1))
+  | ["overdraw_accum", accS, wS] =>
+    let d := ProGpuLean.Interconnected.FrameCaptureProfilerReplayGate.accumulateOverdrawPixel
+      (accS.toNat?.getD 0) (wS.toNat?.getD 0)
+    match overdrawBucket d with
+    | some idx => s!"{d} {idx}"
+    | none => s!"{d} none"
+  | ["budget_util_bps", ownedS, maxGpuS] =>
+    toString (ProGpuLean.Interconnected.FrameCaptureProfilerReplayGate.utilizationBps
+      (ownedS.toNat?.getD 0) (maxGpuS.toNat?.getD 0))
+  | ["budget_within_limits", maxGpuS, maxStgS, suspS, maxDurS, maxOdS, maxMeanS, ownedS, stgS, durS, odS, meanS] =>
+    let pol : ProGpuLean.Interconnected.FrameCaptureProfilerReplayGate.BudgetPolicy := {
+      maxGpuBytes := maxGpuS.toNat?.getD 0,
+      maxStagingBytes := maxStgS.toNat?.getD 0,
+      suspendTargetBytes := suspS.toNat?.getD 0,
+      maxDurationNs := maxDurS.toNat?.getD 0,
+      maxOverdrawDepth := maxOdS.toNat?.getD 0,
+      maxMeanOverdrawMilli := maxMeanS.toNat?.getD 0
+    }
+    if ProGpuLean.Interconnected.FrameCaptureProfilerReplayGate.budgetWithinLimits pol
+        (ownedS.toNat?.getD 0) (stgS.toNat?.getD 0) (durS.toNat?.getD 0)
+        (odS.toNat?.getD 0) (meanS.toNat?.getD 0)
+    then "1" else "0"
+  | ["replay_gate_passes", bStS, bPgS, bOdS, bFbS, bTxtS, bGeoS, rStS, rPgS, rOdS, rFbS, rTxtS, rGeoS, bOkS, reqFS] =>
+    let base : ProGpuLean.Interconnected.FrameCaptureProfilerReplayGate.ReplayDigest := {
+      streamHash := bStS.toNat?.getD 0,
+      passGraphHash := bPgS.toNat?.getD 0,
+      overdrawHash := bOdS.toNat?.getD 0,
+      framebufferHash := bFbS.toNat?.getD 0,
+      textProofDigest := bTxtS.toNat?.getD 0,
+      geometryProofDigest := bGeoS.toNat?.getD 0
+    }
+    let rep : ProGpuLean.Interconnected.FrameCaptureProfilerReplayGate.ReplayDigest := {
+      streamHash := rStS.toNat?.getD 0,
+      passGraphHash := rPgS.toNat?.getD 0,
+      overdrawHash := rOdS.toNat?.getD 0,
+      framebufferHash := rFbS.toNat?.getD 0,
+      textProofDigest := rTxtS.toNat?.getD 0,
+      geometryProofDigest := rGeoS.toNat?.getD 0
+    }
+    if ProGpuLean.Interconnected.FrameCaptureProfilerReplayGate.replayGatePasses base rep
+        (bOkS == "1") (reqFS == "1")
+    then "1" else "0"
   | _ => s!"ERR unknown_command:{line.trimAscii.toString}"
 
 def main : IO Unit := do

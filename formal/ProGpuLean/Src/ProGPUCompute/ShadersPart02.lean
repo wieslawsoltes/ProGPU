@@ -173,4 +173,21 @@ def imageLightingSpotFixedSafe (coneCos spotExp : Int) : Bool :=
 theorem image_lighting_buggy_pow_zero_zero :
     imageLightingSpotBuggySafe (-1) 0 = false := by decide
 
+/-- `src/ProGPU.Compute/Shaders/FrameOverdrawAccumulate.wgsl` (L1-L115):
+    `@workgroup_size(16, 16, 1)` launches 256 threads/group, ceil-dispatch covers any
+    `(w, h)` viewport, saturating accumulation stays in `[0, 255]`, and every covered
+    pixel maps strictly into `overdrawBucket`'s 6-tier palette `< 6`. -/
+theorem frame_overdraw_accumulate_workgroup_and_saturation_sound (w h acc weight : Nat) :
+    16 * 16 * 1 = 256 ∧
+    w ≤ ((w + 15) / 16) * 16 ∧
+    h ≤ ((h + 15) / 16) * 16 ∧
+    min (acc + weight) 255 ≤ 255 ∧
+    (weight ≥ 1 → ∃ idx, overdrawBucket (min (acc + weight) 255) = some idx ∧ idx < 6) := by
+  refine ⟨rfl, by omega, by omega, by omega, ?_⟩
+  intro hw
+  refine ⟨min (min (acc + weight) 255 - 1) 5, ?_, by omega⟩
+  unfold overdrawBucket
+  have hne : min (acc + weight) 255 ≠ 0 := by omega
+  simp [hne]
+
 end ProGpuLean.Src.ProGPUCompute.ShadersPart02

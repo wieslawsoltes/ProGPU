@@ -184,4 +184,12 @@ theorem vector_fill_rule_discriminants_valid (raw : Nat) :
     ProGpuLean.Core.Models.FileInvariants.clampNat 0 1 (ProGpuLean.Core.Models.FileInvariants.clampNat 0 1 raw) = ProGpuLean.Core.Models.FileInvariants.clampNat 0 1 raw :=
   ⟨by decide, ProGpuLean.Core.Models.FileInvariants.clamp_nat_bounds (by omega), ProGpuLean.Core.Models.FileInvariants.clamp_nat_idempotent (by omega)⟩
 
+/-- `src/ProGPU.Rust/src/shaders.rs` & `native_scene.rs`: `FRAME_OVERDRAW_ACCUMULATE` 16x16 workgroup dispatch covers viewport `(w, h)` without under-coverage and exported `frame_profiler` capture/replay flags are pairwise disjoint. -/
+theorem shaders_and_native_scene_frame_overdraw_exports_sound (w h : Nat) :
+    w ≤ ((w + 15) / 16) * 16 ∧
+    h ≤ ((h + 15) / 16) * 16 ∧
+    ProGpuLean.Core.Models.FileInvariants.pairwiseDisjointMasks [1, 2, 4, 8, 16] = true ∧
+    ProGpuLean.Core.Models.FileInvariants.pairwiseDisjointMasks [1, 2, 4, 8, 16, 32, 64] = true := by
+  refine ⟨by omega, by omega, by decide, by decide⟩
+
 end ProGpuLean.Src.ProGPURust.Root.Files

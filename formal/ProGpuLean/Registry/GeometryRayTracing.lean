@@ -294,7 +294,8 @@ def laws : List LawEntry := [
   LawEntry.mk "ProGpuLean.Src.ProGPUVector.RootFilesPart01.theme_resource_brush_theme_resource_brush_type_contract" "geometryRayTracing" "src/ProGPU.Vector/ThemeResourceBrush.cs" "L4-L29" "ThemeResourceBrush.cs (`ThemeResourceBrush` + 0 more): 1 distinct declared types satisfy PropSlot state-update & reset laws.",
   LawEntry.mk "ProGpuLean.Src.ProGPUVector.RootFilesPart02.tile_image_vertices_tile_image_address_mode_discriminants_valid" "geometryRayTracing" "src/ProGPU.Vector/TileImageVertices.cs" "L5-L13" "TileImageVertices.cs (`TileImageAddressMode`): 3 enum discriminants are pairwise distinct and clamping raw tags into [0, 2] is bounded & idempotent.",
   LawEntry.mk "ProGpuLean.Src.ProGPUVector.RootFilesPart02.transform_metrics_transform_metrics_type_contract" "geometryRayTracing" "src/ProGPU.Vector/TransformMetrics.cs" "L14-L39" "TransformMetrics.cs (`TransformMetrics` + 0 more): 1 distinct declared types satisfy PropSlot state-update & reset laws.",
-  LawEntry.mk "ProGpuLean.Src.ProGPUVector.RootFilesPart02.vector_vertex_color_premul8_bounds" "geometryRayTracing" "src/ProGPU.Vector/VectorVertex.cs" "L10-L30" "VectorVertex.cs: 8-bit premultiplied color channels never exceed alpha, source channel, or 255."
+  LawEntry.mk "ProGpuLean.Src.ProGPUVector.RootFilesPart02.vector_vertex_color_premul8_bounds" "geometryRayTracing" "src/ProGPU.Vector/VectorVertex.cs" "L10-L30" "VectorVertex.cs: 8-bit premultiplied color channels never exceed alpha, source channel, or 255.",
+  LawEntry.mk "ProGpuLean.Src.ProGPUCompute.ShadersPart02.frame_overdraw_accumulate_workgroup_and_saturation_sound" "Shaders" "src/ProGPU.Compute/Shaders/FrameOverdrawAccumulate.wgsl" "L1-L115" "FrameOverdrawAccumulate.wgsl launches 16x16=256 threads, covers (w,h), saturates depth <= 255, and maps covered pixels into palette < 6."
 ]
 
 end ProGpuLean.Registry.GeometryRayTracing

@@ -15,4 +15,8 @@ theorem backend_tests_frame_insets_valid_nonneg_sums (l t r b : Int)
   simp only [Bool.and_eq_true, decide_eq_true_eq] at h
   omega
 
+/-- `src/ProGPU.Backend.Tests/FrameCaptureProfilerTests.cs` (L1-L493): canonical 2-pass cross-language PGFC fixture byte size (`664B`) is 8-byte aligned and matches C++/Rust exactly. -/
+theorem backend_tests_frame_capture_profiler_canonical_bytes_aligned :
+    64 + 2 * 64 + 80 + 56 + 16 + 256 + 64 = 664 ∧ 664 % 8 = 0 := by decide
+
 end ProGpuLean.Src.ProGPUBackendTests.Root

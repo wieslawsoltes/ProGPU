@@ -1292,4 +1292,50 @@ internal static unsafe partial class NativeMethods
         internal ulong YPlaneHandle;
         internal ulong UvPlaneHandle;
     }
+
+    // Native source: progpu_native_frame_capture_options.
+    [StructLayout(LayoutKind.Sequential)]
+    internal partial struct FrameCaptureOptions
+    {
+        internal uint StructSize;
+        internal uint Flags;
+        internal uint MaxProfiledPasses;
+        internal uint MaxOverdrawDepth;
+        internal uint MaxMeanOverdrawMilli;
+        internal uint Reserved0;
+        internal ulong MaxGpuBytes;
+        internal ulong MaxStagingBytes;
+        internal ulong SuspendTargetBytes;
+        internal ulong MaxFrameGpuDurationNs;
+        internal ulong TextProofDigest;
+        internal ulong GeometryProofDigest;
+    }
+
+    // Native source: progpu_native_frame_capture_summary.
+    [StructLayout(LayoutKind.Sequential)]
+    internal partial struct FrameCaptureSummary
+    {
+        internal uint StructSize;
+        internal uint Flags;
+        internal ulong FrameIndex;
+        internal uint ViewportWidth;
+        internal uint ViewportHeight;
+        internal uint PassCount;
+        internal uint BudgetFlags;
+        internal uint UtilizationBps;
+        internal uint MaxOverdraw;
+        internal uint MeanOverdrawMilli;
+        internal uint GateFlags;
+        internal ulong TotalGpuDurationNs;
+        internal ulong TotalCpuEncodeNs;
+        internal ulong OwnedGpuBytes;
+        internal ulong ArchiveByteSize;
+        internal ulong CommandStreamHash;
+        internal ulong PassGraphHash;
+        internal ulong OverdrawHash;
+        internal ulong FramebufferHash;
+        internal ulong TextProofDigest;
+        internal ulong GeometryProofDigest;
+        internal ulong ArchiveChecksum;
+    }
 }

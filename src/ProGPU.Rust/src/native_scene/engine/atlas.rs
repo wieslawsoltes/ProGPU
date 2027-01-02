@@ -6,11 +6,12 @@ use super::{
     range_upload::{GrowBuffer, align_up_u64},
     records::*,
 };
-use crate::native_scene::wire;
+use crate::native_scene::{frame_profiler, wire};
 use std::{
     collections::HashMap,
     hash::{BuildHasherDefault, Hasher},
     num::NonZeroU64,
+    time::Instant,
 };
 
 /// Fast non-cryptographic FxHash for per-frame internal scene/atlas hash maps (zero SipHash).
@@ -440,6 +441,7 @@ impl GlyphAtlas {
     }
 
     /// Encodes compute rasterization + atlas upload for any newly missed glyphs this frame.
+    #[allow(clippy::too_many_arguments)]
     pub fn flush(
         &mut self,
         device: &wgpu::Device,
@@ -447,6 +449,8 @@ impl GlyphAtlas {
         encoder: &mut wgpu::CommandEncoder,
         pipelines: &SharedPipelineCache,
         counters: &mut NativeFrameCounters,
+        mut ts_profiler: Option<&mut frame_profiler::GpuTimestampProfiler>,
+        mut pass_log: Option<&mut Vec<frame_profiler::FramePassRecord>>,
     ) {
         if self.pending.is_empty() {
             return;
@@ -525,19 +529,56 @@ impl GlyphAtlas {
             ],
         });
         {
-            let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("ProGPU glyph atlas compute"),
-                timestamp_writes: None,
-            });
-            counters.compute_pass_count += 1;
-            cpass.set_pipeline(&gray_pipe);
-            for (i, p) in self.pending.iter().enumerate() {
-                let _ = p.binary;
-                cpass.set_bind_group(0, &bg, &[(i * stride) as u32]);
-                let wg_x = p.tile.width.div_ceil(64).max(1);
-                let wg_y = p.tile.height.div_ceil(16).max(1);
-                cpass.dispatch_workgroups(wg_x, wg_y, 1);
-                counters.dispatch_count += 1;
+            let encode_start = pass_log.is_some().then(Instant::now);
+            let (ts_b, ts_e, ts_w) = if let Some(tp) = ts_profiler.as_deref_mut()
+                && let Some((b, e, w)) = tp.compute_pass_timestamp_writes()
+            {
+                (b, e, Some(w))
+            } else {
+                (
+                    frame_profiler::PGFC_NO_TIMESTAMP_SLOT,
+                    frame_profiler::PGFC_NO_TIMESTAMP_SLOT,
+                    None,
+                )
+            };
+            let mut workgroup_sum = 0u32;
+            {
+                let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("ProGPU glyph atlas compute"),
+                    timestamp_writes: ts_w,
+                });
+                counters.compute_pass_count += 1;
+                cpass.set_pipeline(&gray_pipe);
+                for (i, p) in self.pending.iter().enumerate() {
+                    let _ = p.binary;
+                    cpass.set_bind_group(0, &bg, &[(i * stride) as u32]);
+                    let wg_x = p.tile.width.div_ceil(64).max(1);
+                    let wg_y = p.tile.height.div_ceil(16).max(1);
+                    cpass.dispatch_workgroups(wg_x, wg_y, 1);
+                    counters.dispatch_count += 1;
+                    workgroup_sum = workgroup_sum.saturating_add(wg_x.saturating_mul(wg_y));
+                }
+            }
+            if let Some(log) = pass_log.as_deref_mut()
+                && log.len() < frame_profiler::PGFC_MAX_PASSES as usize
+            {
+                log.push(frame_profiler::FramePassRecord {
+                    pass_index: log.len() as u32,
+                    kind: frame_profiler::FramePassKind::Compute,
+                    parent_pass_index: frame_profiler::PGFC_NO_PARENT_PASS,
+                    draw_calls: 0,
+                    dispatch_calls: self.pending.len().min(u32::MAX as usize) as u32,
+                    primitive_count: workgroup_sum,
+                    begin_timestamp_slot: ts_b,
+                    end_timestamp_slot: ts_e,
+                    gpu_begin_ticks: 0,
+                    gpu_end_ticks: 0,
+                    gpu_duration_ns: 0,
+                    cpu_encode_ns: encode_start.map_or(0, |t| {
+                        t.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64
+                    }),
+                    label: "ProGPU::GlyphAtlasCompute".to_string(),
+                });
             }
         }
 
@@ -593,31 +634,69 @@ impl GlyphAtlas {
                 ],
             });
             for (page_idx, start, end) in page_ranges {
+                let encode_start = pass_log.is_some().then(Instant::now);
+                let (ts_b, ts_e, ts_w) = if let Some(tp) = ts_profiler.as_deref_mut()
+                    && let Some((b, e, w)) = tp.render_pass_timestamp_writes()
+                {
+                    (b, e, Some(w))
+                } else {
+                    (
+                        frame_profiler::PGFC_NO_TIMESTAMP_SLOT,
+                        frame_profiler::PGFC_NO_TIMESTAMP_SLOT,
+                        None,
+                    )
+                };
                 let target_view = if let Some(archived) = self.archived_pages.get(page_idx) {
                     &archived.view
                 } else {
                     &gpu.view
                 };
-                let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("ProGPU glyph scatter pass"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: target_view,
-                        depth_slice: None,
-                        resolve_target: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Load,
-                            store: wgpu::StoreOp::Store,
-                        },
-                    })],
-                    ..Default::default()
-                });
-                rpass.set_pipeline(&pipe);
-                rpass.set_bind_group(0, &bg, &[]);
-                rpass.draw(0..6, start..end);
-                counters.render_pass_count += 1;
-                counters.draw_call_count += 1;
+                {
+                    let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("ProGPU glyph scatter pass"),
+                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            view: target_view,
+                            depth_slice: None,
+                            resolve_target: None,
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Load,
+                                store: wgpu::StoreOp::Store,
+                            },
+                        })],
+                        timestamp_writes: ts_w,
+                        ..Default::default()
+                    });
+                    rpass.set_pipeline(&pipe);
+                    rpass.set_bind_group(0, &bg, &[]);
+                    rpass.draw(0..6, start..end);
+                    counters.render_pass_count += 1;
+                    counters.draw_call_count += 1;
+                }
+                if let Some(log) = pass_log.as_deref_mut()
+                    && log.len() < frame_profiler::PGFC_MAX_PASSES as usize
+                {
+                    log.push(frame_profiler::FramePassRecord {
+                        pass_index: log.len() as u32,
+                        kind: frame_profiler::FramePassKind::Render,
+                        parent_pass_index: frame_profiler::PGFC_NO_PARENT_PASS,
+                        draw_calls: 1,
+                        dispatch_calls: 0,
+                        primitive_count: end.saturating_sub(start).saturating_mul(2),
+                        begin_timestamp_slot: ts_b,
+                        end_timestamp_slot: ts_e,
+                        gpu_begin_ticks: 0,
+                        gpu_end_ticks: 0,
+                        gpu_duration_ns: 0,
+                        cpu_encode_ns: encode_start.map_or(0, |t| {
+                            t.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64
+                        }),
+                        label: "ProGPU::GlyphAtlasScatter".to_string(),
+                    });
+                }
             }
         } else {
+            let copy_start = pass_log.is_some().then(Instant::now);
+            let mut copied_pixels = 0u32;
             for p in &self.pending {
                 let target_tex =
                     if let Some(archived) = self.archived_pages.get(usize::from(p.tile.page)) {
@@ -650,10 +729,68 @@ impl GlyphAtlas {
                         depth_or_array_layers: 1,
                     },
                 );
+                copied_pixels =
+                    copied_pixels.saturating_add(p.tile.width.saturating_mul(p.tile.height));
+            }
+            if let Some(log) = pass_log.as_mut()
+                && log.len() < frame_profiler::PGFC_MAX_PASSES as usize
+            {
+                log.push(frame_profiler::FramePassRecord {
+                    pass_index: log.len() as u32,
+                    kind: frame_profiler::FramePassKind::Copy,
+                    parent_pass_index: frame_profiler::PGFC_NO_PARENT_PASS,
+                    draw_calls: 0,
+                    dispatch_calls: 0,
+                    primitive_count: copied_pixels,
+                    begin_timestamp_slot: frame_profiler::PGFC_NO_TIMESTAMP_SLOT,
+                    end_timestamp_slot: frame_profiler::PGFC_NO_TIMESTAMP_SLOT,
+                    gpu_begin_ticks: 0,
+                    gpu_end_ticks: 0,
+                    gpu_duration_ns: 0,
+                    cpu_encode_ns: copy_start.map_or(0, |t| {
+                        t.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64
+                    }),
+                    label: "ProGPU::GlyphAtlasCopy".to_string(),
+                });
             }
         }
         counters.glyphs_rasterized += self.pending.len() as u64;
         self.pending.clear();
+    }
+
+    pub fn owned_gpu_memory_bytes(&self) -> (u64, u64, u32, u32) {
+        let mut buf_bytes = 0u64;
+        let mut buf_count = 0u32;
+        for gb in [
+            &self.record_buf,
+            &self.segment_buf,
+            &self.uniform_buf,
+            &self.coverage_buf,
+            &self.scatter_buf,
+        ] {
+            let cap = gb.capacity();
+            if cap > 0 {
+                buf_bytes = buf_bytes.saturating_add(cap);
+                buf_count = buf_count.saturating_add(1);
+            }
+        }
+        let mut tex_bytes = 0u64;
+        let mut tex_count = 0u32;
+        if let Some(gpu) = &self.gpu {
+            let ext = gpu.texture.size();
+            tex_bytes = tex_bytes.saturating_add(u64::from(ext.width) * u64::from(ext.height));
+            tex_count = tex_count.saturating_add(1);
+            let cext = gpu._color_texture.size();
+            tex_bytes =
+                tex_bytes.saturating_add(u64::from(cext.width) * u64::from(cext.height) * 4);
+            tex_count = tex_count.saturating_add(1);
+        }
+        for page in &self.archived_pages {
+            let ext = page.texture.size();
+            tex_bytes = tex_bytes.saturating_add(u64::from(ext.width) * u64::from(ext.height));
+            tex_count = tex_count.saturating_add(1);
+        }
+        (buf_bytes, tex_bytes, buf_count, tex_count)
     }
 
     pub fn trim_staging(&mut self) {
@@ -1048,6 +1185,7 @@ impl PathAtlas {
         (x, y)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn flush(
         &mut self,
         device: &wgpu::Device,
@@ -1055,6 +1193,8 @@ impl PathAtlas {
         encoder: &mut wgpu::CommandEncoder,
         pipelines: &SharedPipelineCache,
         counters: &mut NativeFrameCounters,
+        mut ts_profiler: Option<&mut frame_profiler::GpuTimestampProfiler>,
+        mut pass_log: Option<&mut Vec<frame_profiler::FramePassRecord>>,
     ) {
         if self.pending.is_empty() {
             return;
@@ -1145,46 +1285,84 @@ impl PathAtlas {
         let gpu = self.gpu.as_ref().expect("path atlas gpu initialized");
 
         {
-            let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("ProGPU tiled path compute"),
-                timestamp_writes: None,
-            });
-            cpass.set_pipeline(&pipe);
-            counters.compute_pass_count += 1;
-            for &(offset, len, [gx, gy, gz]) in &dispatches {
-                let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("ProGPU path compute bg"),
-                    layout: &pipelines.layouts.path_compute,
-                    entries: &[
-                        wgpu::BindGroupEntry {
-                            binding: 0,
-                            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                                buffer: uni_buf,
-                                offset,
-                                size: NonZeroU64::new(len),
-                            }),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 1,
-                            resource: rec_buf.as_entire_binding(),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 2,
-                            resource: seg_buf.as_entire_binding(),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 3,
-                            resource: cov_buf.as_entire_binding(),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 4,
-                            resource: gpu.dummy_combine_buf.as_entire_binding(),
-                        },
-                    ],
+            let encode_start = pass_log.is_some().then(Instant::now);
+            let (ts_b, ts_e, ts_w) = if let Some(tp) = ts_profiler.as_deref_mut()
+                && let Some((b, e, w)) = tp.compute_pass_timestamp_writes()
+            {
+                (b, e, Some(w))
+            } else {
+                (
+                    frame_profiler::PGFC_NO_TIMESTAMP_SLOT,
+                    frame_profiler::PGFC_NO_TIMESTAMP_SLOT,
+                    None,
+                )
+            };
+            let mut workgroup_sum = 0u32;
+            {
+                let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("ProGPU tiled path compute"),
+                    timestamp_writes: ts_w,
                 });
-                cpass.set_bind_group(0, &bg, &[]);
-                cpass.dispatch_workgroups(gx, gy, gz);
-                counters.dispatch_count += 1;
+                cpass.set_pipeline(&pipe);
+                counters.compute_pass_count += 1;
+                for &(offset, len, [gx, gy, gz]) in &dispatches {
+                    let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("ProGPU path compute bg"),
+                        layout: &pipelines.layouts.path_compute,
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                                    buffer: uni_buf,
+                                    offset,
+                                    size: NonZeroU64::new(len),
+                                }),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: rec_buf.as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 2,
+                                resource: seg_buf.as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 3,
+                                resource: cov_buf.as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 4,
+                                resource: gpu.dummy_combine_buf.as_entire_binding(),
+                            },
+                        ],
+                    });
+                    cpass.set_bind_group(0, &bg, &[]);
+                    cpass.dispatch_workgroups(gx, gy, gz);
+                    counters.dispatch_count += 1;
+                    workgroup_sum =
+                        workgroup_sum.saturating_add(gx.saturating_mul(gy).saturating_mul(gz));
+                }
+            }
+            if let Some(log) = pass_log.as_deref_mut()
+                && log.len() < frame_profiler::PGFC_MAX_PASSES as usize
+            {
+                log.push(frame_profiler::FramePassRecord {
+                    pass_index: log.len() as u32,
+                    kind: frame_profiler::FramePassKind::Compute,
+                    parent_pass_index: frame_profiler::PGFC_NO_PARENT_PASS,
+                    draw_calls: 0,
+                    dispatch_calls: dispatches.len().min(u32::MAX as usize) as u32,
+                    primitive_count: workgroup_sum,
+                    begin_timestamp_slot: ts_b,
+                    end_timestamp_slot: ts_e,
+                    gpu_begin_ticks: 0,
+                    gpu_end_ticks: 0,
+                    gpu_duration_ns: 0,
+                    cpu_encode_ns: encode_start.map_or(0, |t| {
+                        t.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64
+                    }),
+                    label: "ProGPU::PathAtlasCompute".to_string(),
+                });
             }
         }
 
@@ -1239,31 +1417,69 @@ impl PathAtlas {
                 ],
             });
             for (page_idx, start, end) in page_ranges {
+                let encode_start = pass_log.is_some().then(Instant::now);
+                let (ts_b, ts_e, ts_w) = if let Some(tp) = ts_profiler.as_deref_mut()
+                    && let Some((b, e, w)) = tp.render_pass_timestamp_writes()
+                {
+                    (b, e, Some(w))
+                } else {
+                    (
+                        frame_profiler::PGFC_NO_TIMESTAMP_SLOT,
+                        frame_profiler::PGFC_NO_TIMESTAMP_SLOT,
+                        None,
+                    )
+                };
                 let target_view = if let Some(archived) = self.archived_pages.get(page_idx) {
                     &archived.view
                 } else {
                     &gpu.view
                 };
-                let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("ProGPU path scatter pass"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: target_view,
-                        depth_slice: None,
-                        resolve_target: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Load,
-                            store: wgpu::StoreOp::Store,
-                        },
-                    })],
-                    ..Default::default()
-                });
-                rpass.set_pipeline(&spipe);
-                rpass.set_bind_group(0, &bg, &[]);
-                rpass.draw(0..6, start..end);
-                counters.render_pass_count += 1;
-                counters.draw_call_count += 1;
+                {
+                    let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("ProGPU path scatter pass"),
+                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            view: target_view,
+                            depth_slice: None,
+                            resolve_target: None,
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Load,
+                                store: wgpu::StoreOp::Store,
+                            },
+                        })],
+                        timestamp_writes: ts_w,
+                        ..Default::default()
+                    });
+                    rpass.set_pipeline(&spipe);
+                    rpass.set_bind_group(0, &bg, &[]);
+                    rpass.draw(0..6, start..end);
+                    counters.render_pass_count += 1;
+                    counters.draw_call_count += 1;
+                }
+                if let Some(log) = pass_log.as_deref_mut()
+                    && log.len() < frame_profiler::PGFC_MAX_PASSES as usize
+                {
+                    log.push(frame_profiler::FramePassRecord {
+                        pass_index: log.len() as u32,
+                        kind: frame_profiler::FramePassKind::Render,
+                        parent_pass_index: frame_profiler::PGFC_NO_PARENT_PASS,
+                        draw_calls: 1,
+                        dispatch_calls: 0,
+                        primitive_count: end.saturating_sub(start).saturating_mul(2),
+                        begin_timestamp_slot: ts_b,
+                        end_timestamp_slot: ts_e,
+                        gpu_begin_ticks: 0,
+                        gpu_end_ticks: 0,
+                        gpu_duration_ns: 0,
+                        cpu_encode_ns: encode_start.map_or(0, |t| {
+                            t.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64
+                        }),
+                        label: "ProGPU::PathAtlasScatter".to_string(),
+                    });
+                }
             }
         } else {
+            let copy_start = pass_log.is_some().then(Instant::now);
+            let mut copied_pixels = 0u32;
             for p in &self.pending {
                 let target_tex =
                     if let Some(archived) = self.archived_pages.get(usize::from(p.tile.page)) {
@@ -1296,9 +1512,65 @@ impl PathAtlas {
                         depth_or_array_layers: 1,
                     },
                 );
+                copied_pixels =
+                    copied_pixels.saturating_add(p.tile.width.saturating_mul(p.tile.height));
+            }
+            if let Some(log) = pass_log.as_mut()
+                && log.len() < frame_profiler::PGFC_MAX_PASSES as usize
+            {
+                log.push(frame_profiler::FramePassRecord {
+                    pass_index: log.len() as u32,
+                    kind: frame_profiler::FramePassKind::Copy,
+                    parent_pass_index: frame_profiler::PGFC_NO_PARENT_PASS,
+                    draw_calls: 0,
+                    dispatch_calls: 0,
+                    primitive_count: copied_pixels,
+                    begin_timestamp_slot: frame_profiler::PGFC_NO_TIMESTAMP_SLOT,
+                    end_timestamp_slot: frame_profiler::PGFC_NO_TIMESTAMP_SLOT,
+                    gpu_begin_ticks: 0,
+                    gpu_end_ticks: 0,
+                    gpu_duration_ns: 0,
+                    cpu_encode_ns: copy_start.map_or(0, |t| {
+                        t.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64
+                    }),
+                    label: "ProGPU::PathAtlasCopy".to_string(),
+                });
             }
         }
         self.pending.clear();
+    }
+
+    pub fn owned_gpu_memory_bytes(&self) -> (u64, u64, u32, u32) {
+        let mut buf_bytes = 0u64;
+        let mut buf_count = 0u32;
+        for gb in [
+            &self.record_buf,
+            &self.segment_buf,
+            &self.uniform_buf,
+            &self.coverage_buf,
+            &self.scatter_buf,
+        ] {
+            let cap = gb.capacity();
+            if cap > 0 {
+                buf_bytes = buf_bytes.saturating_add(cap);
+                buf_count = buf_count.saturating_add(1);
+            }
+        }
+        let mut tex_bytes = 0u64;
+        let mut tex_count = 0u32;
+        if let Some(gpu) = &self.gpu {
+            let ext = gpu.texture.size();
+            tex_bytes = tex_bytes.saturating_add(u64::from(ext.width) * u64::from(ext.height));
+            tex_count = tex_count.saturating_add(1);
+            buf_bytes = buf_bytes.saturating_add(gpu.dummy_combine_buf.size());
+            buf_count = buf_count.saturating_add(1);
+        }
+        for page in &self.archived_pages {
+            let ext = page.texture.size();
+            tex_bytes = tex_bytes.saturating_add(u64::from(ext.width) * u64::from(ext.height));
+            tex_count = tex_count.saturating_add(1);
+        }
+        (buf_bytes, tex_bytes, buf_count, tex_count)
     }
 
     pub fn trim_staging(&mut self) {
@@ -1500,6 +1772,24 @@ impl ImageTextureCache {
 
     pub fn clear(&mut self) {
         self.entries.clear();
+    }
+
+    pub fn owned_gpu_memory_bytes(&self) -> (u64, u64, u32, u32) {
+        let mut tex_bytes = 0u64;
+        let mut tex_count = 0u32;
+        for key in self.entries.keys() {
+            let bpp: u64 = match key.format {
+                wgpu::TextureFormat::R8Unorm => 1,
+                wgpu::TextureFormat::Rg8Unorm => 2,
+                wgpu::TextureFormat::Rgba16Float => 8,
+                wgpu::TextureFormat::Rgba32Float => 16,
+                _ => 4,
+            };
+            tex_bytes =
+                tex_bytes.saturating_add(u64::from(key.width) * u64::from(key.height) * bpp);
+            tex_count = tex_count.saturating_add(1);
+        }
+        (0, tex_bytes, 0, tex_count)
     }
 }
 

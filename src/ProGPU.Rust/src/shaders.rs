@@ -102,6 +102,12 @@ pub const BLUR_VERTICAL: &str =
 /// Original premultiplied source-over-shadow composition kernel.
 pub const DROP_SHADOW: &str =
     include_str!("../../ProGPU.Compute/Shaders/GroupDropShadowCompose.wgsl");
+/// Canonical six-tier overdraw colorizer compute kernel.
+pub const OVERDRAW_COLOR_FILTER: &str =
+    include_str!("../../ProGPU.Compute/Shaders/OverdrawColorFilter.wgsl");
+/// Canonical batched frame-graph draw-box overdraw accumulation and heatmap kernel.
+pub const FRAME_OVERDRAW_ACCUMULATE: &str =
+    include_str!("../../ProGPU.Compute/Shaders/FrameOverdrawAccumulate.wgsl");
 /// Original pairwise segment splitting/classification for Boolean reconstruction.
 pub const PATH_OPERATION: &str = shader!("PathOpGeometry");
 /// Original separate ordered output-record finalizer.
@@ -367,6 +373,8 @@ pub const MODULES: &[(&str, &str)] = &[
     ("blur_horizontal", BLUR_HORIZONTAL),
     ("blur_vertical", BLUR_VERTICAL),
     ("drop_shadow", DROP_SHADOW),
+    ("overdraw_color_filter", OVERDRAW_COLOR_FILTER),
+    ("frame_overdraw_accumulate", FRAME_OVERDRAW_ACCUMULATE),
     ("path_operation", PATH_OPERATION),
     ("path_operation_finalizer", PATH_OPERATION_FINALIZER),
     ("ray_tracing_compute_bvh", RAY_TRACING_COMPUTE_BVH),

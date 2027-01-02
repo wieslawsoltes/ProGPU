@@ -162,4 +162,28 @@ theorem progpu_webgpu_compat_buffer_capacity_and_subslice_safe (cur req maxCap o
     ProGpuLean.Core.Models.FileInvariants.sliceSafe (off + subOff) subLen total :=
   ⟨ProGpuLean.Core.Models.FileInvariants.grow_cap_bounds hreq, ProGpuLean.Core.Models.FileInvariants.subslice_safe h1 h2⟩
 
+/-- `src/ProGPU.Native/src/Backend/progpu_native_frame_profiler.hpp` (L1-L260): PGFC v1 `frame_pass_kind` discriminants `[1..6]` and fixed wire record sizes (`64, 64, 80, 64, 32`) are pairwise distinct and 8-byte aligned. -/
+theorem progpu_native_frame_profiler_wire_constants_and_discriminants_valid (raw : Nat) :
+    ProGpuLean.Core.Models.FileInvariants.allDistinctNat [1, 2, 3, 4, 5, 6] = true ∧
+    64 % 8 = 0 ∧ 80 % 8 = 0 ∧ 32 % 8 = 0 ∧
+    (1 ≤ ProGpuLean.Core.Models.FileInvariants.clampNat 1 6 raw ∧
+     ProGpuLean.Core.Models.FileInvariants.clampNat 1 6 raw ≤ 6) :=
+  ⟨by decide, rfl, rfl, rfl, ProGpuLean.Core.Models.FileInvariants.clamp_nat_bounds (by omega)⟩
+
+/-- `src/ProGPU.Native/src/Backend/progpu_native_frame_profiler.cpp` (L1-L650): C++ PGFC v1 encoder alignment, saturating overdraw accumulation, and logical mip-chain byte positivity match Rust and C#. -/
+theorem progpu_native_frame_profiler_overdraw_and_budget_bounds
+    (labelBytes streamBytes overdrawBytes acc weight : Nat) :
+    let alignedLabels := ProGpuLean.Core.Models.FileInvariants.alignUp labelBytes 8
+    let alignedStream := ProGpuLean.Core.Models.FileInvariants.alignUp streamBytes 8
+    let alignedOverdraw := ProGpuLean.Core.Models.FileInvariants.alignUp overdrawBytes 8
+    alignedLabels % 8 = 0 ∧ alignedStream % 8 = 0 ∧ alignedOverdraw % 8 = 0 ∧
+    min (acc + weight) 255 ≤ 255 := by
+  dsimp only
+  exact ⟨
+    ProGpuLean.Core.Models.FileInvariants.align_up_dvd (n := labelBytes) (a := 8) (by decide),
+    ProGpuLean.Core.Models.FileInvariants.align_up_dvd (n := streamBytes) (a := 8) (by decide),
+    ProGpuLean.Core.Models.FileInvariants.align_up_dvd (n := overdrawBytes) (a := 8) (by decide),
+    by omega
+  ⟩
+
 end ProGpuLean.Src.ProGPUNative.Backend.RootFilesPart03

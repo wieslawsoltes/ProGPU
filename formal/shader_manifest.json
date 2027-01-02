@@ -1318,6 +1318,33 @@
       "primaryLaw": "ProGpuLean.Src.ProGPUCompute.ShadersPart02.drop_shadow_fixed_always_positive"
     },
     {
+      "path": "src/ProGPU.Compute/Shaders/FrameOverdrawAccumulate.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "blend_color",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ]
+      ],
+      "maxWorkgroupInvocations": 256,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Src.ProGPUCompute.ShadersPart02.frame_overdraw_accumulate_workgroup_and_saturation_sound"
+    },
+    {
       "path": "src/ProGPU.Compute/Shaders/GaussianBlurHorizontal.wgsl",
       "kind": "file",
       "language": "wgsl",

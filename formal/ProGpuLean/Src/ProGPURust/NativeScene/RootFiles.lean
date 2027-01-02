@@ -113,4 +113,14 @@ theorem writer_lifecycle_close_fail_closed (s : ProGpuLean.Core.Models.FileInvar
     (ProGpuLean.Core.Models.FileInvariants.closeLifecycle (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s)).isOpen = false :=
   ProGpuLean.Core.Models.FileInvariants.close_lifecycle_laws s
 
+/-- `src/ProGPU.Rust/src/native_scene/frame_profiler.rs` (L1-L1774): PGFC v1 pass-kind discriminants `[1..6]` are pairwise distinct, memory utilization stays `<= 10000` bps within budget, and saturating overdraw depth never exceeds `255`. -/
+theorem frame_profiler_pgfc_budget_and_replay_gate_sound
+    (owned maxGpu acc weight : Nat) (hOwned : owned ≤ maxGpu) (hPos : 0 < maxGpu) :
+    ProGpuLean.Core.Models.FileInvariants.allDistinctNat [1, 2, 3, 4, 5, 6] = true ∧
+    maxGpu ≠ 0 ∧
+    (owned * 10000) / maxGpu ≤ 10000 ∧
+    min (acc + weight) 255 ≤ 255 := by
+  refine ⟨by decide, by omega, ?_, by omega⟩
+  exact Nat.div_le_of_le_mul (Nat.mul_le_mul_right 10000 hOwned)
+
 end ProGpuLean.Src.ProGPURust.NativeScene.RootFiles

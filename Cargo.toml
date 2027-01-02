@@ -58,6 +58,7 @@ include = [
     "/src/ProGPU.Compute/Shaders/ColorTable.wgsl",
     "/src/ProGPU.Compute/Shaders/NonlinearColorFilter.wgsl",
     "/src/ProGPU.Compute/Shaders/OverdrawColorFilter.wgsl",
+    "/src/ProGPU.Compute/Shaders/FrameOverdrawAccumulate.wgsl",
     "/src/ProGPU.Compute/Shaders/ImageBlend.wgsl",
     "/src/ProGPU.Compute/Shaders/ArithmeticComposite.wgsl",
     "/src/ProGPU.Compute/Shaders/Morphology.wgsl",
@@ -448,3 +449,12 @@ path = "src/ProGPU.Rust/tests/direct2d_cross_platform_tests.rs"
 name = "ray_tracing"
 path = "src/ProGPU.Rust/examples/ray_tracing.rs"
 required-features = ["gpu"]
+
+[[test]]
+name = "frame_capture_profiler"
+path = "src/ProGPU.Rust/tests/frame_capture_profiler.rs"
+
+[[example]]
+name = "frame_replay_gate"
+path = "src/ProGPU.Rust/examples/frame_replay_gate.rs"
+

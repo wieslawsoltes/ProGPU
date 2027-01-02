@@ -128,6 +128,9 @@ set(PROGPU_NATIVE_GAUSSIAN_BLUR_VERTICAL_SHADER
 set(PROGPU_NATIVE_GROUP_DROP_SHADOW_COMPOSE_SHADER
     "${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Compute/Shaders/GroupDropShadowCompose.wgsl"
     CACHE FILEPATH "Shared ProGPU group drop-shadow composition shader source")
+set(PROGPU_NATIVE_FRAME_OVERDRAW_ACCUMULATE_SHADER
+    "${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Compute/Shaders/FrameOverdrawAccumulate.wgsl"
+    CACHE FILEPATH "Shared ProGPU frame-graph overdraw accumulation shader source")
 set(PROGPU_NATIVE_GROUP_BLEND_SHADER
     "${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Backend/Shaders/GroupBlend.wgsl"
     CACHE FILEPATH "Shared ProGPU group blend shader source")
@@ -247,6 +250,9 @@ if(NOT EXISTS "${PROGPU_NATIVE_GAUSSIAN_BLUR_VERTICAL_SHADER}")
 endif()
 if(NOT EXISTS "${PROGPU_NATIVE_GROUP_DROP_SHADOW_COMPOSE_SHADER}")
     message(FATAL_ERROR "The shared ProGPU group drop-shadow composition shader source is missing")
+endif()
+if(NOT EXISTS "${PROGPU_NATIVE_FRAME_OVERDRAW_ACCUMULATE_SHADER}")
+    message(FATAL_ERROR "The shared ProGPU FrameOverdrawAccumulate.wgsl shader source is missing")
 endif()
 if(NOT EXISTS "${PROGPU_NATIVE_GROUP_BLEND_SHADER}")
     message(FATAL_ERROR "The shared ProGPU group-blend shader source is missing")
@@ -656,6 +662,21 @@ add_custom_command(
         "${PROGPU_NATIVE_GROUP_DROP_SHADOW_COMPOSE_SHADER}"
         "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
     COMMENT "Embedding the shared ProGPU group drop-shadow composition shader"
+    VERBATIM)
+set(generated_frame_overdraw_accumulate_shader
+    "${generated_directory}/FrameOverdrawAccumulateWgsl.generated.hpp")
+add_custom_command(
+    OUTPUT "${generated_frame_overdraw_accumulate_shader}"
+    COMMAND "${CMAKE_COMMAND}"
+        "-DINPUT=${PROGPU_NATIVE_FRAME_OVERDRAW_ACCUMULATE_SHADER}"
+        "-DOUTPUT=${generated_frame_overdraw_accumulate_shader}"
+        "-DSYMBOL=frame_overdraw_accumulate_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    DEPENDS
+        "${PROGPU_NATIVE_FRAME_OVERDRAW_ACCUMULATE_SHADER}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    COMMENT "Embedding the shared ProGPU frame-graph overdraw accumulation shader"
     VERBATIM)
 set(generated_group_blend_shader
     "${generated_directory}/GroupBlendWgsl.generated.hpp")
@@ -1197,6 +1218,7 @@ add_custom_target(progpu_native_generated_shaders
         "${generated_gaussian_blur_horizontal_shader}"
         "${generated_gaussian_blur_vertical_shader}"
         "${generated_group_drop_shadow_compose_shader}"
+        "${generated_frame_overdraw_accumulate_shader}"
         "${generated_group_blend_shader}"
         "${generated_advanced_blend_shader}"
         "${generated_layer_effects_shader}"
@@ -1293,6 +1315,8 @@ set(PROGPU_NATIVE_BACKEND_SOURCES
     src/Backend/progpu_native_pipeline_trace.hpp
     src/Backend/progpu_native_rhi.hpp
     src/Backend/progpu_native_rhi.cpp
+    src/Backend/progpu_native_frame_profiler.hpp
+    src/Backend/progpu_native_frame_profiler.cpp
     src/Backend/progpu_native_dx12.cpp
     src/Backend/progpu_native_rhi_interop.cpp
     src/HitTesting/progpu_native_hit_testing_execution.cpp
@@ -2229,7 +2253,7 @@ if(EMSCRIPTEN)
         $<$<CONFIG:Release>:-O3> $<$<CONFIG:Release>:-flto>)
     target_link_options(progpu_native_browser_module PRIVATE
         --use-port=emdawnwebgpu:cpp_bindings=false --no-entry
-        -sMODULARIZE=1 -sEXPORT_ES6=1 -sALLOW_MEMORY_GROWTH=1
+        -sMODULARIZE=1 -sEXPORT_ES6=1 -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=262144
         -sEXIT_RUNTIME=0 -sENVIRONMENT=web -sFILESYSTEM=0
         -sDISABLE_EXCEPTION_CATCHING=0
         "-sEXPORTED_FUNCTIONS=['_malloc','_free']"
@@ -2293,6 +2317,7 @@ if(EMSCRIPTEN)
         --pre-js=${CMAKE_CURRENT_SOURCE_DIR}/browser/pre.js
         --shell-file=${CMAKE_CURRENT_SOURCE_DIR}/browser/shell.html
         -sALLOW_MEMORY_GROWTH=1
+        -sSTACK_SIZE=262144
         -sEXIT_RUNTIME=0
         -sENVIRONMENT=web
         -sASSERTIONS=1)
@@ -2349,6 +2374,7 @@ if(EMSCRIPTEN)
         --pre-js=${CMAKE_CURRENT_SOURCE_DIR}/browser/gallery_pre.js
         --shell-file=${CMAKE_CURRENT_SOURCE_DIR}/browser/gallery_shell.html
         -sALLOW_MEMORY_GROWTH=1
+        -sSTACK_SIZE=262144
         -sEXIT_RUNTIME=0
         -sENVIRONMENT=web
         -sFILESYSTEM=0
@@ -2476,6 +2502,18 @@ if(BUILD_TESTING AND NOT EMSCRIPTEN)
     progpu_native_enable_sanitizers(progpu_native_rhi_interop_tests)
     add_test(NAME progpu_native_rhi_interop_tests COMMAND progpu_native_rhi_interop_tests)
     set_tests_properties(progpu_native_rhi_interop_tests PROPERTIES TIMEOUT 60)
+
+    add_executable(progpu_native_frame_profiler_tests
+        tests/progpu_native_frame_profiler_tests.cpp
+        src/Backend/progpu_native_frame_profiler.cpp)
+    target_compile_features(progpu_native_frame_profiler_tests PRIVATE cxx_std_20)
+    target_include_directories(progpu_native_frame_profiler_tests PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Backend")
+    progpu_native_enable_warnings(progpu_native_frame_profiler_tests)
+    progpu_native_enable_sanitizers(progpu_native_frame_profiler_tests)
+    add_test(NAME progpu_native_frame_profiler_tests COMMAND progpu_native_frame_profiler_tests)
+    set_tests_properties(progpu_native_frame_profiler_tests PROPERTIES TIMEOUT 60)
 
     find_package(Threads REQUIRED)
     add_executable(progpu_native_process_synchronization_tests

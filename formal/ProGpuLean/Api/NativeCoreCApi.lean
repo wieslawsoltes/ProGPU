@@ -1,4 +1,5 @@
 import ProGpuLean.Core.Models.FileInvariants
+import ProGpuLean.Core.Models.AbiLayout
 
 /-!
   # ProGPU Native Core C-ABI Surface Proofs
@@ -191,5 +192,49 @@ theorem native_rhi_interop_and_custom_spi_gate (spiVersion : Nat) (hasCallbacks 
   refine ⟨rfl, rfl, by decide, by decide, ?_⟩
   unfold customSpiVtableValid rhiCustomSpiVersion
   cases hasCallbacks <;> simp
+
+def frameCaptureMagic : Nat := 0x43464750
+
+def frameCaptureOptionsSpec : List ProGpuLean.Core.Models.AbiLayout.FieldSpec := [
+  ⟨"struct_size", .u32⟩, ⟨"flags", .u32⟩, ⟨"max_profiled_passes", .u32⟩,
+  ⟨"max_overdraw_depth", .u32⟩, ⟨"max_mean_overdraw_milli", .u32⟩, ⟨"reserved0", .u32⟩,
+  ⟨"max_gpu_bytes", .fixedStruct 8 8⟩, ⟨"max_staging_bytes", .fixedStruct 8 8⟩,
+  ⟨"suspend_target_bytes", .fixedStruct 8 8⟩, ⟨"max_frame_gpu_duration_ns", .fixedStruct 8 8⟩,
+  ⟨"text_proof_digest", .fixedStruct 8 8⟩, ⟨"geometry_proof_digest", .fixedStruct 8 8⟩
+]
+
+def frameCaptureSummarySpec : List ProGpuLean.Core.Models.AbiLayout.FieldSpec := [
+  ⟨"struct_size", .u32⟩, ⟨"flags", .u32⟩, ⟨"frame_index", .fixedStruct 8 8⟩,
+  ⟨"viewport_width", .u32⟩, ⟨"viewport_height", .u32⟩, ⟨"pass_count", .u32⟩,
+  ⟨"budget_flags", .u32⟩, ⟨"utilization_bps", .u32⟩, ⟨"max_overdraw", .u32⟩,
+  ⟨"mean_overdraw_milli", .u32⟩, ⟨"gate_flags", .u32⟩,
+  ⟨"total_gpu_duration_ns", .fixedStruct 8 8⟩, ⟨"total_cpu_encode_ns", .fixedStruct 8 8⟩,
+  ⟨"owned_gpu_bytes", .fixedStruct 8 8⟩, ⟨"archive_byte_size", .fixedStruct 8 8⟩,
+  ⟨"command_stream_hash", .fixedStruct 8 8⟩, ⟨"pass_graph_hash", .fixedStruct 8 8⟩,
+  ⟨"overdraw_hash", .fixedStruct 8 8⟩, ⟨"framebuffer_hash", .fixedStruct 8 8⟩,
+  ⟨"text_proof_digest", .fixedStruct 8 8⟩, ⟨"geometry_proof_digest", .fixedStruct 8 8⟩,
+  ⟨"archive_checksum", .fixedStruct 8 8⟩
+]
+
+def frameCaptureOptionsSize : Nat :=
+  (ProGpuLean.Core.Models.AbiLayout.layoutStruct frameCaptureOptionsSpec).size
+
+def frameCaptureSummarySize : Nat :=
+  (ProGpuLean.Core.Models.AbiLayout.layoutStruct frameCaptureSummarySpec).size
+
+/-- `progpu_native.h`: additive ABI v5 frame-capture constants (`PGFC` magic, exact
+    `AbiLayout.layoutStruct`-verified `72B` options and `136B` summary, 8-byte aligned),
+    pairwise-disjoint capture/option/replay-gate flags, and 6 distinct pass kinds `[1..6]`. -/
+theorem native_core_frame_capture_abi_v5_parity :
+    frameCaptureMagic = 0x43464750 ∧
+    frameCaptureOptionsSize = 72 ∧
+    frameCaptureSummarySize = 136 ∧
+    (ProGpuLean.Core.Models.AbiLayout.layoutStruct frameCaptureOptionsSpec).align = 8 ∧
+    (ProGpuLean.Core.Models.AbiLayout.layoutStruct frameCaptureSummarySpec).align = 8 ∧
+    ProGpuLean.Core.Models.FileInvariants.pairwiseDisjointMasks [1, 2, 4, 8, 16] = true ∧
+    ProGpuLean.Core.Models.FileInvariants.pairwiseDisjointMasks [1, 2, 4, 8] = true ∧
+    ProGpuLean.Core.Models.FileInvariants.pairwiseDisjointMasks [1, 2, 4, 8, 16, 32, 64] = true ∧
+    ProGpuLean.Core.Models.FileInvariants.allDistinctNat [1, 2, 3, 4, 5, 6] = true := by
+  decide
 
 end ProGpuLean.Api.NativeCoreCApi

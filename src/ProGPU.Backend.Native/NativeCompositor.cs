@@ -436,6 +436,240 @@ public sealed unsafe class NativeCompositor : IDisposable
         }
     }
 
+    /// <summary>Configures deterministic frame capture, GPU timestamp profiling, overdraw heatmaps, and memory/overdraw budgets.</summary>
+    public void SetFrameCaptureOptions(NativeFrameCaptureOptions options)
+    {
+        var raw = new NativeMethods.FrameCaptureOptions
+        {
+            StructSize = (uint)Unsafe.SizeOf<NativeMethods.FrameCaptureOptions>(),
+            Flags = (uint)options.Flags,
+            MaxProfiledPasses = options.MaxProfiledPasses,
+            MaxOverdrawDepth = options.MaxOverdrawDepth,
+            MaxMeanOverdrawMilli = options.MaxMeanOverdrawMilli,
+            Reserved0 = 0,
+            MaxGpuBytes = options.MaxGpuBytes,
+            MaxStagingBytes = options.MaxStagingBytes,
+            SuspendTargetBytes = options.SuspendTargetBytes,
+            MaxFrameGpuDurationNs = options.MaxFrameGpuDurationNs,
+            TextProofDigest = options.TextProofDigest,
+            GeometryProofDigest = options.GeometryProofDigest
+        };
+        lock (_context.RenderLock)
+        {
+            ThrowIfDisposed();
+            ThrowForStatus(NativeRendererInterop.SetFrameCaptureOptions(_interopKind, _engine, &raw));
+        }
+    }
+
+    /// <summary>Reads summary telemetry for the most recently captured frame.</summary>
+    public NativeFrameCaptureSummary GetFrameCaptureSummary()
+    {
+        var raw = new NativeMethods.FrameCaptureSummary
+        {
+            StructSize = (uint)Unsafe.SizeOf<NativeMethods.FrameCaptureSummary>()
+        };
+        lock (_context.RenderLock)
+        {
+            ThrowIfDisposed();
+            ThrowForStatus(NativeRendererInterop.GetFrameCaptureSummary(_interopKind, _engine, &raw));
+        }
+        return ToFrameCaptureSummary(raw);
+    }
+
+    /// <summary>Exports the most recently captured frame as a canonical <c>PGFC</c> v1 binary archive.</summary>
+    public byte[] ExportFrameCapture()
+    {
+        lock (_context.RenderLock)
+        {
+            ThrowIfDisposed();
+            nuint required = 0;
+            ThrowForStatus(NativeRendererInterop.ExportFrameCapture(_interopKind, _engine, null, 0, &required));
+            if (required == 0)
+            {
+                return [];
+            }
+
+            var buffer = new byte[checked((int)required)];
+            nuint written = 0;
+            fixed (byte* pDest = buffer)
+            {
+                ThrowForStatus(NativeRendererInterop.ExportFrameCapture(
+                    _interopKind, _engine, pDest, (nuint)buffer.Length, &written));
+            }
+            if ((int)written != buffer.Length)
+            {
+                Array.Resize(ref buffer, checked((int)written));
+            }
+            return buffer;
+        }
+    }
+
+    /// <summary>Verifies the most recently captured frame against a baseline <c>PGFC</c> v1 archive.</summary>
+    public NativeFrameCaptureReplayResult VerifyFrameCaptureReplay(
+        ReadOnlySpan<byte> baselinePgfc,
+        bool requireFormalAttestation = false)
+    {
+        if (baselinePgfc.IsEmpty)
+        {
+            throw new ArgumentException("Baseline PGFC archive cannot be empty.", nameof(baselinePgfc));
+        }
+        uint gateFlags = 0;
+        uint budgetViolations = 0;
+        NativeRendererStatus status;
+        lock (_context.RenderLock)
+        {
+            ThrowIfDisposed();
+            fixed (byte* pBaseline = baselinePgfc)
+            {
+                status = NativeRendererInterop.VerifyFrameCaptureReplay(
+                    _interopKind,
+                    _engine,
+                    pBaseline,
+                    (nuint)baselinePgfc.Length,
+                    requireFormalAttestation ? 1U : 0U,
+                    &gateFlags,
+                    &budgetViolations);
+            }
+            if (status != NativeRendererStatus.Success && status != NativeRendererStatus.InternalError)
+            {
+                ThrowForStatus(status);
+            }
+        }
+        return new NativeFrameCaptureReplayResult(
+            status == NativeRendererStatus.Success,
+            gateFlags,
+            budgetViolations);
+    }
+
+    /// <summary>Replays the embedded <c>PGS1</c> stream inside <paramref name="baselinePgfc"/> onto <paramref name="target"/> and verifies deterministic replay parity.</summary>
+    public NativeFrameCaptureReplayResult ReplayFrameCapture(
+        GpuTexture target,
+        ReadOnlySpan<byte> baselinePgfc,
+        float dpiScale = 1f,
+        Vector4? clearColor = null,
+        bool preserveTarget = false,
+        bool requireFormalAttestation = false)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        if (baselinePgfc.IsEmpty)
+        {
+            throw new ArgumentException("Baseline PGFC archive cannot be empty.", nameof(baselinePgfc));
+        }
+        var frame = BuildSceneFrame(target, dpiScale, clearColor ?? default, preserveTarget, null);
+        var rawSummary = new NativeMethods.FrameCaptureSummary
+        {
+            StructSize = (uint)Unsafe.SizeOf<NativeMethods.FrameCaptureSummary>()
+        };
+        uint gateFlags = 0;
+        uint budgetViolations = 0;
+        NativeRendererStatus status;
+        lock (_context.RenderLock)
+        {
+            ThrowIfGpuUnavailable();
+            fixed (byte* pBaseline = baselinePgfc)
+            {
+                status = NativeRendererInterop.ReplayFrameCapture(
+                    _interopKind,
+                    _engine,
+                    &frame,
+                    pBaseline,
+                    (nuint)baselinePgfc.Length,
+                    requireFormalAttestation ? 1U : 0U,
+                    &gateFlags,
+                    &budgetViolations,
+                    &rawSummary);
+            }
+            if (status != NativeRendererStatus.Success && status != NativeRendererStatus.InternalError)
+            {
+                ThrowForStatus(status);
+            }
+        }
+        target.NotifyExternalContentChanged();
+        return new NativeFrameCaptureReplayResult(
+            status == NativeRendererStatus.Success,
+            gateFlags,
+            budgetViolations,
+            ToFrameCaptureSummary(rawSummary));
+    }
+
+    /// <summary>Exports the most recently captured frame as Chrome Trace Event JSON.</summary>
+    public string ExportFrameCaptureChromeTrace()
+    {
+        lock (_context.RenderLock)
+        {
+            ThrowIfDisposed();
+            nuint required = 0;
+            ThrowForStatus(NativeRendererInterop.ExportFrameCaptureChromeTrace(
+                _interopKind, _engine, null, 0, &required));
+            if (required == 0)
+            {
+                return string.Empty;
+            }
+            var buffer = new byte[checked((int)required)];
+            nuint written = 0;
+            fixed (byte* pDest = buffer)
+            {
+                ThrowForStatus(NativeRendererInterop.ExportFrameCaptureChromeTrace(
+                    _interopKind, _engine, pDest, (nuint)buffer.Length, &written));
+            }
+            return System.Text.Encoding.UTF8.GetString(buffer, 0, checked((int)written));
+        }
+    }
+
+    /// <summary>Exports the colorized RGBA8 overdraw heatmap image for the most recently captured frame.</summary>
+    public NativeOverdrawRgba8Image ExportFrameCaptureOverdrawRgba8()
+    {
+        lock (_context.RenderLock)
+        {
+            ThrowIfDisposed();
+            uint width = 0;
+            uint height = 0;
+            nuint required = 0;
+            ThrowForStatus(NativeRendererInterop.ExportFrameCaptureOverdrawRgba8(
+                _interopKind, _engine, null, 0, &width, &height, &required));
+            if (required == 0)
+            {
+                return new NativeOverdrawRgba8Image(0, 0, []);
+            }
+            var buffer = new byte[checked((int)required)];
+            nuint written = 0;
+            fixed (byte* pDest = buffer)
+            {
+                ThrowForStatus(NativeRendererInterop.ExportFrameCaptureOverdrawRgba8(
+                    _interopKind, _engine, pDest, (nuint)buffer.Length, &width, &height, &written));
+            }
+            if ((int)written != buffer.Length)
+            {
+                Array.Resize(ref buffer, checked((int)written));
+            }
+            return new NativeOverdrawRgba8Image(width, height, buffer);
+        }
+    }
+
+    private static NativeFrameCaptureSummary ToFrameCaptureSummary(in NativeMethods.FrameCaptureSummary raw) =>
+        new(
+            raw.Flags,
+            raw.FrameIndex,
+            raw.ViewportWidth,
+            raw.ViewportHeight,
+            raw.PassCount,
+            raw.BudgetFlags,
+            raw.UtilizationBps,
+            raw.MaxOverdraw,
+            raw.MeanOverdrawMilli,
+            raw.GateFlags,
+            raw.TotalGpuDurationNs,
+            raw.TotalCpuEncodeNs,
+            raw.OwnedGpuBytes,
+            raw.ArchiveByteSize,
+            raw.CommandStreamHash,
+            raw.PassGraphHash,
+            raw.OverdrawHash,
+            raw.FramebufferHash,
+            raw.TextProofDigest,
+            raw.GeometryProofDigest,
+            raw.ArchiveChecksum);
+
     /// <summary>Transfers native engine owner-thread affinity to the calling thread.</summary>
     public void AdoptOwnerThread()
     {

@@ -24698,8 +24698,8 @@
       "id": "rust_browser.canonical_shader_inventory",
       "file": "src/ProGPU.Rust/browser/test.mjs",
       "law": "ProGpuLean.Src.ProGPURust.Browser.Root.rust_browser_canonical_shader_inventory_count",
-      "pattern": "check\\(shaders\\s*===\\s*56,",
-      "description": "Browser WebGPU shader validation verifies all 56 canonical WGSL modules (including NativeVectorGradientBox and NativeVectorSolidPath)."
+      "pattern": "check\\(shaders\\s*===\\s*58,",
+      "description": "Browser WebGPU shader validation verifies all 58 canonical WGSL modules (including OverdrawColorFilter and FrameOverdrawAccumulate)."
     },
     {
       "id": "rust_bindings.hdr_fsr_color_vision_setters",
@@ -25441,6 +25441,114 @@
       "file": "src/ProGPU.Text/OpenTypeTextShaper.cs",
       "pattern": "private readonly struct DesignUnitShapingCacheKey",
       "law": "ProGpuLean.Src.ProGPUText.Root.open_type_design_unit_cache_admissibility_and_bound"
+    },
+    {
+      "id": "src.pro_gpu_compute.shaders.frame_overdraw_accumulate_workgroup_saturation",
+      "file": "src/ProGPU.Compute/Shaders/FrameOverdrawAccumulate.wgsl",
+      "pattern": "@compute @workgroup_size\\(16, 16, 1\\)",
+      "law": "ProGpuLean.Src.ProGPUCompute.ShadersPart02.frame_overdraw_accumulate_workgroup_and_saturation_sound"
+    },
+    {
+      "id": "src.pro_gpu_backend.frame_capture_archive.pgfc_layout_alignment",
+      "file": "src/ProGPU.Backend/FrameCaptureArchive.cs",
+      "pattern": "public const uint Magic = 0x4346_4750u;",
+      "law": "ProGpuLean.Src.ProGPUBackend.RootFilesPart04.frame_capture_archive_pgfc_layout_and_alignment_sound"
+    },
+    {
+      "id": "src.pro_gpu_backend.frame_graph_profiler.timestamp_query_pairs",
+      "file": "src/ProGPU.Backend/FrameGraphProfiler.cs",
+      "pattern": "TryAllocateTimestampPair\\(",
+      "law": "ProGpuLean.Src.ProGPUBackend.RootFilesPart04.frame_graph_profiler_timestamp_pair_disjoint_and_bounded"
+    },
+    {
+      "id": "src.pro_gpu_scene.compositor_frame_profiler.overdraw_box_clamping",
+      "file": "src/ProGPU.Scene/Compositor.FrameProfiler.cs",
+      "pattern": "CollectDrawOverdrawBoxes\\(",
+      "law": "ProGpuLean.Src.ProGPUScene.RootFilesPart03.compositor_frame_profiler_overdraw_box_clamp_in_viewport"
+    },
+    {
+      "id": "src.pro_gpu_rust.native_scene.frame_profiler_replay_gate",
+      "file": "src/ProGPU.Rust/src/native_scene/frame_profiler.rs",
+      "pattern": "pub fn verify_deterministic_replay\\(",
+      "law": "ProGpuLean.Interconnected.FrameCaptureProfilerReplayGate.deterministic_replay_gate_composes_text_and_geometry_proofs"
+    },
+    {
+      "id": "src.pro_gpu_native.backend.frame_profiler_header_constants",
+      "file": "src/ProGPU.Native/src/Backend/progpu_native_frame_profiler.hpp",
+      "pattern": "inline constexpr std::uint32_t kPgfcMagic = 0x43464750U;",
+      "law": "ProGpuLean.Src.ProGPUNative.Backend.RootFilesPart03.progpu_native_frame_profiler_wire_constants_and_discriminants_valid"
+    },
+    {
+      "id": "src.pro_gpu_native.backend.frame_profiler_encoder_alignment",
+      "file": "src/ProGPU.Native/src/Backend/progpu_native_frame_profiler.cpp",
+      "pattern": "bool encode_pgfc\\(",
+      "law": "ProGpuLean.Src.ProGPUNative.Backend.RootFilesPart03.progpu_native_frame_profiler_overdraw_and_budget_bounds"
+    },
+    {
+      "id": "src.pro_gpu_backend_tests.frame_capture_profiler_tests.canonical_fixture",
+      "file": "src/ProGPU.Backend.Tests/FrameCaptureProfilerTests.cs",
+      "pattern": "public unsafe sealed class FrameCaptureProfilerTests",
+      "law": "ProGpuLean.Src.ProGPUBackendTests.Root.backend_tests_frame_capture_profiler_canonical_bytes_aligned"
+    },
+    {
+      "id": "src.pro_gpu_rust_tests.frame_capture_profiler.replay_determinism",
+      "file": "src/ProGPU.Rust/tests/frame_capture_profiler.rs",
+      "pattern": "fn build_canonical_capture\\(",
+      "law": "ProGpuLean.Src.ProGPURust.Tests.Root.rust_tests_frame_capture_profiler_replay_determinism_sound"
+    },
+    {
+      "id": "src.pro_gpu_native_tests.frame_profiler_tests.abi_struct_sizes",
+      "file": "src/ProGPU.Native/tests/progpu_native_frame_profiler_tests.cpp",
+      "pattern": "bool test_pgfc_roundtrip_and_tamper\\(\\)",
+      "law": "ProGpuLean.Src.ProGPUNative.Tests.RootFilesPart06.progpu_native_frame_profiler_tests_abi_struct_sizes_exact"
+    },
+    {
+      "id": "src.pro_gpu_backend_native.generated_contract.frame_capture_structs",
+      "file": "src/ProGPU.Backend.Native/Generated/NativeContract.g.cs",
+      "pattern": "internal partial struct FrameCaptureOptions",
+      "law": "ProGpuLean.Api.ManagedNativeContractApi.managed_native_frame_capture_contract_layouts_exact"
+    },
+    {
+      "id": "src.pro_gpu_backend_native.native_methods.frame_capture_entrypoint",
+      "file": "src/ProGPU.Backend.Native/NativeMethods.cs",
+      "pattern": "EntryPoint = \"progpu_native_engine_set_frame_capture_options\"",
+      "law": "ProGpuLean.Api.ManagedNativeContractApi.managed_native_frame_capture_contract_layouts_exact"
+    },
+    {
+      "id": "src.pro_gpu_native.include.frame_capture_abi_v5_magic",
+      "file": "src/ProGPU.Native/include/progpu_native.h",
+      "pattern": "PROGPU_NATIVE_FRAME_CAPTURE_MAGIC = 0x43464750U,",
+      "law": "ProGpuLean.Api.NativeCoreCApi.native_core_frame_capture_abi_v5_parity"
+    },
+    {
+      "id": "src.pro_gpu_rust.shaders.frame_overdraw_accumulate_export",
+      "file": "src/ProGPU.Rust/src/shaders.rs",
+      "pattern": "pub const FRAME_OVERDRAW_ACCUMULATE: &str =",
+      "law": "ProGpuLean.Src.ProGPURust.Root.Files.shaders_and_native_scene_frame_overdraw_exports_sound"
+    },
+    {
+      "id": "src.pro_gpu_rust.native_scene.frame_profiler_module_export",
+      "file": "src/ProGPU.Rust/src/native_scene.rs",
+      "pattern": "pub mod frame_profiler;",
+      "law": "ProGpuLean.Src.ProGPURust.Root.Files.shaders_and_native_scene_frame_overdraw_exports_sound"
+    },
+    {
+      "id": "bindings.rust.progpu_native_sys.frame_capture_ffi_abi",
+      "file": "bindings/rust/progpu-native-sys/src/gaming.rs",
+      "pattern": "progpu_native_engine_export_frame_capture_overdraw_rgba8",
+      "law": "ProGpuLean.Api.RustBindingsApi.rust_frame_capture_ffi_abi_parity"
+    },
+    {
+      "id": "bindings.rust.progpu_native.frame_capture_wrappers",
+      "file": "bindings/rust/progpu-native/src/gaming.rs",
+      "pattern": "pub unsafe fn export_frame_capture_overdraw_rgba8",
+      "law": "ProGpuLean.Api.RustBindingsApi.rust_frame_capture_ffi_abi_parity"
+    },
+    {
+      "id": "bindings.rust.progpu_native.frame_capture_reexports",
+      "file": "bindings/rust/progpu-native/src/lib.rs",
+      "pattern": "export_frame_capture_overdraw_rgba8",
+      "law": "ProGpuLean.Api.RustBindingsApi.rust_frame_capture_ffi_abi_parity"
     }
   ]
 }

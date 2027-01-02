@@ -28,6 +28,7 @@
 #include "progpu_native_webgpu_resources.hpp"
 #include "progpu_native_memory_inventory.hpp"
 #include "progpu_native_rhi.hpp"
+#include "progpu_native_frame_profiler.hpp"
 #include "progpu_native_worker_pool.hpp"
 
 #include <algorithm>
@@ -1311,6 +1312,10 @@ struct progpu_native_engine {
         free_vec(scratch_span_group_starts);
         scratch_level_grid = {};
         scene.hashes = {};
+        free_vec(frame_capture_active_passes);
+        free_vec(frame_capture_last_bytes);
+        frame_capture_last = {};
+        frame_capture_has_result = false;
     }
     std::uint64_t semantic_scene_id = 0U;
     std::uint64_t semantic_scene_generation = 0U;
@@ -3126,6 +3131,7 @@ struct progpu_native_engine {
             wgpuBufferDestroy(glyph_paint_buffer);
             wgpuBufferRelease(glyph_paint_buffer);
         }
+        release_frame_capture_resources();
         if (glyph_paint_pipeline != nullptr) wgpuRenderPipelineRelease(glyph_paint_pipeline);
         if (glyph_paint_masked_pipeline != nullptr) wgpuRenderPipelineRelease(glyph_paint_masked_pipeline);
         if (glyph_paint_chain_pipeline != nullptr) wgpuRenderPipelineRelease(glyph_paint_chain_pipeline);
@@ -4016,4 +4022,58 @@ struct progpu_native_engine {
 #endif
     }
     bool group_shared_page = configured_group_shared_page();
+
+    // Deterministic Frame Capture, WebGPU Timestamp Profiler & PGFC v1 Replay state.
+    progpu_native_frame_capture_options frame_capture_options{};
+    bool frame_capture_enabled = false;
+    bool frame_capture_has_result = false;
+    bool frame_capture_in_bands = false;
+    std::uint32_t frame_capture_max_passes = 256U;
+    std::uint32_t frame_capture_allocated_max_passes = 0U;
+    std::uint64_t frame_capture_peak_gpu_bytes = 0ULL;
+    WGPUQuerySet frame_capture_query_set = nullptr;
+    WGPUBuffer frame_capture_timestamp_resolve_buffer = nullptr;
+    WGPUBuffer frame_capture_timestamp_readback_buffer = nullptr;
+    WGPUShaderModule frame_capture_overdraw_shader = nullptr;
+    WGPUBindGroupLayout frame_capture_overdraw_layout = nullptr;
+    WGPUPipelineLayout frame_capture_overdraw_pipeline_layout = nullptr;
+    WGPUComputePipeline frame_capture_overdraw_pipeline = nullptr;
+    std::vector<progpu::profiler::frame_pass_record> frame_capture_active_passes;
+    progpu::profiler::frame_graph_capture frame_capture_last{};
+    std::vector<std::uint8_t> frame_capture_last_bytes;
+
+    void release_frame_capture_resources() noexcept {
+        if (frame_capture_query_set != nullptr) {
+            progpu::native::webgpu::counted::query_set_destroy_opt(frame_capture_query_set);
+            progpu::native::webgpu::counted::query_set_release_opt(frame_capture_query_set);
+            frame_capture_query_set = nullptr;
+        }
+        if (frame_capture_timestamp_resolve_buffer != nullptr) {
+            wgpuBufferDestroy(frame_capture_timestamp_resolve_buffer);
+            wgpuBufferRelease(frame_capture_timestamp_resolve_buffer);
+            frame_capture_timestamp_resolve_buffer = nullptr;
+        }
+        if (frame_capture_timestamp_readback_buffer != nullptr) {
+            wgpuBufferDestroy(frame_capture_timestamp_readback_buffer);
+            wgpuBufferRelease(frame_capture_timestamp_readback_buffer);
+            frame_capture_timestamp_readback_buffer = nullptr;
+        }
+        frame_capture_allocated_max_passes = 0U;
+        if (frame_capture_overdraw_pipeline != nullptr) {
+            wgpuComputePipelineRelease(frame_capture_overdraw_pipeline);
+            frame_capture_overdraw_pipeline = nullptr;
+        }
+        if (frame_capture_overdraw_pipeline_layout != nullptr) {
+            wgpuPipelineLayoutRelease(frame_capture_overdraw_pipeline_layout);
+            frame_capture_overdraw_pipeline_layout = nullptr;
+        }
+        if (frame_capture_overdraw_layout != nullptr) {
+            wgpuBindGroupLayoutRelease(frame_capture_overdraw_layout);
+            frame_capture_overdraw_layout = nullptr;
+        }
+        if (frame_capture_overdraw_shader != nullptr) {
+            wgpuShaderModuleRelease(frame_capture_overdraw_shader);
+            frame_capture_overdraw_shader = nullptr;
+        }
+    }
 };

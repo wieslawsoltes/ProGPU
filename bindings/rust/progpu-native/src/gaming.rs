@@ -60,7 +60,7 @@ pub unsafe fn trim_for_suspend(
     let mut freed = 0u64;
     // SAFETY: Caller guarantees `engine` is valid and owner-thread affine.
     let status = unsafe { gaming::progpu_native_engine_trim_for_suspend(engine, &mut freed) };
-    if status == progpu::progpu_native_status_PROGPU_NATIVE_STATUS_SUCCESS {
+    if status == progpu::PROGPU_NATIVE_STATUS_SUCCESS {
         Ok(freed)
     } else {
         Err(status)
@@ -99,7 +99,7 @@ pub unsafe fn get_frame_alloc_stats(
     };
     // SAFETY: Caller guarantees `engine` is valid and owner-thread affine.
     let status = unsafe { gaming::progpu_native_engine_get_frame_alloc_stats(engine, &mut stats) };
-    if status == progpu::progpu_native_status_PROGPU_NATIVE_STATUS_SUCCESS {
+    if status == progpu::PROGPU_NATIVE_STATUS_SUCCESS {
         Ok(stats)
     } else {
         Err(status)
@@ -125,7 +125,7 @@ pub unsafe fn dx12_load_cooked_shader_pack(
             &mut loaded,
         )
     };
-    if status == progpu::progpu_native_status_PROGPU_NATIVE_STATUS_SUCCESS {
+    if status == progpu::PROGPU_NATIVE_STATUS_SUCCESS {
         Ok(loaded)
     } else {
         Err(status)
@@ -145,7 +145,7 @@ pub unsafe fn dx12_get_asd_stats(
     };
     // SAFETY: Caller guarantees `engine` is valid.
     let status = unsafe { gaming::progpu_native_dx12_get_asd_stats(engine, &mut stats) };
-    if status == progpu::progpu_native_status_PROGPU_NATIVE_STATUS_SUCCESS {
+    if status == progpu::PROGPU_NATIVE_STATUS_SUCCESS {
         Ok(stats)
     } else {
         Err(status)
@@ -177,7 +177,7 @@ pub unsafe fn dx12_export_sodb(
         )
     };
     if required == 0 {
-        return Err(progpu::progpu_native_status_PROGPU_NATIVE_STATUS_INVALID_ARGUMENT);
+        return Err(progpu::PROGPU_NATIVE_STATUS_INVALID_ARGUMENT);
     }
     let mut buf = vec![0u8; required];
     let mut written = 0usize;
@@ -192,7 +192,7 @@ pub unsafe fn dx12_export_sodb(
             &mut summary,
         )
     };
-    if status == progpu::progpu_native_status_PROGPU_NATIVE_STATUS_SUCCESS {
+    if status == progpu::PROGPU_NATIVE_STATUS_SUCCESS {
         buf.truncate(written);
         Ok((buf, summary))
     } else {
@@ -218,7 +218,7 @@ pub unsafe fn dx12_import_pipeline_library(
             &mut imported,
         )
     };
-    if status == progpu::progpu_native_status_PROGPU_NATIVE_STATUS_SUCCESS {
+    if status == progpu::PROGPU_NATIVE_STATUS_SUCCESS {
         Ok(imported)
     } else {
         Err(status)
@@ -273,7 +273,9 @@ pub unsafe fn dx12_should_skip_hudless_frame(
     hud_layer_generation: u64,
 ) -> bool {
     // SAFETY: Caller guarantees `engine` is valid.
-    unsafe { gaming::progpu_native_dx12_should_skip_hudless_frame(engine, hud_layer_generation) != 0 }
+    unsafe {
+        gaming::progpu_native_dx12_should_skip_hudless_frame(engine, hud_layer_generation) != 0
+    }
 }
 
 /// Imports a zero-copy NV12 or P010 HDR10 shared video surface into a DX12 engine.
@@ -313,4 +315,281 @@ pub unsafe fn mtl_import_iosurface_video(
     desc.struct_size = core::mem::size_of::<gaming::progpu_native_video_surface_desc>() as u32;
     // SAFETY: Caller guarantees `engine` is valid.
     unsafe { gaming::progpu_native_mtl_import_iosurface_video(engine, &desc) }
+}
+
+/// Outcome returned by deterministic frame-capture replay verification.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FrameCaptureReplayOutcome {
+    /// Whether the replay gate passed.
+    pub passed: bool,
+    /// Bitmask of `PGFC` replay gate flags (`PROGPU_NATIVE_FRAME_CAPTURE_*`).
+    pub gate_flags: u32,
+    /// Bitmask of violated budget policies (`0` when all budgets passed).
+    pub budget_violations: u32,
+    /// Optional summary of the replayed frame when executed via [`replay_frame_capture`].
+    pub replay_summary: Option<gaming::progpu_native_frame_capture_summary>,
+}
+
+/// Decoded RGBA8 overdraw heatmap image exported from the native engine.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OverdrawRgba8Image {
+    /// Image width in pixels.
+    pub width: u32,
+    /// Image height in pixels.
+    pub height: u32,
+    /// Row-major tightly packed RGBA8 pixels (`width * height * 4` bytes).
+    pub pixels: Vec<u8>,
+}
+
+/// Configures deterministic frame capture, GPU timestamp profiling, overdraw heatmaps, and
+/// memory/overdraw budgets on a live native engine.
+///
+/// # Safety
+/// `engine` must be a live owner-thread `progpu_native_engine` pointer.
+pub unsafe fn set_frame_capture_options(
+    engine: *mut progpu::progpu_native_engine,
+    mut options: gaming::progpu_native_frame_capture_options,
+) -> progpu::progpu_native_status {
+    options.struct_size =
+        core::mem::size_of::<gaming::progpu_native_frame_capture_options>() as u32;
+    // SAFETY: Caller guarantees `engine` is valid and owner-thread affine.
+    unsafe { gaming::progpu_native_engine_set_frame_capture_options(engine, &options) }
+}
+
+/// Queries the summary telemetry of the most recently captured frame.
+///
+/// # Safety
+/// `engine` must be a live owner-thread `progpu_native_engine` pointer.
+pub unsafe fn get_frame_capture_summary(
+    engine: *const progpu::progpu_native_engine,
+) -> Result<gaming::progpu_native_frame_capture_summary, progpu::progpu_native_status> {
+    let mut summary = gaming::progpu_native_frame_capture_summary {
+        struct_size: core::mem::size_of::<gaming::progpu_native_frame_capture_summary>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: Caller guarantees `engine` is valid and owner-thread affine.
+    let status =
+        unsafe { gaming::progpu_native_engine_get_frame_capture_summary(engine, &mut summary) };
+    if status == progpu::PROGPU_NATIVE_STATUS_SUCCESS {
+        Ok(summary)
+    } else {
+        Err(status)
+    }
+}
+
+/// Exports the most recently captured frame as a canonical `PGFC` v1 binary archive.
+///
+/// # Safety
+/// `engine` must be a live owner-thread `progpu_native_engine` pointer.
+pub unsafe fn export_frame_capture(
+    engine: *const progpu::progpu_native_engine,
+) -> Result<Vec<u8>, progpu::progpu_native_status> {
+    let mut required = 0usize;
+    // SAFETY: Caller guarantees `engine` is valid and owner-thread affine.
+    let status = unsafe {
+        gaming::progpu_native_engine_export_frame_capture(
+            engine,
+            core::ptr::null_mut(),
+            0,
+            &mut required,
+        )
+    };
+    if status != progpu::PROGPU_NATIVE_STATUS_SUCCESS {
+        return Err(status);
+    }
+    if required == 0 {
+        return Ok(Vec::new());
+    }
+    let mut out = vec![0u8; required];
+    let mut written = 0usize;
+    // SAFETY: `out` has capacity `required` and `engine` is valid.
+    let status = unsafe {
+        gaming::progpu_native_engine_export_frame_capture(
+            engine,
+            out.as_mut_ptr(),
+            out.len(),
+            &mut written,
+        )
+    };
+    if status == progpu::PROGPU_NATIVE_STATUS_SUCCESS {
+        out.truncate(written);
+        Ok(out)
+    } else {
+        Err(status)
+    }
+}
+
+/// Verifies the most recently captured frame against a baseline `PGFC` v1 archive.
+///
+/// # Safety
+/// `engine` must be a live owner-thread `progpu_native_engine` pointer.
+pub unsafe fn verify_frame_capture_replay(
+    engine: *const progpu::progpu_native_engine,
+    baseline_pgfc: &[u8],
+    require_formal_attestation: bool,
+) -> Result<FrameCaptureReplayOutcome, progpu::progpu_native_status> {
+    let mut gate_flags = 0u32;
+    let mut budget_violations = 0u32;
+    // SAFETY: Caller guarantees `engine` is valid and owner-thread affine.
+    let status = unsafe {
+        gaming::progpu_native_engine_verify_frame_capture_replay(
+            engine,
+            baseline_pgfc.as_ptr(),
+            baseline_pgfc.len(),
+            u32::from(require_formal_attestation),
+            &mut gate_flags,
+            &mut budget_violations,
+        )
+    };
+    if status == progpu::PROGPU_NATIVE_STATUS_SUCCESS
+        || status == progpu::PROGPU_NATIVE_STATUS_INTERNAL_ERROR
+    {
+        Ok(FrameCaptureReplayOutcome {
+            passed: status == progpu::PROGPU_NATIVE_STATUS_SUCCESS,
+            gate_flags,
+            budget_violations,
+            replay_summary: None,
+        })
+    } else {
+        Err(status)
+    }
+}
+
+/// Replays the `PGS1` stream embedded inside `baseline_pgfc` on `engine` and verifies deterministic
+/// visual, pass-graph, overdraw, budget, and formal-proof equivalence against the baseline.
+///
+/// # Safety
+/// `engine` must be a live owner-thread `progpu_native_engine` pointer and `frame` must reference a
+/// valid target texture view.
+pub unsafe fn replay_frame_capture(
+    engine: *mut progpu::progpu_native_engine,
+    frame: &progpu::progpu_native_scene_frame,
+    baseline_pgfc: &[u8],
+    require_formal_attestation: bool,
+) -> Result<FrameCaptureReplayOutcome, progpu::progpu_native_status> {
+    let mut gate_flags = 0u32;
+    let mut budget_violations = 0u32;
+    let mut summary = gaming::progpu_native_frame_capture_summary {
+        struct_size: core::mem::size_of::<gaming::progpu_native_frame_capture_summary>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: Caller guarantees `engine` and `frame` are valid and owner-thread affine.
+    let status = unsafe {
+        gaming::progpu_native_engine_replay_frame_capture(
+            engine,
+            frame,
+            baseline_pgfc.as_ptr(),
+            baseline_pgfc.len(),
+            u32::from(require_formal_attestation),
+            &mut gate_flags,
+            &mut budget_violations,
+            &mut summary,
+        )
+    };
+    if status == progpu::PROGPU_NATIVE_STATUS_SUCCESS
+        || status == progpu::PROGPU_NATIVE_STATUS_INTERNAL_ERROR
+    {
+        Ok(FrameCaptureReplayOutcome {
+            passed: status == progpu::PROGPU_NATIVE_STATUS_SUCCESS,
+            gate_flags,
+            budget_violations,
+            replay_summary: Some(summary),
+        })
+    } else {
+        Err(status)
+    }
+}
+
+/// Exports the most recently captured frame as Chrome Trace Event JSON (UTF-8).
+///
+/// # Safety
+/// `engine` must be a live owner-thread `progpu_native_engine` pointer.
+pub unsafe fn export_frame_capture_chrome_trace(
+    engine: *const progpu::progpu_native_engine,
+) -> Result<String, progpu::progpu_native_status> {
+    let mut required = 0usize;
+    // SAFETY: Caller guarantees `engine` is valid and owner-thread affine.
+    let status = unsafe {
+        gaming::progpu_native_engine_export_frame_capture_chrome_trace(
+            engine,
+            core::ptr::null_mut(),
+            0,
+            &mut required,
+        )
+    };
+    if status != progpu::PROGPU_NATIVE_STATUS_SUCCESS {
+        return Err(status);
+    }
+    if required == 0 {
+        return Ok(String::new());
+    }
+    let mut out = vec![0u8; required];
+    let mut written = 0usize;
+    // SAFETY: `out` has capacity `required` and `engine` is valid.
+    let status = unsafe {
+        gaming::progpu_native_engine_export_frame_capture_chrome_trace(
+            engine,
+            out.as_mut_ptr(),
+            out.len(),
+            &mut written,
+        )
+    };
+    if status == progpu::PROGPU_NATIVE_STATUS_SUCCESS {
+        out.truncate(written);
+        String::from_utf8(out).map_err(|_| progpu::PROGPU_NATIVE_STATUS_INTERNAL_ERROR)
+    } else {
+        Err(status)
+    }
+}
+
+/// Exports the colorized RGBA8 overdraw heatmap for the most recently captured frame.
+///
+/// # Safety
+/// `engine` must be a live owner-thread `progpu_native_engine` pointer.
+pub unsafe fn export_frame_capture_overdraw_rgba8(
+    engine: *const progpu::progpu_native_engine,
+) -> Result<OverdrawRgba8Image, progpu::progpu_native_status> {
+    let mut width = 0u32;
+    let mut height = 0u32;
+    let mut required = 0usize;
+    // SAFETY: Caller guarantees `engine` is valid and owner-thread affine.
+    let status = unsafe {
+        gaming::progpu_native_engine_export_frame_capture_overdraw_rgba8(
+            engine,
+            core::ptr::null_mut(),
+            0,
+            &mut width,
+            &mut height,
+            &mut required,
+        )
+    };
+    if status != progpu::PROGPU_NATIVE_STATUS_SUCCESS {
+        return Err(status);
+    }
+    if required == 0 {
+        return Ok(OverdrawRgba8Image::default());
+    }
+    let mut pixels = vec![0u8; required];
+    let mut written = 0usize;
+    // SAFETY: `pixels` has capacity `required` and `engine` is valid.
+    let status = unsafe {
+        gaming::progpu_native_engine_export_frame_capture_overdraw_rgba8(
+            engine,
+            pixels.as_mut_ptr(),
+            pixels.len(),
+            &mut width,
+            &mut height,
+            &mut written,
+        )
+    };
+    if status == progpu::PROGPU_NATIVE_STATUS_SUCCESS {
+        pixels.truncate(written);
+        Ok(OverdrawRgba8Image {
+            width,
+            height,
+            pixels,
+        })
+    } else {
+        Err(status)
+    }
 }

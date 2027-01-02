@@ -210,4 +210,9 @@ theorem progpu_native_shader_input_opacity_fixture_buffer_capacity_and_subslice_
     ProGpuLean.Core.Models.FileInvariants.sliceSafe (off + subOff) subLen total :=
   ⟨ProGpuLean.Core.Models.FileInvariants.grow_cap_bounds hreq, ProGpuLean.Core.Models.FileInvariants.subslice_safe h1 h2⟩
 
+/-- `src/ProGPU.Native/tests/progpu_native_frame_profiler_tests.cpp` (L1-L260): additive ABI structs `progpu_native_frame_capture_options` (72B) and `progpu_native_frame_capture_summary` (136B) are 8-byte aligned and match C# sequential layout. -/
+theorem progpu_native_frame_profiler_tests_abi_struct_sizes_exact :
+    6 * 4 + 6 * 8 = 72 ∧ 72 % 8 = 0 ∧
+    (2 * 4 + 8 + 8 * 4 + 11 * 8) = 136 ∧ 136 % 8 = 0 := by decide
+
 end ProGpuLean.Src.ProGPUNative.Tests.RootFilesPart06

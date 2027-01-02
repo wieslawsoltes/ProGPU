@@ -236,4 +236,18 @@ theorem stroke_coverage_geometry_linear_path_zero_length_flat_open_dash_filter_s
   · intro h; simp [isZeroLengthFlatOpenLinearFigure, h]
   · intro h; simp [isZeroLengthFlatOpenLinearFigure, h]
 
+/-- `src/ProGPU.Scene/Compositor.FrameProfiler.cs` (L1-L160): clamped physical-pixel overdraw bounding boxes stay strictly within `[0, width] x [0, height]` and valid non-empty boxes have positive area. -/
+theorem compositor_frame_profiler_overdraw_box_clamp_in_viewport
+    (x0 y0 x1 y1 width height : Nat) :
+    let minX := min x0 width
+    let maxX := min x1 width
+    let minY := min y0 height
+    let maxY := min y1 height
+    minX ≤ width ∧ maxX ≤ width ∧ minY ≤ height ∧ maxY ≤ height ∧
+    (minX < maxX ∧ minY < maxY → 0 < (maxX - minX) * (maxY - minY)) := by
+  dsimp only
+  refine ⟨by omega, by omega, by omega, by omega, ?_⟩
+  intro ⟨hx, hy⟩
+  exact Nat.mul_pos (by omega) (by omega)
+
 end ProGpuLean.Src.ProGPUScene.RootFilesPart03

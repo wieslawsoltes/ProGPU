@@ -68,6 +68,7 @@ def shaderChunk3 : List ShaderCatalogEntry := [
   ⟨"src/ProGPU.Compute/Shaders/CombinedBlurVertical.wgsl", false, .effectsFilters, 0, 256, 1, "ProGpuLean.Src.ProGPUCompute.ShadersPart03.box_blur_avg_preserves_premul"⟩,
   ⟨"src/ProGPU.Compute/Shaders/DisplacementMap.wgsl", false, .effectsFilters, 0, 256, 1, "ProGpuLean.Src.ProGPUCompute.ShadersPart02.disp_offset_neutral"⟩,
   ⟨"src/ProGPU.Compute/Shaders/DropShadow.wgsl", false, .effectsFilters, 0, 256, 1, "ProGpuLean.Src.ProGPUCompute.ShadersPart02.drop_shadow_fixed_always_positive"⟩,
+  ⟨"src/ProGPU.Compute/Shaders/FrameOverdrawAccumulate.wgsl", false, .blendColor, 0, 256, 1, "ProGpuLean.Src.ProGPUCompute.ShadersPart02.frame_overdraw_accumulate_workgroup_and_saturation_sound"⟩,
   ⟨"src/ProGPU.Compute/Shaders/GaussianBlurHorizontal.wgsl", false, .effectsFilters, 0, 256, 1, "ProGpuLean.Src.ProGPUCompute.ShadersPart01.gaussian_blur_recurrence_exact"⟩,
   ⟨"src/ProGPU.Compute/Shaders/GaussianBlurVertical.wgsl", false, .effectsFilters, 0, 256, 1, "ProGpuLean.Src.ProGPUCompute.ShadersPart01.gaussian_blur_recurrence_exact"⟩,
   ⟨"src/ProGPU.Compute/Shaders/GroupDropShadowCompose.wgsl", false, .effectsFilters, 0, 256, 1, "ProGpuLean.Src.ProGPUCompute.ShadersPart01.pd_src_over_valid"⟩,

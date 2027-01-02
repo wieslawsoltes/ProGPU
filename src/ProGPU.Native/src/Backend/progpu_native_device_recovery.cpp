@@ -78,6 +78,10 @@ progpu_native_status clone_retained_cpu_state(
         // Registered glyph outlines are device-independent: the replacement
         // keeps naming them by the same keys.
         replacement->glyph_outlines = source->glyph_outlines;
+        replacement->frame_capture_options = source->frame_capture_options;
+        replacement->frame_capture_enabled = source->frame_capture_enabled;
+        replacement->frame_capture_max_passes = source->frame_capture_max_passes;
+        replacement->frame_capture_peak_gpu_bytes = source->frame_capture_peak_gpu_bytes;
         replacement->last_error.clear();
         return PROGPU_NATIVE_STATUS_SUCCESS;
     } catch (const std::bad_alloc&) {
