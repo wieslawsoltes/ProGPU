@@ -213,6 +213,12 @@ public sealed class WindowsMediaFoundationComputeEncoderSessionFactory :
 
             WindowsMediaNative.BeginSinkWriter(sinkWriter);
 
+            // Media types are retained by the SinkWriter once configured.
+            ReleaseIfNonZero(ref audioInputType);
+            ReleaseIfNonZero(ref audioOutputType);
+            ReleaseIfNonZero(ref videoInputType);
+            ReleaseIfNonZero(ref videoOutputType);
+
             long defaultFrameDurationTicks = Math.Max(
                 1L,
                 (long)Math.Round(
@@ -241,10 +247,10 @@ public sealed class WindowsMediaFoundationComputeEncoderSessionFactory :
         }
         catch
         {
-            WindowsMediaNative.Release(audioInputType);
-            WindowsMediaNative.Release(audioOutputType);
-            WindowsMediaNative.Release(videoInputType);
-            WindowsMediaNative.Release(videoOutputType);
+            ReleaseIfNonZero(ref audioInputType);
+            ReleaseIfNonZero(ref audioOutputType);
+            ReleaseIfNonZero(ref videoInputType);
+            ReleaseIfNonZero(ref videoOutputType);
             WindowsMediaNative.Release(sinkWriter);
             WindowsMediaNative.Release(dxgiManager);
             WindowsMediaNative.Release(d3dContext);
@@ -260,13 +266,14 @@ public sealed class WindowsMediaFoundationComputeEncoderSessionFactory :
             TryDelete(temporaryPath);
             throw;
         }
-        finally
+    }
+
+    private static void ReleaseIfNonZero(ref nint pointer)
+    {
+        if (pointer != 0)
         {
-            // Media types are retained by the SinkWriter once configured.
-            WindowsMediaNative.Release(audioInputType);
-            WindowsMediaNative.Release(audioOutputType);
-            WindowsMediaNative.Release(videoInputType);
-            WindowsMediaNative.Release(videoOutputType);
+            WindowsMediaNative.Release(pointer);
+            pointer = 0;
         }
     }
 
