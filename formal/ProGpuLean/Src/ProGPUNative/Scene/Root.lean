@@ -102,4 +102,38 @@ theorem browser_shared_vector_pipeline_routing_sound (masked solidOnly : Bool) :
     usesSplitGradientBoxPipeline false masked = true := by
   cases masked <;> cases solidOnly <;> decide
 
+/-- The key a draw takes its level with: a box of the UI batch has one of its own
+    (`ui_batch_level_key = 0x10000000U`), every other draw its batch key. -/
+def uiBatchLevelKey (uiBox : Bool) (batchKey : Nat) : Nat :=
+  if uiBox then batchKey + 2 ^ 28 else batchKey
+
+/-- The key of a UI box is the key of no other draw: batch keys of boxes lie below `2 ^ 28`, and
+    painted runs start at `2 ^ 29`. -/
+theorem ui_batch_level_key_distinct (a b : Nat) (ha : a < 2 ^ 28) (hb : b < 2 ^ 28) :
+    uiBatchLevelKey true a ≠ uiBatchLevelKey false b ∧
+    (uiBatchLevelKey true a = uiBatchLevelKey true b → a = b) ∧
+    uiBatchLevelKey true a < 2 ^ 29 := by
+  unfold uiBatchLevelKey
+  refine ⟨?_, ?_, ?_⟩ <;> simp <;> omega
+
+/-- `progpu_native_semantic_render_execution.cpp`: the draws of a span are sorted by level, then by
+    the class they are drawn in, then by drawing index. `level_grid::level_of` puts a draw at or
+    above every earlier draw it touches, and above it where their level keys differ. With level keys
+    that fix the class (a box of the UI batch goes with the glyphs, any other box does not), a draw
+    that touches an earlier one is drawn after it. -/
+theorem ui_batch_level_key_keeps_drawing_order
+    (level key cls : Nat → Nat) (touches : Nat → Nat → Prop)
+    (hGrid : ∀ i j, i < j → touches i j → level i + (if key i = key j then 0 else 1) ≤ level j)
+    (hClass : ∀ i j, key i = key j → cls i = cls j)
+    (i j : Nat) (hij : i < j) (ht : touches i j) :
+    level i < level j ∨ (level i = level j ∧ cls i = cls j ∧ i < j) := by
+  have hLevel := hGrid i j hij ht
+  by_cases hKey : key i = key j
+  · simp only [hKey, ↓reduceIte, Nat.add_zero] at hLevel
+    rcases Nat.lt_or_eq_of_le hLevel with h | h
+    · exact Or.inl h
+    · exact Or.inr ⟨h, hClass i j hKey, hij⟩
+  · simp only [hKey, ↓reduceIte] at hLevel
+    exact Or.inl (by omega)
+
 end ProGpuLean.Src.ProGPUNative.Scene.Root
