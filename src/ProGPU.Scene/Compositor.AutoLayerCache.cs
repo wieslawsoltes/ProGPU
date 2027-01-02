@@ -385,6 +385,8 @@ public unsafe partial class Compositor
         {
             CompositorDrawCall dc = _drawCalls[i];
             if (dc.Type == DrawCallType.Extension ||
+                dc.Type == DrawCallType.SparseStripBatch ||
+                dc.Type == DrawCallType.SlugGlyph ||
                 dc.BlendMode != GpuBlendMode.SrcOver ||
                 dc.MaskTexture != null ||
                 dc.MaskBindGroupOverride != 0)

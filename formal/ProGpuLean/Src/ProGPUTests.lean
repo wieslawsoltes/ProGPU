@@ -17,4 +17,5 @@ import ProGpuLean.Src.ProGPUTests.RootFilesPart15
 import ProGpuLean.Src.ProGPUTests.RootFilesPart16
 import ProGpuLean.Src.ProGPUTests.RootFilesPart17
 import ProGpuLean.Src.ProGPUTests.ShadersFiles
+import ProGpuLean.Src.ProGPUTests.SparseStripAndSlugTests
 import ProGpuLean.Src.ProGPUTests.TestDataFiles

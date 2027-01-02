@@ -377,7 +377,9 @@ jobs:
           rustup toolchain install 1.90.0 --profile minimal
           rustup override set 1.90.0
       - name: GPU pixels and resource ownership (missing adapter fails)
-        run: cargo test --locked --test gpu_rendering -- --ignored --nocapture
+        run: |
+          cargo test --locked --test gpu_rendering -- --ignored --nocapture
+          cargo test --locked --test sparse_strip_slug -- --ignored --nocapture
       - name: winit presentation smoke
         run: |
           cargo build --locked --features window --example winit

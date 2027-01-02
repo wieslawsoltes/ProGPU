@@ -67,7 +67,7 @@ private def textChunk1 : List TextStackUnit := [
 private def textChunk2 : List TextStackUnit := [
   ⟨"src/ProGPU.Rust/src/font/native_subset", .rustFont, 3, "ProGpuLean.Src.ProGPURust.Font.NativeSubset.sfnt_head_checksum_magic"⟩,
   ⟨"src/ProGPU.Rust/src/font/resident", .rustFont, 2, "ProGpuLean.Src.ProGPURust.Font.Root.hmtx_index_in_bounds"⟩,
-  ⟨"src/ProGPU.Rust/src/text", .rustNative, 28, "ProGpuLean.Src.ProGPURust.Text.NativePipeline.mark_reorder_preserves_monotone"⟩,
+  ⟨"src/ProGPU.Rust/src/text", .rustNative, 29, "ProGpuLean.Src.ProGPURust.Text.NativePipeline.mark_reorder_preserves_monotone"⟩,
   ⟨"src/ProGPU.Rust/src/text/canvas_font", .rustNative, 2, "ProGpuLean.Src.ProGPURust.Text.Root.accumulate_pen_shift"⟩,
   ⟨"src/ProGPU.Rust/src/text/font_manager", .rustNative, 6, "ProGpuLean.Src.ProGPUNative.Text.Root.avar_clamp_idempotent"⟩,
   ⟨"src/ProGPU.Rust/src/text/font_policy", .rustNative, 3, "ProGpuLean.Src.ProGPURust.Text.Root.round_half_pos_inf_monotone"⟩,

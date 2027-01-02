@@ -104,6 +104,85 @@ public static class GpuComputeExecutionPolicy
             : GpuComputeExecutionPath.NativeCompute;
     }
 
+    /// <summary>
+    /// Resolves execution for compute-driven sparse-strip vector rendering:
+    /// NativeCompute runs the full GPU compute strip generator + GPU composite,
+    /// RasterShader runs SIMD CPU strip preparation + GPU instanced strip fragment
+    /// composite, IntrinsicSimdCpu runs SIMD CPU end-to-end, and ScalarCpu runs the
+    /// scalar reference oracle. Forced incompatible modes fail closed.
+    /// </summary>
+    public static GpuComputeExecutionPath ResolveSparseStripVector(
+        GpuComputeExecutionPreference preference,
+        BackendType backendType,
+        string? adapterName,
+        bool computeSupported = true)
+    {
+        bool computeUnavailable =
+            !computeSupported || IsNativeComputeKnownUnsupported(backendType, adapterName);
+        if (preference != GpuComputeExecutionPreference.Fastest)
+        {
+            return preference switch
+            {
+                GpuComputeExecutionPreference.NativeCompute =>
+                    computeUnavailable
+                        ? throw new NotSupportedException(
+                            $"Sparse-strip GPU compute is not supported by the '{adapterName}' {backendType} adapter. " +
+                            "Select 'raster' for GPU strip compositing or 'simd' for intrinsic CPU rasterization.")
+                        : GpuComputeExecutionPath.NativeCompute,
+                GpuComputeExecutionPreference.RasterShader =>
+                    GpuComputeExecutionPath.RasterShader,
+                GpuComputeExecutionPreference.IntrinsicSimdCpu =>
+                    GpuComputeExecutionPath.IntrinsicSimdCpu,
+                GpuComputeExecutionPreference.ScalarCpu =>
+                    GpuComputeExecutionPath.ScalarCpu,
+                _ => throw new ArgumentOutOfRangeException(nameof(preference))
+            };
+        }
+
+        return computeUnavailable
+            ? GpuComputeExecutionPath.RasterShader
+            : GpuComputeExecutionPath.NativeCompute;
+    }
+
+    /// <summary>
+    /// Resolves execution for band-accelerated GPU curve glyph rendering (Slug):
+    /// automatic prefers RasterShader (direct 3D perspective hardware fragment pass
+    /// with dpdx/dpdy Jacobian AA), NativeCompute runs the compute-shader evaluator,
+    /// IntrinsicSimdCpu runs SIMD CPU evaluation, and ScalarCpu runs the scalar oracle.
+    /// </summary>
+    public static GpuComputeExecutionPath ResolveSlugGlyph(
+        GpuComputeExecutionPreference preference,
+        BackendType backendType,
+        string? adapterName,
+        bool computeSupported = true)
+    {
+        bool computeUnavailable =
+            !computeSupported || IsNativeComputeKnownUnsupported(backendType, adapterName);
+        if (preference != GpuComputeExecutionPreference.Fastest)
+        {
+            return preference switch
+            {
+                GpuComputeExecutionPreference.NativeCompute =>
+                    computeUnavailable
+                        ? throw new NotSupportedException(
+                            $"Slug glyph GPU compute is not supported by the '{adapterName}' {backendType} adapter. " +
+                            "Select 'raster' for the direct GPU fragment curve evaluator or 'simd' for CPU fallback.")
+                        : GpuComputeExecutionPath.NativeCompute,
+                GpuComputeExecutionPreference.RasterShader =>
+                    GpuComputeExecutionPath.RasterShader,
+                GpuComputeExecutionPreference.IntrinsicSimdCpu =>
+                    GpuComputeExecutionPath.IntrinsicSimdCpu,
+                GpuComputeExecutionPreference.ScalarCpu =>
+                    GpuComputeExecutionPath.ScalarCpu,
+                _ => throw new ArgumentOutOfRangeException(nameof(preference))
+            };
+        }
+
+        // Direct hardware fragment evaluation uses native perspective interpolation
+        // and dpdx/dpdy Jacobian derivatives without intermediate storage buffers.
+        return GpuComputeExecutionPath.RasterShader;
+    }
+
     public static bool IsNativeComputeKnownUnsupported(
         BackendType backendType,
         string? adapterName) =>

@@ -448,3 +448,8 @@ path = "src/ProGPU.Rust/tests/direct2d_cross_platform_tests.rs"
 name = "ray_tracing"
 path = "src/ProGPU.Rust/examples/ray_tracing.rs"
 required-features = ["gpu"]
+
+[[test]]
+name = "sparse_strip_slug"
+path = "src/ProGPU.Rust/tests/sparse_strip_slug.rs"
+

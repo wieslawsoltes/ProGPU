@@ -64,3 +64,5 @@ pub mod native_color;
 pub mod native_font_catalog;
 /// Original native host/browser provider selection and fallback preferences.
 pub mod native_font_provider;
+/// Band-accelerated GPU quadratic/cubic curve glyph rendering (Slug architecture).
+pub mod slug;

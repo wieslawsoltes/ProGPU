@@ -7,3 +7,4 @@ import ProGpuLean.Src.ProGPUScene.RootFilesPart02
 import ProGpuLean.Src.ProGPUScene.RootFilesPart03
 import ProGpuLean.Src.ProGPUScene.Shaders
 import ProGpuLean.Src.ProGPUScene.ShadersFiles
+import ProGpuLean.Src.ProGPUScene.SparseStripCompositor

@@ -73,6 +73,8 @@ pub use rounded::RoundedRectangleContour;
 pub use stroke::{MAX_STROKE_TRIANGLES, StrokeCap, StrokeJoin, StrokeJoinFrame, StrokeTriangle};
 pub(crate) use stroke_paint::PreparedStroke;
 pub use stroke_paint::{StrokeDraw, StrokeFrame};
+/// Compute-driven Vello-style sparse-strip vector rasterization engine.
+pub mod sparse_strip;
 pub use stroke_path::WidenedPath;
 
 /// Complete row-major, row-vector 4-by-4 source transform. No perspective or

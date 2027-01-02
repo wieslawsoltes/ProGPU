@@ -171,8 +171,34 @@ public sealed record CompositorOptions
 
     public uint PrimarySampleCount { get; init; } = 4;
 
+    /// <summary>
+    /// Routes outline text rendering through GPU-evaluated Slug quadratic/cubic
+    /// curve bands instead of rasterizing glyphs into <see cref="GlyphAtlas"/> or
+    /// <see cref="PathAtlas"/>. Automatically active when
+    /// <see cref="Compositor.VectorEngine"/> is set to
+    /// <see cref="Compositor.VectorRenderingEngine.SparseStrip"/>, and can also be
+    /// enabled independently with the default vector engine.
+    /// </summary>
+    public bool EnableSlugCurveGlyphs { get; init; }
+
+    /// <summary>
+    /// Execution policy preference for <see cref="ProGPU.Compute.SparseStripVectorEngine"/>
+    /// and <see cref="ProGPU.Compute.SlugGlyphEngine"/> when active.
+    /// </summary>
+    public ProGPU.Backend.GpuComputeExecutionPreference SparseStripExecutionPreference { get; init; } =
+        ProGPU.Backend.GpuComputeExecutionPreference.Fastest;
+
+    /// <summary>
+    /// Optional optical stem darkening blend factor in <c>[0, 1]</c> for Slug curve glyphs
+    /// (default <c>0</c>, disabled for exact coverage parity; values around <c>0.2..0.4</c>
+    /// improve legibility of thin stems at small sizes and grazing 3D angles).
+    /// </summary>
+    public float SlugOpticalStemBoost { get; init; }
+
     internal void Validate()
     {
+        if (!float.IsFinite(SlugOpticalStemBoost) || SlugOpticalStemBoost < 0f || SlugOpticalStemBoost > 1f)
+            throw new ArgumentOutOfRangeException(nameof(SlugOpticalStemBoost), "SlugOpticalStemBoost must be finite and in [0, 1].");
         if (GlyphAtlasSize == 0)
         {
             throw new ArgumentOutOfRangeException(nameof(GlyphAtlasSize));

@@ -45,6 +45,7 @@ import ProGpuLean.Src.ProGPURust.Text.Root
 import ProGpuLean.Src.ProGPURust.Text.RootFiles
 import ProGpuLean.Src.ProGPURust.Text.ScriptActions
 import ProGpuLean.Src.ProGPURust.Text.ScriptActionsFiles
+import ProGpuLean.Src.ProGPURust.Text.Slug
 import ProGpuLean.Src.ProGPURust.Text.Typeface
 import ProGpuLean.Src.ProGPURust.Text.TypefaceFiles
 import ProGpuLean.Src.ProGPURust.Text.UnicodeFiles

@@ -7,3 +7,4 @@ import ProGpuLean.Src.ProGPUNative.Tests.RootFilesPart05
 import ProGpuLean.Src.ProGPUNative.Tests.RootFilesPart06
 import ProGpuLean.Src.ProGPUNative.Tests.RootFilesPart07
 import ProGpuLean.Src.ProGPUNative.Tests.RootFilesPart08
+import ProGpuLean.Src.ProGPUNative.Tests.SparseStripSlugTests

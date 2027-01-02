@@ -164,18 +164,20 @@ public static class SettingsPage
         optCGroup.AddChild(toggleC);
         stack.AddChild(optCGroup);
 
-        // 5. Vector Rendering Engine toggle
+        // 5. Vector Rendering Engine selector (Atlas / Wavefront / SparseStrip + Slug)
         var engineGroup = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 15) };
-        var engineToggle = new ToggleSwitch { IsOn = AppState.VectorEngine == Compositor.VectorRenderingEngine.Wavefront };
+        var engineToggle = new ToggleSwitch { IsOn = AppState.VectorEngine == Compositor.VectorRenderingEngine.SparseStrip };
         var engineLabel = new RichTextBlock { Font = AppState._font, FontSize = 12f };
-        engineLabel.Inlines.Add(new Run("Vector Rendering Engine (Wavefront Ray-Casting compute shader)"));
+        engineLabel.Inlines.Add(new Run("Vector Rendering Engine (GPU Sparse-Strip + Slug Curves)"));
         engineToggle.Content = engineLabel;
         var engineStatus = new RichTextBlock { Font = AppState._font, FontSize = 11f, Margin = new Thickness(20, 4, 0, 0) };
-        engineStatus.Inlines.Add(new Run(engineToggle.IsOn ? "State: Wavefront Engine" : "State: Atlas Engine"));
+        engineStatus.Inlines.Add(new Run($"State: {AppState.VectorEngine} Engine"));
 
         engineToggle.Toggled += (s, e) =>
         {
-            var nextEngine = engineToggle.IsOn ? Compositor.VectorRenderingEngine.Wavefront : Compositor.VectorRenderingEngine.Atlas;
+            var nextEngine = engineToggle.IsOn
+                ? Compositor.VectorRenderingEngine.SparseStrip
+                : Compositor.VectorRenderingEngine.Atlas;
             AppState.VectorEngine = nextEngine;
             if (AppState._screenCompositor != null)
             {
@@ -186,7 +188,7 @@ public static class SettingsPage
                 AppState._offscreenCompositor.VectorEngine = nextEngine;
             }
             engineStatus.Inlines.Clear();
-            engineStatus.Inlines.Add(new Run(engineToggle.IsOn ? "State: Wavefront Engine" : "State: Atlas Engine"));
+            engineStatus.Inlines.Add(new Run($"State: {nextEngine} Engine"));
             engineStatus.Invalidate();
         };
 

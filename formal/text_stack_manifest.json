@@ -163,7 +163,7 @@
     {
       "path": "src/ProGPU.Rust/src/text",
       "implementation": "rustNative",
-      "fileCount": 28,
+      "fileCount": 29,
       "primaryLaw": "ProGpuLean.Src.ProGPURust.Text.NativePipeline.mark_reorder_preserves_monotone"
     },
     {

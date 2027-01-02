@@ -63,7 +63,7 @@
     {
       "path": "src/ProGPU.Backend",
       "domain": "backendsRuntime",
-      "fileCount": 158,
+      "fileCount": 161,
       "primaryLaw": "ProGpuLean.Src.ProGPUBackend.Root.webgpu_aligned_readback_encloses"
     },
     {
@@ -105,7 +105,7 @@
     {
       "path": "src/ProGPU.Compute",
       "domain": "geometryRayTracing",
-      "fileCount": 30,
+      "fileCount": 34,
       "primaryLaw": "ProGpuLean.Src.ProGPUCompute.Root.wavefront_tile_grid_covers"
     },
     {
@@ -219,7 +219,7 @@
     {
       "path": "src/ProGPU.Native/src/Backend",
       "domain": "sceneCompositor",
-      "fileCount": 83,
+      "fileCount": 87,
       "primaryLaw": "ProGpuLean.Src.ProGPUNative.Backend.Root.buffer_capacity_encloses_required"
     },
     {
@@ -273,7 +273,7 @@
     {
       "path": "src/ProGPU.Native/tests",
       "domain": "samplesTestsBench",
-      "fileCount": 209,
+      "fileCount": 210,
       "primaryLaw": "ProGpuLean.Src.ProGPUNative.Tests.Root.native_tests_dawn_flags_rejects_high_bit_and_multi_fallback"
     },
     {
@@ -459,19 +459,19 @@
     {
       "path": "src/ProGPU.Rust/src/text",
       "domain": "textStack",
-      "fileCount": 217,
+      "fileCount": 218,
       "primaryLaw": "ProGpuLean.Src.ProGPURust.Text.Paint.flags_codec_roundtrip_valid_domain"
     },
     {
       "path": "src/ProGPU.Rust/src/vector",
       "domain": "geometryRayTracing",
-      "fileCount": 39,
+      "fileCount": 40,
       "primaryLaw": "ProGpuLean.Src.ProGPURust.Vector.Root.rust_vector_round_rect_scaled_radii_non_overlap"
     },
     {
       "path": "src/ProGPU.Rust/tests",
       "domain": "samplesTestsBench",
-      "fileCount": 150,
+      "fileCount": 151,
       "primaryLaw": "ProGpuLean.Src.ProGPURust.Tests.Root.rust_tests_ray_tracing_luma_bounds"
     },
     {
@@ -531,7 +531,7 @@
     {
       "path": "src/ProGPU.Scene",
       "domain": "sceneCompositor",
-      "fileCount": 112,
+      "fileCount": 113,
       "primaryLaw": "ProGpuLean.Src.ProGPUScene.Root.path_atlas_exact_f32_bound"
     },
     {
@@ -543,13 +543,13 @@
     {
       "path": "src/ProGPU.Tests",
       "domain": "samplesTestsBench",
-      "fileCount": 488,
+      "fileCount": 489,
       "primaryLaw": "ProGpuLean.Src.ProGPUTests.Root.binary_glyph_visit_trace_lane_bounds"
     },
     {
       "path": "src/ProGPU.Tests.Headless",
       "domain": "samplesTestsBench",
-      "fileCount": 22,
+      "fileCount": 23,
       "primaryLaw": "ProGpuLean.Src.ProGPUTestsHeadless.Root.tests_headless_adler32_pack_lossless"
     },
     {
