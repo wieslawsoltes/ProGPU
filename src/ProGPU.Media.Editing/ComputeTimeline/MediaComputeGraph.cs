@@ -162,6 +162,16 @@ public abstract class MediaComputeNode
 }
 
 /// <summary>
+/// Controls what <see cref="MediaVideoSourceNode"/> emits when evaluated outside
+/// its active timeline window <c>[StartTime, StartTime + Duration)</c>.
+/// </summary>
+public enum MediaVideoOutOfRangeBehavior
+{
+    HoldEdgeFrame = 0,
+    Transparent = 1
+}
+
+/// <summary>
 /// Timeline video source node producing GPU video frames from a solid color,
 /// a media URI/clip identifier, or a caller-provided GPU frame source resolver.
 /// </summary>
@@ -197,6 +207,9 @@ public sealed class MediaVideoSourceNode : MediaComputeNode
     /// when no decoded texture source is bound.
     /// </summary>
     public uint? SolidArgbColor { get; set; }
+
+    public MediaVideoOutOfRangeBehavior OutOfRangeBehavior { get; set; } =
+        MediaVideoOutOfRangeBehavior.HoldEdgeFrame;
 
     public TimeSpan StartTime
     {
@@ -257,6 +270,14 @@ public sealed class MediaVideoSourceNode : MediaComputeNode
         }
     }
 
+    public override void Validate()
+    {
+        if (!Enum.IsDefined(OutOfRangeBehavior))
+        {
+            throw new ArgumentOutOfRangeException(nameof(OutOfRangeBehavior));
+        }
+    }
+
     public override MediaComputeNode Clone() =>
         new MediaVideoSourceNode(Id, Name)
         {
@@ -264,6 +285,7 @@ public sealed class MediaVideoSourceNode : MediaComputeNode
             SourceKey = SourceKey,
             SourceUri = SourceUri,
             SolidArgbColor = SolidArgbColor,
+            OutOfRangeBehavior = OutOfRangeBehavior,
             StartTime = StartTime,
             Duration = Duration,
             TrimStart = TrimStart,

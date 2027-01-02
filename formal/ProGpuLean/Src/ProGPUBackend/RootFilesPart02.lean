@@ -20,6 +20,13 @@ theorem gpu_texture_gpu_texture_alpha_mode_discriminants_valid (raw : Nat) :
     ProGpuLean.Core.Models.FileInvariants.clampNat 0 1 (ProGpuLean.Core.Models.FileInvariants.clampNat 0 1 raw) = ProGpuLean.Core.Models.FileInvariants.clampNat 0 1 raw :=
   ⟨by decide, ProGpuLean.Core.Models.FileInvariants.clamp_nat_bounds (by omega), ProGpuLean.Core.Models.FileInvariants.clamp_nat_idempotent (by omega)⟩
 
+/-- `src/ProGPU.Backend/GpuTexture.cs` (L390-L404): WebGPU 3D texture views force `ArrayLayerCount = 1` regardless of 3D depth extent `depthOrArrayLayers >= 1`. -/
+theorem gpu_texture_3d_view_array_layer_count_one (is3d : Bool) (depthOrArrayLayers : Nat)
+    (hd : 1 ≤ depthOrArrayLayers) :
+    let viewLayers := if is3d then 1 else depthOrArrayLayers
+    (is3d = true → viewLayers = 1) ∧ 1 ≤ viewLayers ∧ viewLayers ≤ depthOrArrayLayers := by
+  cases is3d <;> simp <;> omega
+
 /-- `src/ProGPU.Backend/GpuTextureBlitter.cs` (L441-L461): GpuTextureBlitter.cs: resource lifecycle closes fail-closed, strictly advances generation, and keeps repeated close closed. -/
 theorem gpu_texture_blitter_lifecycle_close_fail_closed (s : ProGpuLean.Core.Models.FileInvariants.LifecycleState) :
     (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s).isOpen = false ∧

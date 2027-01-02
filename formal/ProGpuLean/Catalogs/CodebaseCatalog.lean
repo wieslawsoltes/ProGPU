@@ -60,12 +60,12 @@ private def cbChunk1 : List CodebaseUnit := [
   ⟨"src/ProGPU.Fonts.Inter", .textStack, 1, "ProGpuLean.Src.ProGPUFontsInter.Root.fonts_inter_slant_match_strictly_dominates_weight"⟩,
   ⟨"src/ProGPU.Fonts.Noto", .textStack, 1, "ProGpuLean.Src.ProGPUFontsNoto.Root.fonts_noto_symbols_precedes_cjk"⟩,
   ⟨"src/ProGPU.Layout", .winuiFramework, 3, "ProGpuLean.Src.ProGPULayout.Root.layout_grid_zero_star_safe"⟩,
-  ⟨"src/ProGPU.Linux.Media", .mediaAudioVideo, 20, "ProGpuLean.Src.ProGPULinuxMedia.Root.linux_media_annexb_expansion_bounded"⟩
+  ⟨"src/ProGPU.Linux.Media", .mediaAudioVideo, 21, "ProGpuLean.Src.ProGPULinuxMedia.Root.linux_media_annexb_expansion_bounded"⟩
 ]
 
 private def cbChunk2 : List CodebaseUnit := [
   ⟨"src/ProGPU.Media", .mediaAudioVideo, 35, "ProGpuLean.Src.ProGPUMedia.Audio.media_split_timestamp_exact"⟩,
-  ⟨"src/ProGPU.Media.Editing", .mediaAudioVideo, 8, "ProGpuLean.Src.ProGPUMediaEditing.Root.media_clip_trim_conservation"⟩,
+  ⟨"src/ProGPU.Media.Editing", .mediaAudioVideo, 30, "ProGpuLean.Src.ProGPUMediaEditing.Root.media_clip_trim_conservation"⟩,
   ⟨"src/ProGPU.Media.Scene", .mediaAudioVideo, 3, "ProGpuLean.Src.ProGPUMediaScene.Root.media_scene_norm_rect_contained_in_unit"⟩,
   ⟨"src/ProGPU.Native.Benchmarks", .samplesTestsBench, 20, "ProGpuLean.Src.ProGPUNativeBenchmarks.Root.benchmarks_stereo_interleave_disjoint_in_bounds"⟩,
   ⟨"src/ProGPU.Native.ManagedSample", .samplesTestsBench, 1, "ProGpuLean.Src.ProGPUNativeManagedSample.Root.managed_sample_dims_positive_and_exact_half"⟩,
@@ -140,7 +140,7 @@ private def cbChunk6 : List CodebaseUnit := [
   ⟨"src/ProGPU.Samples.iOS", .samplesTestsBench, 1, "ProGpuLean.Src.ProGPUSamplesIOS.Root.samples_ios_release_device_is_pure_aot"⟩,
   ⟨"src/ProGPU.Scene", .sceneCompositor, 108, "ProGpuLean.Src.ProGPUScene.Root.path_atlas_exact_f32_bound"⟩,
   ⟨"src/ProGPU.Scene.Native", .sceneCompositor, 15, "ProGpuLean.Src.ProGPUSceneNative.Root.scene_arena_slice_in_bounds"⟩,
-  ⟨"src/ProGPU.Tests", .samplesTestsBench, 488, "ProGpuLean.Src.ProGPUTests.Root.binary_glyph_visit_trace_lane_bounds"⟩,
+  ⟨"src/ProGPU.Tests", .samplesTestsBench, 489, "ProGpuLean.Src.ProGPUTests.Root.binary_glyph_visit_trace_lane_bounds"⟩,
   ⟨"src/ProGPU.Tests.Headless", .samplesTestsBench, 22, "ProGpuLean.Src.ProGPUTestsHeadless.Root.tests_headless_adler32_pack_lossless"⟩,
   ⟨"src/ProGPU.Text", .textStack, 61, "ProGpuLean.Src.ProGPUText.Root.gsub_extension_forbids_self_recursion"⟩,
   ⟨"src/ProGPU.Text.Shaping", .textStack, 3, "ProGpuLean.Src.ProGPUTextShaping.Root.text_shaping_buffer_growth_bounded"⟩,
@@ -158,7 +158,7 @@ private def cbChunk7 : List CodebaseUnit := [
   ⟨"src/ProGPU.WinUI.Themes.Fluent", .winuiFramework, 2, "ProGpuLean.Src.ProGPUWinUIThemesFluent.Root.winui_fluent_theme_init_always_reaches_ready"⟩,
   ⟨"src/ProGPU.Windowing.Abstractions", .backendsRuntime, 6, "ProGpuLean.Src.ProGPUWindowingAbstractions.Root.progpu_surface_kind_discriminants_and_dimensions_valid"⟩,
   ⟨"src/ProGPU.Windowing.FerroUI", .backendsRuntime, 6, "ProGpuLean.Src.ProGPUWindowingFerroUI.Root.ferro_surface_handle_mapper_raw_kinds_distinct"⟩,
-  ⟨"src/ProGPU.Windows.Media", .mediaAudioVideo, 13, "ProGpuLean.Src.ProGPUWindowsMedia.Root.windows_media_effect_plan_identity_iff"⟩,
+  ⟨"src/ProGPU.Windows.Media", .mediaAudioVideo, 14, "ProGpuLean.Src.ProGPUWindowsMedia.Root.windows_media_effect_plan_identity_iff"⟩,
   ⟨"src/ProGPU.iOS", .backendsRuntime, 6, "ProGpuLean.Src.ProGPUIOS.Root.ios_scroll_norm_unit_when_imprecise"⟩,
   ⟨"src/SkiaSharp", .imagingArchive, 80, "ProGpuLean.Src.SkiaSharp.Root.skiasharp_hex_nibble_expand_exact_8bit"⟩
 ]

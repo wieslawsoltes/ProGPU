@@ -138,4 +138,11 @@ theorem v4l2_stateful_video_encoder_lifecycle_close_fail_closed (s : ProGpuLean.
     (ProGpuLean.Core.Models.FileInvariants.closeLifecycle (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s)).isOpen = false :=
   ProGpuLean.Core.Models.FileInvariants.close_lifecycle_laws s
 
+/-- `src/ProGPU.Linux.Media/LinuxV4l2ComputeEncoderSessionFactory.cs` (L349-L449): LinuxV4l2ComputeEncoderSessionFactory.cs: hardware compute encoder session closes fail-closed, strictly advances generation, and keeps repeated close closed. -/
+theorem linux_v4l2_compute_encoder_session_factory_lifecycle_close_fail_closed (s : ProGpuLean.Core.Models.FileInvariants.LifecycleState) :
+    (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s).isOpen = false ∧
+    s.generation < (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s).generation ∧
+    (ProGpuLean.Core.Models.FileInvariants.closeLifecycle (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s)).isOpen = false :=
+  ProGpuLean.Core.Models.FileInvariants.close_lifecycle_laws s
+
 end ProGpuLean.Src.ProGPULinuxMedia.RootFiles

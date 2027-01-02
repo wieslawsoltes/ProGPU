@@ -24,6 +24,11 @@ struct VectorOverlayParams {
     gradGeom0: vec4<f32>,
     // Radial: x = RadiusX, y = RadiusY, z = opacity [0, 1], w = reserved
     gradGeom1: vec4<f32>,
+    // 2D affine gradient CoordinateTransform rows (geometry-local -> gradient-local):
+    //   gradX = gradTransformRow0.x * localX + gradTransformRow0.y * localY + gradTransformRow0.z
+    //   gradY = gradTransformRow1.x * localX + gradTransformRow1.y * localY + gradTransformRow1.z
+    gradTransformRow0: vec4<f32>,
+    gradTransformRow1: vec4<f32>,
     // x = brushType (0=Solid, 1=LinearGradient, 2=RadialGradient)
     // y = spreadMethod (0=Pad, 1=Reflect, 2=Repeat, 3=Decal)
     // z = stopCount, w = blendMode (0=SrcOver, 1=Multiply, 2=Screen, 3=Overlay, 4=Plus, 5=Darken, 6=Lighten, 7=Difference, 8=SoftLight, 9=HardLight)
@@ -135,6 +140,9 @@ fn evaluate_brush(localPos: vec2<f32>) -> vec4<f32> {
     let stopCount = params.config.z;
     let stopOffset = params.extra.x;
     let linearInterp = params.extra.y != 0u;
+    let gradPos = vec2<f32>(
+        params.gradTransformRow0.x * localPos.x + params.gradTransformRow0.y * localPos.y + params.gradTransformRow0.z,
+        params.gradTransformRow1.x * localPos.x + params.gradTransformRow1.y * localPos.y + params.gradTransformRow1.z);
 
     var brushColor = vec4<f32>(1.0);
     if (brushType == 1u) {
@@ -142,14 +150,33 @@ fn evaluate_brush(localPos: vec2<f32>) -> vec4<f32> {
         let endPt = params.gradGeom0.zw;
         let axis = endPt - startPt;
         let denom = max(dot(axis, axis), 1e-6);
-        let t = dot(localPos - startPt, axis) / denom;
+        let t = dot(gradPos - startPt, axis) / denom;
         brushColor = evaluate_gradient_stops(t, spreadMethod, stopOffset, stopCount, linearInterp);
     } else if (brushType == 2u) {
         let center = params.gradGeom0.xy;
-        let rx = max(params.gradGeom1.x, 1e-5);
-        let ry = max(params.gradGeom1.y, 1e-5);
-        let rel = (localPos - center) / vec2<f32>(rx, ry);
-        let t = length(rel);
+        let origin = params.gradGeom0.zw;
+        let radii = vec2<f32>(max(params.gradGeom1.x, 1e-5), max(params.gradGeom1.y, 1e-5));
+        let p = (gradPos - center) / radii;
+        var f = (origin - center) / radii;
+        let fSq = dot(f, f);
+        var t = 0.0;
+        if (fSq <= 1e-8) {
+            t = length(p);
+        } else {
+            let fLen = sqrt(fSq);
+            if (fLen > 0.999) {
+                f = f * (0.999 / fLen);
+            }
+            let v = p - f;
+            let a = dot(v, v);
+            if (a > 1e-10) {
+                let b = dot(f, v);
+                let c = dot(f, f) - 1.0;
+                let disc = max(b * b - a * c, 0.0);
+                let s = (-b + sqrt(disc)) / a;
+                t = 1.0 / max(s, 1e-6);
+            }
+        }
         brushColor = evaluate_gradient_stops(t, spreadMethod, stopOffset, stopCount, linearInterp);
     }
     return brushColor * params.tintColor;
@@ -282,9 +309,13 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     var outAlpha: f32;
 
     if (blendMode == 4u) {
-        // Additive Plus blend
+        // Straight-alpha additive Plus blend
         outAlpha = clamp(dst.a + srcAlpha, 0.0, 1.0);
-        outRgb = clamp(dst.rgb + srcRgb * srcAlpha, vec3<f32>(0.0), vec3<f32>(1.0));
+        if (outAlpha > 1e-5) {
+            outRgb = (dst.rgb * dst.a + srcRgb * srcAlpha) / outAlpha;
+        } else {
+            outRgb = vec3<f32>(0.0);
+        }
     } else {
         let blended = blend_rgb(dst.rgb, srcRgb, blendMode);
         // Straight-alpha Porter-Duff compositing with separable blend function

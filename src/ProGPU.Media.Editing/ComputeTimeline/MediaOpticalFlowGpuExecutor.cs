@@ -65,8 +65,10 @@ public sealed unsafe class MediaOpticalFlowGpuExecutor : IDisposable
     private readonly record struct FlowCacheKey(
         ulong PrevTextureId,
         uint PrevGeneration,
+        ulong PrevContentToken,
         ulong NextTextureId,
         uint NextGeneration,
+        ulong NextContentToken,
         OpticalFlowQualitySettings Quality);
 
     private readonly WgpuContext _context;
@@ -196,14 +198,32 @@ public sealed unsafe class MediaOpticalFlowGpuExecutor : IDisposable
     public int FlowCacheHitCount { get; private set; }
 
     /// <summary>
+    /// Clears the cached bidirectional optical-flow field key so the next call
+    /// re-estimates flow even if texture handles and generations are reused.
+    /// </summary>
+    public void InvalidateCache()
+    {
+        lock (_context.RenderLock)
+        {
+            _cachedFlowKey = null;
+        }
+    }
+
+    /// <summary>
     /// Computes (or reuses cached) dense bidirectional optical flow between
     /// <paramref name="prevFrame"/> and <paramref name="nextFrame"/>, returning
     /// the executor-owned RGBA16F flow texture (.xy = forward, .zw = backward).
+    /// Pass distinct monotonic <paramref name="prevContentToken"/> and
+    /// <paramref name="nextContentToken"/> values when reusing pooled GPU textures
+    /// whose pixels are overwritten by compute shaders without incrementing
+    /// <see cref="GpuTexture.Generation"/>.
     /// </summary>
     public GpuTexture EstimateFlow(
         GpuTexture prevFrame,
         GpuTexture nextFrame,
-        OpticalFlowQualitySettings quality)
+        OpticalFlowQualitySettings quality,
+        ulong prevContentToken = 0,
+        ulong nextContentToken = 0)
     {
         ArgumentNullException.ThrowIfNull(prevFrame);
         ArgumentNullException.ThrowIfNull(nextFrame);
@@ -214,8 +234,10 @@ public sealed unsafe class MediaOpticalFlowGpuExecutor : IDisposable
         var cacheKey = new FlowCacheKey(
             prevFrame.Id,
             prevFrame.Generation,
+            prevContentToken,
             nextFrame.Id,
             nextFrame.Generation,
+            nextContentToken,
             quality);
 
         lock (_context.RenderLock)
@@ -249,7 +271,9 @@ public sealed unsafe class MediaOpticalFlowGpuExecutor : IDisposable
         GpuTexture output,
         float blendAlpha,
         OpticalFlowRetimeMode mode,
-        OpticalFlowQualitySettings quality)
+        OpticalFlowQualitySettings quality,
+        ulong prevContentToken = 0,
+        ulong nextContentToken = 0)
     {
         ArgumentNullException.ThrowIfNull(prevFrame);
         ArgumentNullException.ThrowIfNull(nextFrame);
@@ -265,7 +289,7 @@ public sealed unsafe class MediaOpticalFlowGpuExecutor : IDisposable
             OpticalFlowRetimeMode.VisualizeFlow;
 
         GpuTexture flowTex = needsFlow
-            ? EstimateFlow(prevFrame, nextFrame, quality)
+            ? EstimateFlow(prevFrame, nextFrame, quality, prevContentToken, nextContentToken)
             : _dummyFlowTexture;
 
         var warpUniforms = new WarpUniforms

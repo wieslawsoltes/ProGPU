@@ -118,6 +118,7 @@ public static class MediaComputeGraphSerializer
                 writer.WriteNumber("trimStartTicks", src.TrimStart.Ticks);
                 writer.WriteNumber("fpsNum", src.SourceFrameRateNumerator);
                 writer.WriteNumber("fpsDen", src.SourceFrameRateDenominator);
+                writer.WriteNumber("outOfRangeBehavior", (int)src.OutOfRangeBehavior);
                 break;
 
             case MediaColorGradeNode grade:
@@ -266,6 +267,8 @@ public static class MediaComputeGraphSerializer
         if (el.TryGetProperty("trimStartTicks", out JsonElement trim)) node.TrimStart = TimeSpan.FromTicks(trim.GetInt64());
         if (el.TryGetProperty("fpsNum", out JsonElement fn)) node.SourceFrameRateNumerator = fn.GetUInt32();
         if (el.TryGetProperty("fpsDen", out JsonElement fd)) node.SourceFrameRateDenominator = fd.GetUInt32();
+        if (el.TryGetProperty("outOfRangeBehavior", out JsonElement oor))
+            node.OutOfRangeBehavior = ReadEnum<MediaVideoOutOfRangeBehavior>(oor, "outOfRangeBehavior");
         return node;
     }
 
@@ -273,9 +276,9 @@ public static class MediaComputeGraphSerializer
     {
         var node = new MediaColorGradeNode(id, name);
         if (el.TryGetProperty("interpolationMode", out JsonElement im))
-            node.InterpolationMode = (ColorLutInterpolationMode)im.GetInt32();
+            node.InterpolationMode = ReadEnum<ColorLutInterpolationMode>(im, "interpolationMode");
         if (el.TryGetProperty("colorSpaceMode", out JsonElement cs))
-            node.ColorSpaceMode = (ColorLutColorSpaceMode)cs.GetInt32();
+            node.ColorSpaceMode = ReadEnum<ColorLutColorSpaceMode>(cs, "colorSpaceMode");
         if (el.TryGetProperty("lutCube", out JsonElement cubeEl) && cubeEl.GetString() is { Length: > 0 } cubeText)
             node.Lut = CubeLutParser.Parse(cubeText);
         ReadFloatTrack(el, "lutIntensity", node.LutIntensityTrack);
@@ -301,22 +304,28 @@ public static class MediaComputeGraphSerializer
             : new RetimingCurve(1d);
         var node = new MediaOpticalFlowRetimeNode(id, curve, name);
         if (el.TryGetProperty("mode", out JsonElement modeEl))
-            node.Mode = (OpticalFlowRetimeMode)modeEl.GetInt32();
+            node.Mode = ReadEnum<OpticalFlowRetimeMode>(modeEl, "mode");
         if (el.TryGetProperty("quality", out JsonElement q))
         {
-            node.Quality = new OpticalFlowQualitySettings(
+            if (q.ValueKind != JsonValueKind.Object)
+            {
+                throw new InvalidDataException("'quality' must be a JSON object.");
+            }
+            var settings = new OpticalFlowQualitySettings(
                 PyramidLevels: q.GetProperty("pyramidLevels").GetInt32(),
                 SearchRadius: q.GetProperty("searchRadius").GetInt32(),
                 PatchRadius: q.GetProperty("patchRadius").GetInt32(),
-                GradientWeight: q.GetProperty("gradientWeight").GetSingle(),
-                RegularizationWeight: q.GetProperty("regularizationWeight").GetSingle(),
-                MaxDisplacementPixels: q.GetProperty("maxDisplacementPixels").GetSingle(),
+                GradientWeight: ReadFiniteSingle(q.GetProperty("gradientWeight"), "gradientWeight"),
+                RegularizationWeight: ReadFiniteSingle(q.GetProperty("regularizationWeight"), "regularizationWeight"),
+                MaxDisplacementPixels: ReadFiniteSingle(q.GetProperty("maxDisplacementPixels"), "maxDisplacementPixels"),
                 SmoothingRadius: q.GetProperty("smoothingRadius").GetInt32(),
-                SpatialSigma: q.GetProperty("spatialSigma").GetSingle(),
-                RangeSigma: q.GetProperty("rangeSigma").GetSingle(),
-                FlowSigma: q.GetProperty("flowSigma").GetSingle(),
-                OcclusionThreshold: q.GetProperty("occlusionThreshold").GetSingle(),
-                FlowScale: q.GetProperty("flowScale").GetSingle());
+                SpatialSigma: ReadFiniteSingle(q.GetProperty("spatialSigma"), "spatialSigma"),
+                RangeSigma: ReadFiniteSingle(q.GetProperty("rangeSigma"), "rangeSigma"),
+                FlowSigma: ReadFiniteSingle(q.GetProperty("flowSigma"), "flowSigma"),
+                OcclusionThreshold: ReadFiniteSingle(q.GetProperty("occlusionThreshold"), "occlusionThreshold"),
+                FlowScale: ReadFiniteSingle(q.GetProperty("flowScale"), "flowScale"));
+            settings.Validate();
+            node.Quality = settings;
         }
         return node;
     }
@@ -324,8 +333,12 @@ public static class MediaComputeGraphSerializer
     private static MediaVectorOverlayNode ReadVectorOverlay(JsonElement el, string id, string name)
     {
         var node = new MediaVectorOverlayNode(id, name);
-        if (el.TryGetProperty("elements", out JsonElement elems) && elems.ValueKind == JsonValueKind.Array)
+        if (el.TryGetProperty("elements", out JsonElement elems))
         {
+            if (elems.ValueKind != JsonValueKind.Array)
+            {
+                throw new InvalidDataException("'elements' must be an array.");
+            }
             foreach (JsonElement item in elems.EnumerateArray())
             {
                 node.Elements.Add(ReadVectorElement(item));
@@ -338,7 +351,7 @@ public static class MediaComputeGraphSerializer
     {
         var node = new MediaCompositeNode(id, name);
         if (el.TryGetProperty("blendMode", out JsonElement bm))
-            node.BlendMode = (MediaComputeBlendMode)bm.GetInt32();
+            node.BlendMode = ReadEnum<MediaComputeBlendMode>(bm, "blendMode");
         ReadVector4Track(el, "destinationRect", node.DestinationRectTrack);
         ReadFloatTrack(el, "opacity", node.OpacityTrack);
         return node;
@@ -348,7 +361,7 @@ public static class MediaComputeGraphSerializer
     {
         var node = new MediaBlurNode(id, name);
         if (el.TryGetProperty("kernelType", out JsonElement kt))
-            node.KernelType = (MediaBlurKernelType)kt.GetInt32();
+            node.KernelType = ReadEnum<MediaBlurKernelType>(kt, "kernelType");
         ReadFloatTrack(el, "sigma", node.SigmaTrack);
         return node;
     }
@@ -445,10 +458,10 @@ public static class MediaComputeGraphSerializer
             IsVisible = !el.TryGetProperty("isVisible", out JsonElement v) || v.GetBoolean(),
             ZOrder = el.TryGetProperty("zOrder", out JsonElement z) ? z.GetInt32() : 0,
             CoordinateSpace = el.TryGetProperty("coordinateSpace", out JsonElement cs)
-                ? (VectorOverlayCoordinateSpace)cs.GetInt32()
+                ? ReadEnum<VectorOverlayCoordinateSpace>(cs, "coordinateSpace")
                 : VectorOverlayCoordinateSpace.Pixels,
             BlendMode = el.TryGetProperty("blendMode", out JsonElement bm)
-                ? (MediaComputeBlendMode)bm.GetInt32()
+                ? ReadEnum<MediaComputeBlendMode>(bm, "blendMode")
                 : MediaComputeBlendMode.SrcOver,
             StartTime = el.TryGetProperty("startTimeTicks", out JsonElement st)
                 ? TimeSpan.FromTicks(st.GetInt64())
@@ -552,19 +565,24 @@ public static class MediaComputeGraphSerializer
 
     private static PathGeometry ReadPathGeometry(JsonElement el)
     {
-        var fillRule = (FillRule)el.GetProperty("fillRule").GetInt32();
+        var fillRule = ReadEnum<FillRule>(el.GetProperty("fillRule"), "fillRule");
         if (el.TryGetProperty("isCombined", out JsonElement comb) && comb.GetBoolean())
         {
             PathGeometry a = ReadPathGeometry(el.GetProperty("operandA"));
             PathGeometry b = ReadPathGeometry(el.GetProperty("operandB"));
-            var op = (PathBooleanOperation)el.GetProperty("booleanOperation").GetInt32();
+            var op = ReadEnum<PathBooleanOperation>(el.GetProperty("booleanOperation"), "booleanOperation");
             PathGeometry combined = PathGeometry.CombineDeferred(a, b, op);
             combined.FillRule = fillRule;
             return combined;
         }
 
         var path = new PathGeometry { FillRule = fillRule };
-        foreach (JsonElement figEl in el.GetProperty("figures").EnumerateArray())
+        JsonElement figuresEl = el.GetProperty("figures");
+        if (figuresEl.ValueKind != JsonValueKind.Array)
+        {
+            throw new InvalidDataException("'figures' must be an array.");
+        }
+        foreach (JsonElement figEl in figuresEl.EnumerateArray())
         {
             var fig = new PathFigure(
                 ReadVec2(figEl.GetProperty("start")),
@@ -572,7 +590,12 @@ public static class MediaComputeGraphSerializer
             {
                 IsFilled = figEl.GetProperty("isFilled").GetBoolean()
             };
-            foreach (JsonElement segEl in figEl.GetProperty("segments").EnumerateArray())
+            JsonElement segsEl = figEl.GetProperty("segments");
+            if (segsEl.ValueKind != JsonValueKind.Array)
+            {
+                throw new InvalidDataException("'segments' must be an array.");
+            }
+            foreach (JsonElement segEl in segsEl.EnumerateArray())
             {
                 bool smooth = segEl.GetProperty("isSmoothJoin").GetBoolean();
                 bool stroked = segEl.GetProperty("isStroked").GetBoolean();
@@ -582,9 +605,9 @@ public static class MediaComputeGraphSerializer
                     "L" => new LineSegment(ReadVec2(segEl.GetProperty("p")), smooth, stroked),
                     "Q" => new QuadraticBezierSegment(ReadVec2(segEl.GetProperty("c")), ReadVec2(segEl.GetProperty("p")), smooth, stroked),
                     "C" => new CubicBezierSegment(ReadVec2(segEl.GetProperty("c1")), ReadVec2(segEl.GetProperty("c2")), ReadVec2(segEl.GetProperty("p")), smooth, stroked),
-                    "RQ" => new RationalQuadraticBezierSegment(ReadVec2(segEl.GetProperty("c")), ReadVec2(segEl.GetProperty("p")), segEl.GetProperty("w").GetSingle(), smooth, stroked),
-                    "RC" => new RationalCubicBezierSegment(ReadVec2(segEl.GetProperty("c1")), ReadVec2(segEl.GetProperty("c2")), ReadVec2(segEl.GetProperty("p")), segEl.GetProperty("w1").GetSingle(), segEl.GetProperty("w2").GetSingle(), smooth, stroked),
-                    "A" => new ArcSegment(ReadVec2(segEl.GetProperty("p")), ReadVec2(segEl.GetProperty("size")), segEl.GetProperty("rot").GetSingle(), segEl.GetProperty("large").GetBoolean(), (SweepDirection)segEl.GetProperty("sweep").GetInt32(), smooth, stroked),
+                    "RQ" => new RationalQuadraticBezierSegment(ReadVec2(segEl.GetProperty("c")), ReadVec2(segEl.GetProperty("p")), ReadFiniteSingle(segEl.GetProperty("w"), "w"), smooth, stroked),
+                    "RC" => new RationalCubicBezierSegment(ReadVec2(segEl.GetProperty("c1")), ReadVec2(segEl.GetProperty("c2")), ReadVec2(segEl.GetProperty("p")), ReadFiniteSingle(segEl.GetProperty("w1"), "w1"), ReadFiniteSingle(segEl.GetProperty("w2"), "w2"), smooth, stroked),
+                    "A" => new ArcSegment(ReadVec2(segEl.GetProperty("p")), ReadVec2(segEl.GetProperty("size")), ReadFiniteSingle(segEl.GetProperty("rot"), "rot"), segEl.GetProperty("large").GetBoolean(), ReadEnum<SweepDirection>(segEl.GetProperty("sweep"), "sweep"), smooth, stroked),
                     _ => throw new InvalidDataException($"Unknown PathSegment type '{type}'.")
                 };
                 fig.Segments.Add(seg);
@@ -611,6 +634,10 @@ public static class MediaComputeGraphSerializer
                 WriteVec2(writer, "endPoint", linear.EndPoint);
                 writer.WriteNumber("spreadMethod", (int)linear.SpreadMethod);
                 writer.WriteNumber("colorInterpolation", (int)linear.ColorInterpolationMode);
+                if (linear.CoordinateTransform != Matrix4x4.Identity)
+                {
+                    WriteAffineTransform2D(writer, "coordinateTransform", linear.CoordinateTransform);
+                }
                 WriteStops(writer, linear.Stops);
                 break;
 
@@ -622,6 +649,10 @@ public static class MediaComputeGraphSerializer
                 writer.WriteNumber("radiusY", radial.RadiusY);
                 writer.WriteNumber("spreadMethod", (int)radial.SpreadMethod);
                 writer.WriteNumber("colorInterpolation", (int)radial.ColorInterpolationMode);
+                if (radial.CoordinateTransform != Matrix4x4.Identity)
+                {
+                    WriteAffineTransform2D(writer, "coordinateTransform", radial.CoordinateTransform);
+                }
                 WriteStops(writer, radial.Stops);
                 break;
 
@@ -634,7 +665,7 @@ public static class MediaComputeGraphSerializer
     private static Brush ReadBrush(JsonElement el)
     {
         string kind = ReadRequiredString(el, "kind");
-        float opacity = el.TryGetProperty("opacity", out JsonElement opEl) ? opEl.GetSingle() : 1f;
+        float opacity = el.TryGetProperty("opacity", out JsonElement opEl) ? ReadFiniteSingle(opEl, "opacity") : 1f;
         return kind switch
         {
             "Solid" => new SolidColorBrush(ReadVec4(el.GetProperty("color"))) { Opacity = opacity },
@@ -644,19 +675,25 @@ public static class MediaComputeGraphSerializer
                 ReadStops(el.GetProperty("stops")))
             {
                 Opacity = opacity,
-                SpreadMethod = (GradientSpreadMethod)el.GetProperty("spreadMethod").GetInt32(),
-                ColorInterpolationMode = (GradientColorInterpolationMode)el.GetProperty("colorInterpolation").GetInt32()
+                SpreadMethod = ReadEnum<GradientSpreadMethod>(el.GetProperty("spreadMethod"), "spreadMethod"),
+                ColorInterpolationMode = ReadEnum<GradientColorInterpolationMode>(el.GetProperty("colorInterpolation"), "colorInterpolation"),
+                CoordinateTransform = el.TryGetProperty("coordinateTransform", out JsonElement lct)
+                    ? ReadAffineTransform2D(lct)
+                    : Matrix4x4.Identity
             },
             "RadialGradient" => new RadialGradientBrush(
                 ReadVec2(el.GetProperty("center")),
                 ReadVec2(el.GetProperty("origin")),
-                el.GetProperty("radiusX").GetSingle(),
-                el.GetProperty("radiusY").GetSingle(),
+                ReadFiniteSingle(el.GetProperty("radiusX"), "radiusX"),
+                ReadFiniteSingle(el.GetProperty("radiusY"), "radiusY"),
                 ReadStops(el.GetProperty("stops")))
             {
                 Opacity = opacity,
-                SpreadMethod = (GradientSpreadMethod)el.GetProperty("spreadMethod").GetInt32(),
-                ColorInterpolationMode = (GradientColorInterpolationMode)el.GetProperty("colorInterpolation").GetInt32()
+                SpreadMethod = ReadEnum<GradientSpreadMethod>(el.GetProperty("spreadMethod"), "spreadMethod"),
+                ColorInterpolationMode = ReadEnum<GradientColorInterpolationMode>(el.GetProperty("colorInterpolation"), "colorInterpolation"),
+                CoordinateTransform = el.TryGetProperty("coordinateTransform", out JsonElement rct)
+                    ? ReadAffineTransform2D(rct)
+                    : Matrix4x4.Identity
             },
             _ => throw new InvalidDataException($"Unknown Brush kind '{kind}'.")
         };
@@ -674,6 +711,9 @@ public static class MediaComputeGraphSerializer
         writer.WriteNumber("endCap", (int)pen.EndLineCap);
         writer.WriteNumber("dashCap", (int)pen.DashCap);
         writer.WriteNumber("dashOffset", pen.DashOffset);
+        writer.WriteNumber("strokeTransformMode", (int)pen.StrokeTransformMode);
+        writer.WriteBoolean("clipMiterAtLimit", pen.ClipMiterAtLimit);
+        writer.WriteBoolean("useWpfJoinSemantics", pen.UseWpfJoinSemantics);
         if (pen.DashArray is { Length: > 0 } dashes)
         {
             writer.WriteStartArray("dashArray");
@@ -687,22 +727,34 @@ public static class MediaComputeGraphSerializer
     {
         Brush brush = ReadBrush(el.GetProperty("brush"));
         double[]? dashes = null;
-        if (el.TryGetProperty("dashArray", out JsonElement da) && da.ValueKind == JsonValueKind.Array)
+        if (el.TryGetProperty("dashArray", out JsonElement da))
         {
+            if (da.ValueKind != JsonValueKind.Array)
+            {
+                throw new InvalidDataException("'dashArray' must be an array.");
+            }
             var list = new List<double>();
-            foreach (JsonElement item in da.EnumerateArray()) list.Add(item.GetDouble());
+            foreach (JsonElement item in da.EnumerateArray()) list.Add(ReadFiniteDouble(item, "dashArray"));
             dashes = list.ToArray();
         }
+        PenStrokeTransformMode transformMode = el.TryGetProperty("strokeTransformMode", out JsonElement stm)
+            ? ReadEnum<PenStrokeTransformMode>(stm, "strokeTransformMode")
+            : PenStrokeTransformMode.Normal;
         return new Pen(
             brush,
-            el.GetProperty("thickness").GetSingle(),
-            (PenLineJoin)el.GetProperty("lineJoin").GetInt32(),
-            el.GetProperty("miterLimit").GetSingle(),
-            (PenLineCap)el.GetProperty("startCap").GetInt32(),
-            (PenLineCap)el.GetProperty("endCap").GetInt32(),
-            (PenLineCap)el.GetProperty("dashCap").GetInt32(),
+            ReadFiniteSingle(el.GetProperty("thickness"), "thickness"),
+            ReadEnum<PenLineJoin>(el.GetProperty("lineJoin"), "lineJoin"),
+            ReadFiniteSingle(el.GetProperty("miterLimit"), "miterLimit"),
+            ReadEnum<PenLineCap>(el.GetProperty("startCap"), "startCap"),
+            ReadEnum<PenLineCap>(el.GetProperty("endCap"), "endCap"),
+            ReadEnum<PenLineCap>(el.GetProperty("dashCap"), "dashCap"),
             dashes,
-            el.GetProperty("dashOffset").GetDouble());
+            ReadFiniteDouble(el.GetProperty("dashOffset"), "dashOffset"),
+            transformMode)
+        {
+            ClipMiterAtLimit = el.TryGetProperty("clipMiterAtLimit", out JsonElement cm) && cm.GetBoolean(),
+            UseWpfJoinSemantics = el.TryGetProperty("useWpfJoinSemantics", out JsonElement wpf) && wpf.GetBoolean()
+        };
     }
 
     private static void WriteStops(Utf8JsonWriter writer, GradientStop[]? stops)
@@ -723,10 +775,14 @@ public static class MediaComputeGraphSerializer
 
     private static GradientStop[] ReadStops(JsonElement el)
     {
+        if (el.ValueKind != JsonValueKind.Array)
+        {
+            throw new InvalidDataException("'stops' must be an array.");
+        }
         var list = new List<GradientStop>();
         foreach (JsonElement item in el.EnumerateArray())
         {
-            list.Add(new GradientStop(ReadVec4(item.GetProperty("color")), item.GetProperty("offset").GetSingle()));
+            list.Add(new GradientStop(ReadVec4(item.GetProperty("color")), ReadFiniteSingle(item.GetProperty("offset"), "offset")));
         }
         return list.ToArray();
     }
@@ -743,7 +799,7 @@ public static class MediaComputeGraphSerializer
 
     private static RetimingCurve ReadRetimingCurve(JsonElement el)
     {
-        var mode = (RetimingCurveMode)el.GetProperty("mode").GetInt32();
+        var mode = ReadEnum<RetimingCurveMode>(el.GetProperty("mode"), "mode");
         var curve = new RetimingCurve(1d, mode)
         {
             SourceStartOffset = TimeSpan.FromTicks(el.GetProperty("sourceStartOffsetTicks").GetInt64())
@@ -769,12 +825,12 @@ public static class MediaComputeGraphSerializer
     private static void ReadFloatTrack(JsonElement owner, string name, KeyframeTrack<float> target)
     {
         if (!owner.TryGetProperty(name, out JsonElement el)) return;
-        target.DefaultValue = el.GetProperty("default").GetSingle();
+        target.DefaultValue = ReadFiniteSingle(el.GetProperty("default"), name);
         target.Clear();
         foreach (JsonElement k in el.GetProperty("keys").EnumerateArray())
         {
             ReadKeyframeEnvelope(k, out TimeSpan time, out KeyframeInterpolation interp, out Vector2 cp1, out Vector2 cp2);
-            target.SetKeyframe(time, k.GetProperty("v").GetSingle(), interp, cp1, cp2);
+            target.SetKeyframe(time, ReadFiniteSingle(k.GetProperty("v"), name), interp, cp1, cp2);
         }
     }
 
@@ -794,12 +850,12 @@ public static class MediaComputeGraphSerializer
     private static void ReadDoubleTrack(JsonElement owner, string name, KeyframeTrack<double> target)
     {
         if (!owner.TryGetProperty(name, out JsonElement el)) return;
-        target.DefaultValue = el.GetProperty("default").GetDouble();
+        target.DefaultValue = ReadFiniteDouble(el.GetProperty("default"), name);
         target.Clear();
         foreach (JsonElement k in el.GetProperty("keys").EnumerateArray())
         {
             ReadKeyframeEnvelope(k, out TimeSpan time, out KeyframeInterpolation interp, out Vector2 cp1, out Vector2 cp2);
-            target.SetKeyframe(time, k.GetProperty("v").GetDouble(), interp, cp1, cp2);
+            target.SetKeyframe(time, ReadFiniteDouble(k.GetProperty("v"), name), interp, cp1, cp2);
         }
     }
 
@@ -906,9 +962,37 @@ public static class MediaComputeGraphSerializer
         out Vector2 cp2)
     {
         time = TimeSpan.FromTicks(el.GetProperty("t").GetInt64());
-        interpolation = (KeyframeInterpolation)el.GetProperty("i").GetInt32();
+        interpolation = ReadEnum<KeyframeInterpolation>(el.GetProperty("i"), "i");
         cp1 = el.TryGetProperty("cp1", out JsonElement c1) ? ReadVec2(c1) : new Vector2(0.42f, 0f);
         cp2 = el.TryGetProperty("cp2", out JsonElement c2) ? ReadVec2(c2) : new Vector2(0.58f, 1f);
+    }
+
+    private static void WriteAffineTransform2D(Utf8JsonWriter writer, string name, Matrix4x4 m)
+    {
+        writer.WriteStartArray(name);
+        writer.WriteNumberValue(m.M11);
+        writer.WriteNumberValue(m.M12);
+        writer.WriteNumberValue(m.M21);
+        writer.WriteNumberValue(m.M22);
+        writer.WriteNumberValue(m.M41);
+        writer.WriteNumberValue(m.M42);
+        writer.WriteEndArray();
+    }
+
+    private static Matrix4x4 ReadAffineTransform2D(JsonElement el)
+    {
+        if (el.ValueKind != JsonValueKind.Array || el.GetArrayLength() != 6)
+        {
+            throw new InvalidDataException("Expected a 6-element affine transform array.");
+        }
+        Matrix4x4 m = Matrix4x4.Identity;
+        m.M11 = ReadFiniteSingle(el[0], "coordinateTransform[0]");
+        m.M12 = ReadFiniteSingle(el[1], "coordinateTransform[1]");
+        m.M21 = ReadFiniteSingle(el[2], "coordinateTransform[2]");
+        m.M22 = ReadFiniteSingle(el[3], "coordinateTransform[3]");
+        m.M41 = ReadFiniteSingle(el[4], "coordinateTransform[4]");
+        m.M42 = ReadFiniteSingle(el[5], "coordinateTransform[5]");
+        return m;
     }
 
     private static void WriteVec2(Utf8JsonWriter writer, string name, Vector2 v)
@@ -919,8 +1003,14 @@ public static class MediaComputeGraphSerializer
         writer.WriteEndArray();
     }
 
-    private static Vector2 ReadVec2(JsonElement el) =>
-        new(el[0].GetSingle(), el[1].GetSingle());
+    private static Vector2 ReadVec2(JsonElement el)
+    {
+        if (el.ValueKind != JsonValueKind.Array || el.GetArrayLength() != 2)
+        {
+            throw new InvalidDataException("Expected a 2-element numeric array.");
+        }
+        return new Vector2(ReadFiniteSingle(el[0], "vec2[0]"), ReadFiniteSingle(el[1], "vec2[1]"));
+    }
 
     private static void WriteVec3(Utf8JsonWriter writer, string name, Vector3 v)
     {
@@ -931,8 +1021,17 @@ public static class MediaComputeGraphSerializer
         writer.WriteEndArray();
     }
 
-    private static Vector3 ReadVec3(JsonElement el) =>
-        new(el[0].GetSingle(), el[1].GetSingle(), el[2].GetSingle());
+    private static Vector3 ReadVec3(JsonElement el)
+    {
+        if (el.ValueKind != JsonValueKind.Array || el.GetArrayLength() != 3)
+        {
+            throw new InvalidDataException("Expected a 3-element numeric array.");
+        }
+        return new Vector3(
+            ReadFiniteSingle(el[0], "vec3[0]"),
+            ReadFiniteSingle(el[1], "vec3[1]"),
+            ReadFiniteSingle(el[2], "vec3[2]"));
+    }
 
     private static void WriteVec4(Utf8JsonWriter writer, string name, Vector4 v)
     {
@@ -944,8 +1043,51 @@ public static class MediaComputeGraphSerializer
         writer.WriteEndArray();
     }
 
-    private static Vector4 ReadVec4(JsonElement el) =>
-        new(el[0].GetSingle(), el[1].GetSingle(), el[2].GetSingle(), el[3].GetSingle());
+    private static Vector4 ReadVec4(JsonElement el)
+    {
+        if (el.ValueKind != JsonValueKind.Array || el.GetArrayLength() != 4)
+        {
+            throw new InvalidDataException("Expected a 4-element numeric array.");
+        }
+        return new Vector4(
+            ReadFiniteSingle(el[0], "vec4[0]"),
+            ReadFiniteSingle(el[1], "vec4[1]"),
+            ReadFiniteSingle(el[2], "vec4[2]"),
+            ReadFiniteSingle(el[3], "vec4[3]"));
+    }
+
+    private static TEnum ReadEnum<TEnum>(JsonElement el, string name)
+        where TEnum : struct, Enum
+    {
+        if (el.ValueKind != JsonValueKind.Number || !el.TryGetInt32(out int raw))
+        {
+            throw new InvalidDataException($"Enum property '{name}' must be an integer.");
+        }
+        TEnum value = (TEnum)Enum.ToObject(typeof(TEnum), raw);
+        if (!Enum.IsDefined(value))
+        {
+            throw new InvalidDataException($"Undefined enum value {raw} for '{name}' ({typeof(TEnum).Name}).");
+        }
+        return value;
+    }
+
+    private static float ReadFiniteSingle(JsonElement el, string name)
+    {
+        if (el.ValueKind != JsonValueKind.Number || !el.TryGetSingle(out float value) || !float.IsFinite(value))
+        {
+            throw new InvalidDataException($"Property '{name}' must be a finite single-precision number.");
+        }
+        return value;
+    }
+
+    private static double ReadFiniteDouble(JsonElement el, string name)
+    {
+        if (el.ValueKind != JsonValueKind.Number || !el.TryGetDouble(out double value) || !double.IsFinite(value))
+        {
+            throw new InvalidDataException($"Property '{name}' must be a finite double-precision number.");
+        }
+        return value;
+    }
 
     private static string ReadRequiredString(JsonElement el, string name) =>
         el.GetProperty(name).GetString() ??

@@ -122,7 +122,11 @@ fn cs_composite(@builtin(global_invocation_id) id: vec3<u32>) {
     var outAlpha: f32;
     if (blendMode == 4u) {
         outAlpha = clamp(dst.a + srcAlpha, 0.0, 1.0);
-        outRgb = clamp(dst.rgb + fg.rgb * srcAlpha, vec3<f32>(0.0), vec3<f32>(1.0));
+        if (outAlpha > 1e-5) {
+            outRgb = (dst.rgb * dst.a + fg.rgb * srcAlpha) / outAlpha;
+        } else {
+            outRgb = vec3<f32>(0.0);
+        }
     } else {
         let blended = blend_rgb(dst.rgb, fg.rgb, blendMode);
         let composed = (1.0 - dst.a) * fg.rgb + dst.a * blended;

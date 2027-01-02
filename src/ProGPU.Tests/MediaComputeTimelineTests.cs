@@ -583,7 +583,8 @@ public sealed class MediaComputeTimelineTests
             var videoSrc = new MediaVideoSourceNode("v") { SolidArgbColor = 0xFF000000u };
             var audioSrc = new MediaAudioSourceNode("a0")
             {
-                RetimingCurve = new RetimingCurve(2.0d, RetimingCurveMode.SpeedRamp)
+                RetimingCurve = new RetimingCurve(2.0d, RetimingCurveMode.SpeedRamp),
+                PreservePitch = false
             };
             audioSrc.GainTrack.SetKeyframe(TimeSpan.Zero, 1.0f);
             audioSrc.BalanceTrack.DefaultValue = -1.0f; // Pan hard left
@@ -952,7 +953,7 @@ public sealed class MediaComputeTimelineTests
         Assert.False(new BrowserWebGpuMediaCompositionExportProvider().CanRender(request));
 
         // Verify mobile platform providers also contain fail-closed HasComputeGraph guards
-        string repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+        string repoRoot = FindRepositoryRoot();
         Assert.Contains("request.HasComputeGraph",
             File.ReadAllText(Path.Combine(repoRoot, "src", "ProGPU.Android.Media", "AndroidMediaCodecCompositionExportProvider.cs")));
         Assert.Contains("request.HasComputeGraph",
@@ -1388,6 +1389,558 @@ public sealed class MediaComputeTimelineTests
             _videoSink.Dispose();
             _audioSink?.Dispose();
         }
+    }
+
+    [Fact]
+    public void WindowsComputeEncoderSessionFactoryGatesCapabilitiesFailClosed()
+    {
+        var graph = new MediaComputeGraph();
+        var src = new MediaVideoSourceNode("src") { SolidArgbColor = 0xFF112233u, Duration = TimeSpan.FromSeconds(2) };
+        var output = new MediaTimelineOutputNode("out") { Width = 128, Height = 72, Duration = TimeSpan.FromSeconds(2) };
+        graph.AddNode(src).AddNode(output).ConnectVideo("src", "out");
+        CompiledMediaComputeGraph compiled = graph.Compile();
+
+        var profile = new MediaCompositionEncodingProfile(
+            ContainerSubtype: "MPEG4",
+            VideoSubtype: "H264",
+            AudioSubtype: "AAC",
+            Width: 128,
+            Height: 72,
+            VideoBitrate: 1_000_000,
+            FrameRateNumerator: 30,
+            FrameRateDenominator: 1,
+            AudioBitrate: 128_000,
+            AudioSampleRate: 48_000,
+            AudioChannelCount: 2);
+
+        var clip = new MediaCompositionExportClip(
+            SourceUri: null,
+            OriginalDuration: TimeSpan.FromSeconds(2),
+            TrimTimeFromStart: TimeSpan.Zero,
+            TrimTimeFromEnd: TimeSpan.Zero,
+            Volume: 1d,
+            ArgbColor: 0xFF112233u,
+            UserData: new Dictionary<string, string>());
+
+        var request = new MediaCompositionExportRequest(
+            "/tmp/win-out.mp4",
+            [clip],
+            MediaCompositionTrimmingMode.Precise,
+            profile,
+            new Dictionary<string, string>())
+        {
+            ComputeGraphSnapshot = compiled
+        };
+
+        // Valid Windows + D3D12 Dawn + even H.264/MPEG4 + supported AAC
+        Assert.True(WindowsMediaProvider::ProGPU.Windows.Media.WindowsMediaFoundationComputeEncoderSessionFactory.CanCreateSessionCore(
+            request, compiled, isWindows: true, hasD3D12DawnContext: true));
+
+        // Fail-closed rejections: non-Windows, missing D3D12 Dawn, odd dimensions, unsupported AAC sample rate, missing compute graph
+        Assert.False(WindowsMediaProvider::ProGPU.Windows.Media.WindowsMediaFoundationComputeEncoderSessionFactory.CanCreateSessionCore(
+            request, compiled, isWindows: false, hasD3D12DawnContext: true));
+        Assert.False(WindowsMediaProvider::ProGPU.Windows.Media.WindowsMediaFoundationComputeEncoderSessionFactory.CanCreateSessionCore(
+            request, compiled, isWindows: true, hasD3D12DawnContext: false));
+        Assert.False(WindowsMediaProvider::ProGPU.Windows.Media.WindowsMediaFoundationComputeEncoderSessionFactory.CanCreateSessionCore(
+            request with { EncodingProfile = profile with { Width = 127 } }, compiled, isWindows: true, hasD3D12DawnContext: true));
+        Assert.False(WindowsMediaProvider::ProGPU.Windows.Media.WindowsMediaFoundationComputeEncoderSessionFactory.CanCreateSessionCore(
+            request with { EncodingProfile = profile with { AudioSampleRate = 22_050 } }, compiled, isWindows: true, hasD3D12DawnContext: true));
+        Assert.False(WindowsMediaProvider::ProGPU.Windows.Media.WindowsMediaFoundationComputeEncoderSessionFactory.CanCreateSessionCore(
+            request with { ComputeGraphSnapshot = null }, compiled, isWindows: true, hasD3D12DawnContext: true));
+
+        var factory = new WindowsMediaProvider::ProGPU.Windows.Media.WindowsMediaFoundationComputeEncoderSessionFactory();
+        MediaCompositionExportCapabilities caps = factory.DescribeCapabilities(request, compiled);
+        Assert.Equal(MediaCompositionExportVideoPath.NativeGpuSurface, caps.VideoPath);
+        Assert.Equal(MediaCompositionExportAudioPath.CpuBuffer, caps.AudioPath);
+        Assert.True(caps.EffectsBakedOnGpu);
+        Assert.True(caps.HardwareVideoEncoderRequested);
+        Assert.NotNull(factory.CreateExportProvider());
+    }
+
+    [Fact]
+    public void WsolaPitchPreservingAudioRetimingPreservesPitchAndNestedMixWorks()
+    {
+        lock (GpuTestGate)
+        {
+            WgpuContext context = HeadlessWindow.Shared.Context;
+            using var engine = new MediaComputeTimelineEngine(context);
+            const int sampleRate = 48_000;
+            const double toneHz = 440d;
+            const int sourceFrames = sampleRate * 2;
+            var format = new MediaAudioFormat(sampleRate, 2);
+            float[] sine = new float[sourceFrames * 2];
+            for (int i = 0; i < sourceFrames; i++)
+            {
+                float s = MathF.Sin((float)(2d * Math.PI * toneHz * i / sampleRate)) * 0.8f;
+                sine[i * 2] = s;
+                sine[i * 2 + 1] = s;
+            }
+
+            static float[] RenderRetimedAudio(
+                MediaComputeTimelineEngine eng,
+                float[] pcm,
+                MediaAudioFormat fmt,
+                double speed,
+                bool preservePitch,
+                int totalFrames)
+            {
+                var g = new MediaComputeGraph();
+                var v = new MediaVideoSourceNode("v") { SolidArgbColor = 0xFF000000u, Duration = TimeSpan.FromSeconds(2) };
+                var a = new MediaAudioSourceNode("a")
+                {
+                    SourceKey = "tone",
+                    RetimingCurve = new RetimingCurve(speed),
+                    PreservePitch = preservePitch
+                };
+                var mix = new MediaAudioMixNode("mix") { TotalDuration = TimeSpan.FromSeconds(2) };
+                var o = new MediaTimelineOutputNode("o") { Width = 16, Height = 16, Duration = TimeSpan.FromSeconds(2) };
+                g.AddNode(v).AddNode(a).AddNode(mix).AddNode(o)
+                 .ConnectVideo("v", "o")
+                 .ConnectAudio("a", "mix", "input0")
+                 .ConnectAudio("mix", "o");
+                CompiledMediaComputeGraph compiled = g.Compile();
+                var resolver = new MemoryComputeAudioSourceResolver().RegisterAudio("tone", pcm, fmt);
+                eng.InvalidateCaches();
+
+                float[] output = new float[totalFrames * fmt.ChannelCount];
+                const int block = 1024;
+                for (int offset = 0; offset < totalFrames; offset += block)
+                {
+                    int n = Math.Min(block, totalFrames - offset);
+                    TimeSpan pts = TimeSpan.FromSeconds((double)offset / fmt.SampleRate);
+                    eng.RenderAudioBlock(compiled, pts, output.AsSpan(offset * 2, n * 2), fmt, resolver);
+                }
+                return output;
+            }
+
+            static double EstimateMonoFrequencyHz(float[] stereo, int sampleRateHz)
+            {
+                int frames = stereo.Length / 2;
+                int start = frames / 6;
+                int end = frames - frames / 6;
+                int crossings = 0;
+                for (int i = start + 1; i < end; i++)
+                {
+                    float prev = stereo[(i - 1) * 2];
+                    float curr = stereo[i * 2];
+                    if (prev <= 0f && curr > 0f)
+                    {
+                        crossings++;
+                    }
+                }
+                double durationSec = (end - start) / (double)sampleRateHz;
+                return crossings / durationSec;
+            }
+
+            static double ComputeRms(float[] stereo)
+            {
+                double sumSq = 0d;
+                int frames = stereo.Length / 2;
+                for (int i = 0; i < frames; i++)
+                {
+                    double s = stereo[i * 2];
+                    Assert.True(double.IsFinite(s));
+                    sumSq += s * s;
+                }
+                return Math.Sqrt(sumSq / frames);
+            }
+
+            // 1. Varispeed (PreservePitch = false) shifts pitch proportionally to speed
+            float[] varispeed2x = RenderRetimedAudio(engine, sine, format, speed: 2.0, preservePitch: false, totalFrames: 24_000);
+            double freqVari2x = EstimateMonoFrequencyHz(varispeed2x, sampleRate);
+            Assert.InRange(freqVari2x, 860d, 900d);
+
+            // 2. WSOLA (PreservePitch = true) preserves ~440 Hz pitch at BOTH 0.5x slow-mo AND 2.0x speed-up
+            float[] wsolaHalf = RenderRetimedAudio(engine, sine, format, speed: 0.5, preservePitch: true, totalFrames: 24_000);
+            double freqWsolaHalf = EstimateMonoFrequencyHz(wsolaHalf, sampleRate);
+            Assert.InRange(freqWsolaHalf, 415d, 465d);
+            Assert.True(ComputeRms(wsolaHalf) > 0.45d, $"Expected strong RMS energy on 0.5x WSOLA, got {ComputeRms(wsolaHalf)}");
+
+            float[] wsolaDouble = RenderRetimedAudio(engine, sine, format, speed: 2.0, preservePitch: true, totalFrames: 24_000);
+            double freqWsolaDouble = EstimateMonoFrequencyHz(wsolaDouble, sampleRate);
+            Assert.InRange(freqWsolaDouble, 415d, 465d);
+            Assert.True(ComputeRms(wsolaDouble) > 0.45d, $"Expected strong RMS energy on 2.0x WSOLA, got {ComputeRms(wsolaDouble)}");
+
+            // 3. Nested MediaAudioMixNode (submix -> master) sums cleanly without scratch buffer clobbering
+            float[] dcA = Enumerable.Repeat(0.25f, 512 * 2).ToArray();
+            float[] dcB = Enumerable.Repeat(0.35f, 512 * 2).ToArray();
+            var nestedGraph = new MediaComputeGraph();
+            var nv = new MediaVideoSourceNode("nv") { SolidArgbColor = 0xFF000000u, Duration = TimeSpan.FromSeconds(1) };
+            var na = new MediaAudioSourceNode("na") { SourceKey = "dcA" };
+            var nb = new MediaAudioSourceNode("nb") { SourceKey = "dcB" };
+            var subMix = new MediaAudioMixNode("sub");
+            var masterMix = new MediaAudioMixNode("master");
+            var no = new MediaTimelineOutputNode("no") { Width = 16, Height = 16, Duration = TimeSpan.FromSeconds(1) };
+            nestedGraph.AddNode(nv).AddNode(na).AddNode(nb).AddNode(subMix).AddNode(masterMix).AddNode(no)
+                .ConnectVideo("nv", "no")
+                .ConnectAudio("na", "sub", "input0")
+                .ConnectAudio("sub", "master", "input0")
+                .ConnectAudio("nb", "master", "input1")
+                .ConnectAudio("master", "no");
+            var nestedResolver = new MemoryComputeAudioSourceResolver()
+                .RegisterAudio("dcA", dcA, format)
+                .RegisterAudio("dcB", dcB, format);
+            float[] nestedOut = new float[256 * 2];
+            Assert.True(engine.RenderAudioBlock(nestedGraph.Compile(), TimeSpan.Zero, nestedOut, format, nestedResolver));
+            Assert.InRange(nestedOut[100], 0.58f, 0.62f);
+        }
+    }
+
+    [Fact]
+    public void OpticalFlowCacheInvalidatesAcrossConsecutiveFramePairsAndSupportsUpstreamVectorOverlay()
+    {
+        lock (GpuTestGate)
+        {
+            WgpuContext context = HeadlessWindow.Shared.Context;
+            using var engine = new MediaComputeTimelineEngine(context);
+            using var output = new GpuTexture(
+                context, 64, 32, TextureFormat.Rgba8Unorm,
+                TextureUsage.StorageBinding | TextureUsage.TextureBinding | TextureUsage.CopySrc,
+                "FlowInvalidation Out");
+            using var readback = new GpuTextureReadbackBuffer(context);
+
+            using GpuTexture f0 = CreateRgbaTexture(context, 64, 32, RenderMovingTexturedSquare(64, 32, 12, 8, 12), "F0");
+            using GpuTexture f1 = CreateRgbaTexture(context, 64, 32, RenderMovingTexturedSquare(64, 32, 24, 8, 12), "F1");
+            using GpuTexture f2 = CreateRgbaTexture(context, 64, 32, RenderMovingTexturedSquare(64, 32, 12, 8, 12), "F2");
+
+            var graph = new MediaComputeGraph();
+            var src = new MediaVideoSourceNode("src")
+            {
+                SourceKey = "seq",
+                Duration = TimeSpan.FromSeconds(1),
+                SourceFrameRateNumerator = 10,
+                SourceFrameRateDenominator = 1
+            };
+            var retime = new MediaOpticalFlowRetimeNode("retime", new RetimingCurve(1.0))
+            {
+                Mode = OpticalFlowRetimeMode.OpticalFlowBidirectional,
+                Quality = OpticalFlowQualitySettings.Balanced
+            };
+            var outNode = new MediaTimelineOutputNode("out")
+            {
+                Width = 64,
+                Height = 32,
+                FrameRateNumerator = 20,
+                FrameRateDenominator = 1,
+                Duration = TimeSpan.FromSeconds(1)
+            };
+            graph.AddNode(src).AddNode(retime).AddNode(outNode)
+                 .ConnectVideo("src", "retime")
+                 .ConnectVideo("retime", "out");
+            CompiledMediaComputeGraph compiled = graph.Compile();
+            var resolver = new MemoryComputeVideoSourceResolver().RegisterFrames("seq", [f0, f1, f2]);
+
+            // Pair (0, 1): two fractional samples -> 1 estimation + 1 cache hit
+            MediaComputeFrameMetrics m01a = engine.RenderFrame(compiled, TimeSpan.FromMilliseconds(25), output, resolver);
+            MediaComputeFrameMetrics m01b = engine.RenderFrame(compiled, TimeSpan.FromMilliseconds(75), output, resolver);
+            Assert.Equal(1, m01a.OpticalFlowEstimations);
+            Assert.Equal(0, m01b.OpticalFlowEstimations);
+            Assert.Equal(1, m01b.OpticalFlowCacheHits);
+            Assert.NotNull(engine.LastOpticalFlowTexture);
+
+            // Pair (1, 2): MUST re-estimate (NOT hit stale cache from pair (0,1)) because scratch pixels changed
+            MediaComputeFrameMetrics m12 = engine.RenderFrame(compiled, TimeSpan.FromMilliseconds(150), output, resolver);
+            Assert.Equal(1, m12.OpticalFlowEstimations);
+            Assert.Equal(0, m12.OpticalFlowCacheHits);
+
+            // Verify upstream MediaVectorOverlayNode before MediaOpticalFlowRetimeNode renders non-black
+            var vecUpstreamGraph = new MediaComputeGraph();
+            var vSrc = new MediaVideoSourceNode("vsrc")
+            {
+                SolidArgbColor = 0xFF101010u,
+                Duration = TimeSpan.FromSeconds(2),
+                SourceFrameRateNumerator = 10,
+                SourceFrameRateDenominator = 1
+            };
+            var vecNode = new MediaVectorOverlayNode("vec");
+            var rectEl = new KeyframedVectorOverlayElement(
+                "moving-rect",
+                PathGeometry.Parse("M 0 0 L 16 0 L 16 16 L 0 16 Z"),
+                new SolidColorBrush(new Vector4(0f, 1f, 0f, 1f)));
+            rectEl.PositionTrack.SetKeyframe(TimeSpan.Zero, new Vector2(8f, 8f));
+            rectEl.PositionTrack.SetKeyframe(TimeSpan.FromMilliseconds(500), new Vector2(40f, 8f));
+            vecNode.Elements.Add(rectEl);
+            var vecRetime = new MediaOpticalFlowRetimeNode("vretime", new RetimingCurve(0.5))
+            {
+                Mode = OpticalFlowRetimeMode.OpticalFlowBidirectional
+            };
+            var vecOut = new MediaTimelineOutputNode("vout") { Width = 64, Height = 32, Duration = TimeSpan.FromSeconds(2) };
+            vecUpstreamGraph.AddNode(vSrc).AddNode(vecNode).AddNode(vecRetime).AddNode(vecOut)
+                .ConnectVideo("vsrc", "vec")
+                .ConnectVideo("vec", "vretime")
+                .ConnectVideo("vretime", "vout");
+
+            engine.RenderFrame(vecUpstreamGraph.Compile(), TimeSpan.FromMilliseconds(150), output);
+            byte[] pixels = new byte[64 * 32 * 4];
+            output.ReadPixels(pixels, readback);
+            int brightGreenPixels = 0;
+            for (int i = 0; i < pixels.Length; i += 4)
+            {
+                if (pixels[i + 1] > 180 && pixels[i] < 60)
+                {
+                    brightGreenPixels++;
+                }
+            }
+            Assert.True(brightGreenPixels >= 100, $"Expected upstream vector overlay through optical-flow retime to preserve green box, found {brightGreenPixels} green pixels.");
+        }
+    }
+
+    [Fact]
+    public void GpuFocalRadialGradientCoordinateTransformAndStraightAlphaPlusBlendWork()
+    {
+        lock (GpuTestGate)
+        {
+            WgpuContext context = HeadlessWindow.Shared.Context;
+            using var engine = new MediaComputeTimelineEngine(context);
+            using var output = new GpuTexture(
+                context, 64, 64, TextureFormat.Rgba8Unorm,
+                TextureUsage.StorageBinding | TextureUsage.TextureBinding | TextureUsage.CopySrc,
+                "FocalGrad Out");
+            using var readback = new GpuTextureReadbackBuffer(context);
+
+            // 1. Focal RadialGradientBrush: center=(32,32), radius=30, focal origin shifted right to (50,32)
+            var focalBrush = new RadialGradientBrush(
+                center: new Vector2(32f, 32f),
+                gradientOrigin: new Vector2(50f, 32f),
+                radiusX: 30f,
+                radiusY: 30f,
+                stops:
+                [
+                    new GradientStop(new Vector4(1f, 1f, 1f, 1f), 0f),
+                    new GradientStop(new Vector4(0f, 0f, 0f, 1f), 1f)
+                ]);
+            var focalGraph = new MediaComputeGraph();
+            var bg = new MediaVideoSourceNode("bg") { SolidArgbColor = 0xFF000000u, Duration = TimeSpan.FromSeconds(1) };
+            var vec = new MediaVectorOverlayNode("vec");
+            vec.Elements.Add(new KeyframedVectorOverlayElement(
+                "disc",
+                PathGeometry.Parse("M 0 0 L 64 0 L 64 64 L 0 64 Z"),
+                focalBrush));
+            var outNode = new MediaTimelineOutputNode("out") { Width = 64, Height = 64, Duration = TimeSpan.FromSeconds(1) };
+            focalGraph.AddNode(bg).AddNode(vec).AddNode(outNode).ConnectVideo("bg", "vec").ConnectVideo("vec", "out");
+
+            engine.RenderFrame(focalGraph.Compile(), TimeSpan.Zero, output);
+            byte[] focalPixels = new byte[64 * 64 * 4];
+            output.ReadPixels(focalPixels, readback);
+            (byte rFocal, _, _, _) = SamplePixel(focalPixels, 64, 50, 32);
+            (byte rOpposite, _, _, _) = SamplePixel(focalPixels, 64, 14, 32);
+            Assert.True(rFocal > 230, $"Expected bright peak at focal origin (50,32), got {rFocal}");
+            Assert.True(rFocal > rOpposite + 80, $"Expected focal origin ({rFocal}) much brighter than symmetric opposite point ({rOpposite})");
+
+            // 2. LinearGradientBrush with CoordinateTransform shifting local X by -32 so red starts at x=32
+            var shiftedLinear = new LinearGradientBrush(
+                startPoint: new Vector2(0f, 0f),
+                endPoint: new Vector2(32f, 0f),
+                stops:
+                [
+                    new GradientStop(new Vector4(1f, 0f, 0f, 1f), 0f),
+                    new GradientStop(new Vector4(0f, 0f, 1f, 1f), 1f)
+                ])
+            {
+                CoordinateTransform = Matrix4x4.CreateTranslation(-32f, 0f, 0f)
+            };
+            vec.Elements.Clear();
+            vec.Elements.Add(new KeyframedVectorOverlayElement(
+                "grad-rect",
+                PathGeometry.Parse("M 0 0 L 64 0 L 64 64 L 0 64 Z"),
+                shiftedLinear));
+            engine.RenderFrame(focalGraph.Compile(), TimeSpan.Zero, output);
+            byte[] linPixels = new byte[64 * 64 * 4];
+            output.ReadPixels(linPixels, readback);
+            (byte lrMid, _, byte lbMid, _) = SamplePixel(linPixels, 64, 32, 32);
+            (byte lrRight, _, byte lbRight, _) = SamplePixel(linPixels, 64, 62, 32);
+            Assert.True(lrMid > 230 && lbMid < 25, $"Expected red at x=32 due to CoordinateTransform, got R={lrMid}, B={lbMid}");
+            Assert.True(lbRight > 220 && lrRight < 35, $"Expected blue at x=62 due to CoordinateTransform, got R={lrRight}, B={lbRight}");
+
+            // 3. Straight-alpha Add (Plus) blend over transparent destination preserves full red RGB=255 at alpha=128
+            var plusGraph = new MediaComputeGraph();
+            var clearBg = new MediaVideoSourceNode("clear") { SolidArgbColor = 0x00000000u, Duration = TimeSpan.FromSeconds(1) };
+            var redFg = new MediaVideoSourceNode("fg") { SolidArgbColor = 0x80FF0000u, Duration = TimeSpan.FromSeconds(1) };
+            var comp = new MediaCompositeNode("comp") { BlendMode = MediaComputeBlendMode.Add };
+            var outPlus = new MediaTimelineOutputNode("out") { Width = 64, Height = 64, Duration = TimeSpan.FromSeconds(1) };
+            plusGraph.AddNode(clearBg).AddNode(redFg).AddNode(comp).AddNode(outPlus)
+                .Connect("clear", "video", "comp", "background")
+                .Connect("fg", "video", "comp", "foreground")
+                .ConnectVideo("comp", "out");
+            engine.RenderFrame(plusGraph.Compile(), TimeSpan.Zero, output);
+            byte[] plusPixels = new byte[64 * 64 * 4];
+            output.ReadPixels(plusPixels, readback);
+            (byte pr, byte pg, byte pb, byte pa) = SamplePixel(plusPixels, 64, 32, 32);
+            Assert.InRange(pr, 245, 255);
+            Assert.InRange(pg, 0, 5);
+            Assert.InRange(pb, 0, 5);
+            Assert.InRange(pa, 120, 136);
+        }
+    }
+
+    [Fact]
+    public void MultiClipFromCompositionLowersEffectsOverlaysAndAudioWindowsAccurately()
+    {
+        lock (GpuTestGate)
+        {
+            WgpuContext context = HeadlessWindow.Shared.Context;
+            using var engine = new MediaComputeTimelineEngine(context);
+            using var output = new GpuTexture(
+                context, 64, 64, TextureFormat.Rgba8Unorm,
+                TextureUsage.StorageBinding | TextureUsage.TextureBinding | TextureUsage.CopySrc,
+                "MultiClip Out");
+            using var readback = new GpuTextureReadbackBuffer(context);
+
+            var registry = new MediaEffectRegistry();
+            using var rLut = registry.Register(new MediaVideoLut3DEffectFactory());
+            using var rBlur = registry.Register(new MediaVideoGaussianBlurEffectFactory("ProGPU.Blur"));
+
+            var composition = new MediaComposition();
+            var clip0 = MediaClip.CreateFromColor(Windows.UI.Color.FromArgb(255, 220, 20, 20), TimeSpan.FromSeconds(1));
+            clip0.VideoEffectDefinitions.Add(new Windows.Media.Effects.VideoEffectDefinition("ProGPU.Blur"));
+
+            var clip1 = MediaClip.CreateFromColor(Windows.UI.Color.FromArgb(255, 0, 0, 255), TimeSpan.FromSeconds(1));
+            var lutProps = new Windows.Foundation.Collections.PropertySet
+            {
+                [MediaVideoLut3DEffectFactory.PresetPropertyName] = "invert"
+            };
+            clip1.VideoEffectDefinitions.Add(new Windows.Media.Effects.VideoEffectDefinition("ProGPU.Media.Editing.Lut3D", lutProps));
+            composition.Clips.Add(clip0);
+            composition.Clips.Add(clip1);
+
+            var overlayLayer = new MediaOverlayLayer();
+            var overlayClip = MediaClip.CreateFromColor(Windows.UI.Color.FromArgb(255, 0, 240, 0), TimeSpan.FromSeconds(1));
+            overlayLayer.Overlays.Add(new MediaOverlay(overlayClip)
+            {
+                Delay = TimeSpan.FromMilliseconds(500),
+                Position = new Windows.Foundation.Rect(0, 0, 64, 64),
+                Opacity = 1.0
+            });
+            composition.OverlayLayers.Add(overlayLayer);
+
+            MediaComputeGraph graph = MediaComputeGraphBuilder.FromComposition(composition, 64, 64, registry);
+            CompiledMediaComputeGraph compiled = graph.Compile();
+            Assert.True(compiled.HasLutGradingNodes);
+
+            byte[] pixels = new byte[64 * 64 * 4];
+
+            // t = 0.25s: clip0 (red), overlay NOT yet active (transparent out-of-range)
+            engine.RenderFrame(compiled, TimeSpan.FromMilliseconds(250), output);
+            output.ReadPixels(pixels, readback);
+            (byte r0, byte g0, byte b0, _) = SamplePixel(pixels, 64, 32, 32);
+            Assert.True(r0 > 200 && g0 < 40 && b0 < 40, $"Expected red clip0 at 0.25s, got ({r0},{g0},{b0})");
+
+            // t = 0.75s: green overlay active on top of clip0
+            engine.RenderFrame(compiled, TimeSpan.FromMilliseconds(750), output);
+            output.ReadPixels(pixels, readback);
+            (byte r1, byte g1, byte b1, _) = SamplePixel(pixels, 64, 32, 32);
+            Assert.True(g1 > 220 && r1 < 20 && b1 < 20, $"Expected green overlay at 0.75s, got ({r1},{g1},{b1})");
+
+            // t = 1.75s: clip1 (blue inverted by LUT -> yellow), overlay has ended (transparent)
+            engine.RenderFrame(compiled, TimeSpan.FromMilliseconds(1750), output);
+            output.ReadPixels(pixels, readback);
+            (byte r2, byte g2, byte b2, _) = SamplePixel(pixels, 64, 32, 32);
+            Assert.True(r2 > 220 && g2 > 220 && b2 < 25, $"Expected yellow inverted clip1 at 1.75s, got ({r2},{g2},{b2})");
+        }
+    }
+
+    [Fact]
+    public void LutCachePromotesHitsForTrueLruAndSerializerValidatesMalformedInputs()
+    {
+        var g = new MediaComputeGraph();
+        var src = new MediaVideoSourceNode("src")
+        {
+            SolidArgbColor = 0xFF445566u,
+            OutOfRangeBehavior = MediaVideoOutOfRangeBehavior.Transparent,
+            Duration = TimeSpan.FromSeconds(2)
+        };
+        var grad = new LinearGradientBrush(
+            new Vector2(0f, 0f),
+            new Vector2(10f, 0f),
+            [new GradientStop(new Vector4(1f, 0f, 0f, 1f), 0f), new GradientStop(new Vector4(0f, 0f, 1f, 1f), 1f)])
+        {
+            CoordinateTransform = Matrix4x4.CreateTranslation(5f, -3f, 0f)
+        };
+        var pen = new Pen(grad, 3f, PenLineJoin.Miter, 4f, PenLineCap.Round, PenLineCap.Square, PenLineCap.Flat, [2.0, 1.0], 0.5, PenStrokeTransformMode.Fixed)
+        {
+            ClipMiterAtLimit = true,
+            UseWpfJoinSemantics = true
+        };
+        var vec = new MediaVectorOverlayNode("vec");
+        vec.Elements.Add(new KeyframedVectorOverlayElement("el", PathGeometry.Parse("M 0 0 L 10 10 Z"), grad, pen));
+        var o = new MediaTimelineOutputNode("out") { Width = 64, Height = 64, Duration = TimeSpan.FromSeconds(2) };
+        g.AddNode(src).AddNode(vec).AddNode(o).ConnectVideo("src", "vec").ConnectVideo("vec", "out");
+
+        string json = MediaComputeGraphSerializer.Serialize(g);
+        MediaComputeGraph roundTripped = MediaComputeGraphSerializer.Deserialize(json);
+        Assert.Equal(MediaVideoOutOfRangeBehavior.Transparent, roundTripped.GetNode<MediaVideoSourceNode>("src").OutOfRangeBehavior);
+        var rtEl = roundTripped.GetNode<MediaVectorOverlayNode>("vec").Elements[0];
+        var rtGrad = Assert.IsType<LinearGradientBrush>(rtEl.FillBrush);
+        Assert.Equal(5f, rtGrad.CoordinateTransform.M41, 4);
+        Assert.Equal(-3f, rtGrad.CoordinateTransform.M42, 4);
+        Assert.NotNull(rtEl.StrokePen);
+        Assert.True(rtEl.StrokePen!.ClipMiterAtLimit);
+        Assert.True(rtEl.StrokePen.UseWpfJoinSemantics);
+        Assert.Equal(PenStrokeTransformMode.Fixed, rtEl.StrokePen.StrokeTransformMode);
+
+        // Malformed enum value must throw InvalidDataException
+        string badEnumJson = json.Replace("\"outOfRangeBehavior\":1", "\"outOfRangeBehavior\":99");
+        Assert.Throws<InvalidDataException>(() => MediaComputeGraphSerializer.Deserialize(badEnumJson));
+
+        lock (GpuTestGate)
+        {
+            WgpuContext context = HeadlessWindow.Shared.Context;
+            using var lutExec = new MediaLutGradeGpuExecutor(context);
+            using var srcTex = CreateRgbaTexture(context, 16, 16, FillSolidRgba(16, 16, 128, 128, 128, 255), "LruSrc");
+            using var dstTex = new GpuTexture(
+                context, 16, 16, TextureFormat.Rgba8Unorm,
+                TextureUsage.StorageBinding | TextureUsage.TextureBinding | TextureUsage.CopySrc,
+                "LruDst");
+
+            var luts = new ColorLut3D[17];
+            for (int i = 0; i < luts.Length; i++)
+            {
+                var table = new Vector3[8];
+                float bias = i * 0.02f;
+                int k = 0;
+                for (int b = 0; b < 2; b++)
+                {
+                    for (int gIdx = 0; gIdx < 2; gIdx++)
+                    {
+                        for (int r = 0; r < 2; r++)
+                        {
+                            table[k++] = new Vector3(Math.Clamp(r + bias, 0f, 1f), gIdx, b);
+                        }
+                    }
+                }
+                luts[i] = new ColorLut3D(2, table, title: $"Lut{i}");
+            }
+            for (int i = 0; i < 16; i++)
+            {
+                lutExec.ExecuteLut(srcTex, dstTex, luts[i]);
+            }
+            Assert.Equal(16, lutExec.CachedLutCount);
+
+            // Re-access LUT #0 so it becomes MRU; LUT #1 becomes LRU
+            lutExec.ExecuteLut(srcTex, dstTex, luts[0]);
+            lutExec.ExecuteLut(srcTex, dstTex, luts[16]);
+
+            Assert.Equal(16, lutExec.CachedLutCount);
+            Assert.True(lutExec.ContainsCachedLut(luts[0].ContentHash), "MRU-promoted LUT #0 should NOT have been evicted.");
+            Assert.False(lutExec.ContainsCachedLut(luts[1].ContentHash), "Oldest untouched LUT #1 should have been evicted.");
+            Assert.True(lutExec.ContainsCachedLut(luts[16].ContentHash));
+        }
+    }
+
+    private static string FindRepositoryRoot()
+    {
+        DirectoryInfo? dir = new(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "Directory.Build.props")) &&
+                Directory.Exists(Path.Combine(dir.FullName, "src", "ProGPU.Backend")))
+            {
+                return dir.FullName;
+            }
+            dir = dir.Parent;
+        }
+        throw new DirectoryNotFoundException(
+            $"Unable to locate repository root above '{AppContext.BaseDirectory}'.");
     }
 
     private sealed class MockGpuEncoderFrameSink : IMediaGpuEncoderFrameSink

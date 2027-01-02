@@ -45,7 +45,7 @@ public sealed unsafe class MediaLutGradeGpuExecutor : IDisposable
     private readonly ComputePipeline* _pipeline;
     private readonly GpuBuffer _uniformBuffer;
     private readonly GpuTexture _fallbackIdentityLut;
-    private readonly Dictionary<ulong, GpuTexture> _lutCache = new();
+    private readonly Dictionary<ulong, (GpuTexture Texture, LinkedListNode<ulong> Node)> _lutCache = new();
     private readonly LinkedList<ulong> _lutLru = new();
     private bool _disposed;
 
@@ -236,26 +236,36 @@ public sealed unsafe class MediaLutGradeGpuExecutor : IDisposable
 
     private GpuTexture GetOrUploadLutTexture(ColorLut3D lut)
     {
-        if (_lutCache.TryGetValue(lut.ContentHash, out GpuTexture? cached) &&
-            !cached.IsDisposed &&
-            cached.Width == (uint)lut.Size)
+        if (_lutCache.TryGetValue(lut.ContentHash, out var cached))
         {
-            return cached;
+            if (!cached.Texture.IsDisposed && cached.Texture.Width == (uint)lut.Size)
+            {
+                if (!ReferenceEquals(cached.Node, _lutLru.Last))
+                {
+                    _lutLru.Remove(cached.Node);
+                    _lutLru.AddLast(cached.Node);
+                }
+                return cached.Texture;
+            }
+
+            _lutLru.Remove(cached.Node);
+            _lutCache.Remove(lut.ContentHash);
+            cached.Texture.Dispose();
         }
 
         while (_lutCache.Count >= MaxCachedLuts && _lutLru.First is { } oldest)
         {
             ulong evictHash = oldest.Value;
             _lutLru.RemoveFirst();
-            if (_lutCache.Remove(evictHash, out GpuTexture? evicted))
+            if (_lutCache.Remove(evictHash, out var evicted))
             {
-                evicted.Dispose();
+                evicted.Texture.Dispose();
             }
         }
 
         GpuTexture uploaded = UploadLutTexture(lut);
-        _lutCache[lut.ContentHash] = uploaded;
-        _lutLru.AddLast(lut.ContentHash);
+        LinkedListNode<ulong> node = _lutLru.AddLast(lut.ContentHash);
+        _lutCache[lut.ContentHash] = (uploaded, node);
         return uploaded;
     }
 
@@ -386,6 +396,14 @@ public sealed unsafe class MediaLutGradeGpuExecutor : IDisposable
             &desc);
     }
 
+    internal bool ContainsCachedLut(ulong contentHash)
+    {
+        lock (_context.RenderLock)
+        {
+            return _lutCache.ContainsKey(contentHash);
+        }
+    }
+
     public void Dispose()
     {
         if (_disposed)
@@ -393,9 +411,9 @@ public sealed unsafe class MediaLutGradeGpuExecutor : IDisposable
             return;
         }
         _disposed = true;
-        foreach (GpuTexture lut in _lutCache.Values)
+        foreach ((GpuTexture texture, _) in _lutCache.Values)
         {
-            lut.Dispose();
+            texture.Dispose();
         }
         _lutCache.Clear();
         _lutLru.Clear();

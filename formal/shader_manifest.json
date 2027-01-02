@@ -1,7 +1,7 @@
 {
   "suite": "ProGpuLean",
-  "totalShaders": 143,
-  "fileShaders": 141,
+  "totalShaders": 152,
+  "fileShaders": 150,
   "inlineShaders": 2,
   "shaders": [
     {
@@ -1900,6 +1900,230 @@
       "maxWorkgroupInvocations": 0,
       "entryPoints": 1,
       "primaryLaw": "ProGpuLean.Src.ProGPUDirectX.Root.dx_native_binding_injective"
+    },
+    {
+      "path": "src/ProGPU.Media.Editing/Shaders/MediaCompositeBlend.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "blend_color",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ],
+        [
+          0,
+          4
+        ]
+      ],
+      "maxWorkgroupInvocations": 256,
+      "entryPoints": 3,
+      "primaryLaw": "ProGpuLean.Src.ProGPUMediaEditing.ShadersFiles.shaders_media_composite_blend_channel_clamp_bounds"
+    },
+    {
+      "path": "src/ProGPU.Media.Editing/Shaders/MediaLutGrade.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "blend_color",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ]
+      ],
+      "maxWorkgroupInvocations": 256,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Src.ProGPUMediaEditing.Shaders.media_compute_shaders_std140_and_workgroup_bounds"
+    },
+    {
+      "path": "src/ProGPU.Media.Editing/Shaders/MediaOpticalFlowDownsample.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "effects_filters",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ]
+      ],
+      "maxWorkgroupInvocations": 256,
+      "entryPoints": 2,
+      "primaryLaw": "ProGpuLean.Src.ProGPUMediaEditing.ShadersFiles.shaders_media_optical_flow_downsample_channel_clamp_bounds"
+    },
+    {
+      "path": "src/ProGPU.Media.Editing/Shaders/MediaOpticalFlowEstimate.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "effects_filters",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ],
+        [
+          0,
+          4
+        ]
+      ],
+      "maxWorkgroupInvocations": 64,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Src.ProGPUMediaEditing.Shaders.media_optical_flow_search_and_smooth_bounds"
+    },
+    {
+      "path": "src/ProGPU.Media.Editing/Shaders/MediaOpticalFlowSmooth.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "effects_filters",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ],
+        [
+          0,
+          4
+        ]
+      ],
+      "maxWorkgroupInvocations": 256,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Src.ProGPUMediaEditing.ShadersFiles.shaders_media_optical_flow_smooth_channel_clamp_bounds"
+    },
+    {
+      "path": "src/ProGPU.Media.Editing/Shaders/MediaOpticalFlowWarp.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "effects_filters",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ],
+        [
+          0,
+          4
+        ]
+      ],
+      "maxWorkgroupInvocations": 256,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Src.ProGPUMediaEditing.ShadersFiles.shaders_media_optical_flow_warp_channel_clamp_bounds"
+    },
+    {
+      "path": "src/ProGPU.Media.Editing/Shaders/MediaSeparableBlur.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "effects_filters",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ]
+      ],
+      "maxWorkgroupInvocations": 256,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Src.ProGPUMediaEditing.Shaders.media_separable_blur_tap_count_bounded"
+    },
+    {
+      "path": "src/ProGPU.Media.Editing/Shaders/MediaVectorOverlayComposite.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "vector_path",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ],
+        [
+          0,
+          4
+        ]
+      ],
+      "maxWorkgroupInvocations": 256,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Src.ProGPUMediaEditing.ShadersFiles.shaders_media_vector_overlay_composite_channel_clamp_bounds"
     },
     {
       "path": "src/ProGPU.Native/Shaders/HitTestReadback.wgsl",

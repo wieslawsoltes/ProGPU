@@ -175,11 +175,18 @@ public sealed unsafe class MediaComputeTimelineEngine : IDisposable
     private uint _poolWidth;
     private uint _poolHeight;
     private GpuTexture[] _videoSlotPool = [];
+    private readonly List<GpuTexture> _upstreamScratchPool = [];
     private GpuTexture? _retimeScratchA;
     private GpuTexture? _retimeScratchB;
     private (string NodeId, long FrameIndex)? _retimeCacheKeyA;
     private (string NodeId, long FrameIndex)? _retimeCacheKeyB;
-    private float[] _audioMixScratch = [];
+    private ulong _retimeWriteSequence;
+    private ulong _retimeTokenA;
+    private ulong _retimeTokenB;
+    private GpuTexture? _lastOpticalFlowTexture;
+    private readonly List<float[]> _audioMixScratchPool = [];
+    private readonly Dictionary<string, (long LastGrain, double LastAnchor, int Hop, double SrcRate)> _wsolaState =
+        new(StringComparer.Ordinal);
     private bool _disposed;
 
     public MediaComputeTimelineEngine(
@@ -211,6 +218,13 @@ public sealed unsafe class MediaComputeTimelineEngine : IDisposable
     public MediaOpticalFlowGpuExecutor OpticalFlowExecutor => _opticalFlowExecutor;
 
     public MediaVectorOverlayGpuRenderer VectorOverlayRenderer => _vectorRenderer;
+
+    /// <summary>
+    /// Gets the most recently computed GPU bidirectional optical-flow field texture
+    /// (RGBA16F: .xy = forward, .zw = backward), or null if no optical-flow estimation
+    /// ran during the last <see cref="RenderFrame"/> call.
+    /// </summary>
+    public GpuTexture? LastOpticalFlowTexture => _lastOpticalFlowTexture;
 
     /// <summary>
     /// Evaluates the complete video compute DAG at <paramref name="timelinePosition"/>
@@ -249,6 +263,7 @@ public sealed unsafe class MediaComputeTimelineEngine : IDisposable
         int flowEstBefore = _opticalFlowExecutor.FlowEstimationCount;
         int flowHitBefore = _opticalFlowExecutor.FlowCacheHitCount;
 
+        _lastOpticalFlowTexture = null;
         GpuTexture?[] stepOutputs = new GpuTexture?[graph.Steps.Count];
         GpuTexture?[] stepFlowOutputs = new GpuTexture?[graph.Steps.Count];
 
@@ -287,7 +302,8 @@ public sealed unsafe class MediaComputeTimelineEngine : IDisposable
                             upstreamStep,
                             timelinePosition,
                             slot,
-                            sourceResolver);
+                            sourceResolver,
+                            scratchDepth: 0);
                         if (!ReferenceEquals(direct, slot))
                         {
                             _compositeExecutor.Copy(direct, slot);
@@ -314,7 +330,8 @@ public sealed unsafe class MediaComputeTimelineEngine : IDisposable
                             timeA,
                             sample.FrameIndexA,
                             slotIndex: 0,
-                            sourceResolver);
+                            sourceResolver,
+                            out _);
                         _compositeExecutor.Copy(frameA, slot);
                         stepOutputs[index] = slot;
                     }
@@ -326,7 +343,8 @@ public sealed unsafe class MediaComputeTimelineEngine : IDisposable
                             timeB,
                             sample.FrameIndexB,
                             slotIndex: 1,
-                            sourceResolver);
+                            sourceResolver,
+                            out _);
                         _compositeExecutor.Copy(frameB, slot);
                         stepOutputs[index] = slot;
                     }
@@ -338,14 +356,16 @@ public sealed unsafe class MediaComputeTimelineEngine : IDisposable
                             timeA,
                             sample.FrameIndexA,
                             slotIndex: 0,
-                            sourceResolver);
+                            sourceResolver,
+                            out ulong tokenA);
                         GpuTexture frameB = ResolveBracketingFrame(
                             graph,
                             upstreamStep,
                             timeB,
                             sample.FrameIndexB,
                             slotIndex: 1,
-                            sourceResolver);
+                            sourceResolver,
+                            out ulong tokenB);
 
                         GpuTexture? flowField = _opticalFlowExecutor.SynthesizeFrame(
                             frameA,
@@ -353,9 +373,15 @@ public sealed unsafe class MediaComputeTimelineEngine : IDisposable
                             slot,
                             sample.BlendAlpha,
                             retimeNode.Mode,
-                            retimeNode.Quality);
+                            retimeNode.Quality,
+                            prevContentToken: tokenA,
+                            nextContentToken: tokenB);
                         stepOutputs[index] = slot;
                         stepFlowOutputs[index] = flowField;
+                        if (flowField is not null)
+                        {
+                            _lastOpticalFlowTexture = flowField;
+                        }
                         flowWarps++;
                     }
                     break;
@@ -561,7 +587,8 @@ public sealed unsafe class MediaComputeTimelineEngine : IDisposable
             destinationInterleaved[..sampleCount],
             frameCount,
             outputFormat,
-            audioResolver);
+            audioResolver,
+            mixDepth: 0);
         return true;
     }
 
@@ -572,7 +599,8 @@ public sealed unsafe class MediaComputeTimelineEngine : IDisposable
         Span<float> outputBuffer,
         int frameCount,
         MediaAudioFormat outputFormat,
-        IMediaComputeAudioSourceResolver audioResolver)
+        IMediaComputeAudioSourceResolver audioResolver,
+        int mixDepth)
     {
         CompiledMediaComputeStep step = graph.Steps[stepIndex];
         outputBuffer.Clear();
@@ -608,6 +636,31 @@ public sealed unsafe class MediaComputeTimelineEngine : IDisposable
                     : clipStartSec + sourceNode.Duration.TotalSeconds;
                 double trimSec = sourceNode.TrimStart.TotalSeconds;
                 TimeSpan sourceDurationLimit = TimeSpan.FromSeconds(srcTotalFrames / srcRate);
+
+                bool useWsola = sourceNode.PreservePitch &&
+                                sourceNode.RetimingCurve is { } retimeCurve &&
+                                !IsUnitySpeedCurve(retimeCurve);
+
+                if (useWsola)
+                {
+                    RenderAudioSourceWsola(
+                        sourceNode,
+                        sourceNode.RetimingCurve!,
+                        src,
+                        srcChannels,
+                        srcTotalFrames,
+                        srcRate,
+                        sourceDurationLimit,
+                        clipStartSec,
+                        clipEndSec,
+                        trimSec,
+                        timelinePosition,
+                        outputBuffer,
+                        frameCount,
+                        outChannels,
+                        outRate);
+                    return;
+                }
 
                 for (int f = 0; f < frameCount; f++)
                 {
@@ -654,10 +707,7 @@ public sealed unsafe class MediaComputeTimelineEngine : IDisposable
 
             case MediaAudioMixNode mixNode:
             {
-                if (_audioMixScratch.Length < outputBuffer.Length)
-                {
-                    _audioMixScratch = new float[outputBuffer.Length];
-                }
+                float[] scratchArray = RentAudioMixScratch(mixDepth, outputBuffer.Length);
 
                 // Sum all connected audio channels into outputBuffer
                 for (int chIdx = 0; chIdx < MediaAudioMixNode.MaxInputChannels; chIdx++)
@@ -668,7 +718,7 @@ public sealed unsafe class MediaComputeTimelineEngine : IDisposable
                         continue;
                     }
 
-                    Span<float> scratch = _audioMixScratch.AsSpan(0, outputBuffer.Length);
+                    Span<float> scratch = scratchArray.AsSpan(0, outputBuffer.Length);
                     EvaluateAudioStep(
                         graph,
                         childStepIndex,
@@ -676,7 +726,8 @@ public sealed unsafe class MediaComputeTimelineEngine : IDisposable
                         scratch,
                         frameCount,
                         outputFormat,
-                        audioResolver);
+                        audioResolver,
+                        mixDepth + 1);
                     for (int i = 0; i < outputBuffer.Length; i++)
                     {
                         outputBuffer[i] += scratch[i];
@@ -744,6 +795,272 @@ public sealed unsafe class MediaComputeTimelineEngine : IDisposable
         }
     }
 
+    private static bool IsUnitySpeedCurve(RetimingCurve curve) =>
+        curve.Mode == RetimingCurveMode.SpeedRamp &&
+        curve.SpeedTrack.Count == 0 &&
+        Math.Abs(curve.SpeedTrack.DefaultValue - 1d) < 1e-4 &&
+        curve.SourceStartOffset == TimeSpan.Zero;
+
+    /// <summary>
+    /// Deterministic, block-boundary-seamless 50%-overlap Hann-windowed WSOLA
+    /// (Waveform Similarity Overlap-Add) time-stretcher that preserves source pitch
+    /// across arbitrary speed multipliers and variable speed ramps.
+    /// </summary>
+    private void RenderAudioSourceWsola(
+        MediaAudioSourceNode sourceNode,
+        RetimingCurve curve,
+        ReadOnlySpan<float> src,
+        int srcChannels,
+        int srcTotalFrames,
+        double srcRate,
+        TimeSpan sourceDurationLimit,
+        double clipStartSec,
+        double clipEndSec,
+        double trimSec,
+        TimeSpan timelinePosition,
+        Span<float> outputBuffer,
+        int frameCount,
+        int outChannels,
+        double outRate)
+    {
+        double blockStartSec = timelinePosition.TotalSeconds;
+        double blockEndSec = blockStartSec + frameCount / outRate;
+        if (blockEndSec <= clipStartSec || blockStartSec >= clipEndSec)
+        {
+            return;
+        }
+
+        // 24 ms even synthesis grain -> 12 ms hop (exact 50% Hann COLA: sin^2 + cos^2 == 1)
+        int grainLen = Math.Max(64, ((int)Math.Round(outRate * 0.024)) & ~1);
+        int hop = grainLen / 2;
+        double rateRatio = srcRate / outRate;
+        double hopSrc = hop * rateRatio;
+        int searchRadius = Math.Clamp((int)Math.Round(srcRate * 0.008), 16, Math.Max(16, (int)Math.Round(hopSrc * 0.75)));
+        int corrLen = Math.Clamp((int)Math.Round(hopSrc), 32, 256);
+
+        double firstLocalFrame = Math.Max(0d, (blockStartSec - clipStartSec) * outRate);
+        double lastLocalFrame = Math.Max(firstLocalFrame, (Math.Min(blockEndSec, clipEndSec) - clipStartSec) * outRate);
+        long firstGrain = (long)Math.Floor(firstLocalFrame / hop);
+        long lastGrain = (long)Math.Floor(lastLocalFrame / hop);
+        long minGrainNeeded = Math.Max(0L, firstGrain - 1L);
+        int anchorCount = checked((int)(lastGrain - minGrainNeeded + 1L));
+
+        double[]? rentedAnchors = anchorCount > 32 ? new double[anchorCount] : null;
+        Span<double> grainAnchors = rentedAnchors is not null
+            ? rentedAnchors.AsSpan()
+            : stackalloc double[anchorCount];
+
+        // Resolve phase-aligned WSOLA anchors for [minGrainNeeded .. lastGrain]
+        bool hasCached = _wsolaState.TryGetValue(sourceNode.Id, out var cachedState) &&
+                         cachedState.Hop == hop &&
+                         Math.Abs(cachedState.SrcRate - srcRate) < 1e-6;
+
+        for (int i = 0; i < anchorCount; i++)
+        {
+            long g = minGrainNeeded + i;
+            if (hasCached && g == cachedState.LastGrain)
+            {
+                grainAnchors[i] = cachedState.LastAnchor;
+                continue;
+            }
+
+            double nominal = EvaluateNominalSourceFrame(curve, g, hop, outRate, trimSec, srcRate, sourceDurationLimit);
+            if (g == 0L || (i == 0 && !(hasCached && cachedState.LastGrain == g - 1L)))
+            {
+                grainAnchors[i] = Math.Clamp(nominal, 0d, Math.Max(0, srcTotalFrames - 1));
+            }
+            else
+            {
+                double prevAnchor = i > 0 ? grainAnchors[i - 1] : cachedState.LastAnchor;
+                double naturalContinuation = prevAnchor + hopSrc;
+                grainAnchors[i] = FindWsolaAlignedAnchor(
+                    src,
+                    srcChannels,
+                    srcTotalFrames,
+                    naturalContinuation,
+                    nominal,
+                    searchRadius,
+                    corrLen);
+            }
+        }
+
+        _wsolaState[sourceNode.Id] = (lastGrain, grainAnchors[anchorCount - 1], hop, srcRate);
+
+        double invGrainLenPi = Math.PI / grainLen;
+        for (int f = 0; f < frameCount; f++)
+        {
+            double outSec = blockStartSec + f / outRate;
+            if (outSec < clipStartSec || outSec >= clipEndSec)
+            {
+                continue;
+            }
+
+            double localSec = outSec - clipStartSec;
+            double localFrame = localSec * outRate;
+            long k = (long)Math.Floor(localFrame / hop);
+            double u0 = localFrame - k * hop;
+            double anchorCur = grainAnchors[(int)(k - minGrainNeeded)];
+
+            double posCur = anchorCur + u0 * rateRatio;
+            double wCur;
+            double wPrev;
+            double posPrev;
+            if (k == 0L)
+            {
+                wCur = 1d;
+                wPrev = 0d;
+                posPrev = posCur;
+            }
+            else
+            {
+                double s = Math.Sin(invGrainLenPi * u0);
+                wCur = s * s;
+                wPrev = 1d - wCur;
+                double anchorPrev = grainAnchors[(int)(k - 1L - minGrainNeeded)];
+                posPrev = anchorPrev + (u0 + hop) * rateRatio;
+            }
+
+            TimeSpan localTime = TimeSpan.FromSeconds(localSec);
+            float gain = Math.Max(0f, sourceNode.GainTrack.Evaluate(localTime));
+            float balance = Math.Clamp(sourceNode.BalanceTrack.Evaluate(localTime), -1f, 1f);
+            MediaAudioStereoLevels levels = MediaAudioStereoLevels.FromBalance(balance).Scale(gain);
+
+            bool curValid = posCur >= 0d && posCur < srcTotalFrames - 1;
+            bool prevValid = wPrev > 0d && posPrev >= 0d && posPrev < srcTotalFrames - 1;
+            if (!curValid && !prevValid)
+            {
+                continue;
+            }
+
+            for (int ch = 0; ch < outChannels; ch++)
+            {
+                int srcCh = Math.Min(ch, srcChannels - 1);
+                float sampleCur = curValid ? SampleCubicHermite(src, srcChannels, srcTotalFrames, posCur, srcCh) : 0f;
+                float samplePrev = prevValid ? SampleCubicHermite(src, srcChannels, srcTotalFrames, posPrev, srcCh) : 0f;
+                float mixed = (float)(wCur * sampleCur + wPrev * samplePrev);
+                float level = outChannels == 2
+                    ? (ch == 0 ? levels.Left : levels.Right)
+                    : gain;
+                outputBuffer[f * outChannels + ch] = mixed * level;
+            }
+        }
+    }
+
+    private static double EvaluateNominalSourceFrame(
+        RetimingCurve curve,
+        long grainIndex,
+        int hop,
+        double outRate,
+        double trimSec,
+        double srcRate,
+        TimeSpan sourceDurationLimit)
+    {
+        double grainTimeSec = Math.Max(0d, grainIndex * (hop / outRate));
+        TimeSpan retimed = curve.EvaluateSourceTime(TimeSpan.FromSeconds(grainTimeSec), sourceDurationLimit);
+        return (trimSec + retimed.TotalSeconds) * srcRate;
+    }
+
+    private static double FindWsolaAlignedAnchor(
+        ReadOnlySpan<float> src,
+        int srcChannels,
+        int srcTotalFrames,
+        double naturalContinuation,
+        double nominalAnchor,
+        int searchRadius,
+        int corrLen)
+    {
+        int maxValidStart = srcTotalFrames - corrLen - 2;
+        if (maxValidStart <= 0)
+        {
+            return Math.Clamp(nominalAnchor, 0d, Math.Max(0, srcTotalFrames - 1));
+        }
+
+        // If nominal already matches natural continuation (1.0x speed), return exact identity
+        if (Math.Abs(nominalAnchor - naturalContinuation) < 0.25)
+        {
+            return Math.Clamp(naturalContinuation, 0d, srcTotalFrames - 1);
+        }
+
+        int refStart = Math.Clamp((int)Math.Round(naturalContinuation), 0, maxValidStart);
+        int centerCand = Math.Clamp((int)Math.Round(nominalAnchor), 0, maxValidStart);
+        int minDelta = Math.Max(-searchRadius, -centerCand);
+        int maxDelta = Math.Min(searchRadius, maxValidStart - centerCand);
+        if (minDelta > maxDelta)
+        {
+            return Math.Clamp(nominalAnchor, 0d, srcTotalFrames - 1);
+        }
+
+        // Coarse-to-fine normalized cross-correlation over mono downmix
+        int bestDelta = 0;
+        double bestScore = double.NegativeInfinity;
+        int stride = 2;
+
+        for (int delta = minDelta; delta <= maxDelta; delta += 2)
+        {
+            double score = ComputeCorrelationScore(src, srcChannels, refStart, centerCand + delta, corrLen, stride);
+            if (score > bestScore)
+            {
+                bestScore = score;
+                bestDelta = delta;
+            }
+        }
+
+        int fineMin = Math.Max(minDelta, bestDelta - 2);
+        int fineMax = Math.Min(maxDelta, bestDelta + 2);
+        for (int delta = fineMin; delta <= fineMax; delta++)
+        {
+            double score = ComputeCorrelationScore(src, srcChannels, refStart, centerCand + delta, corrLen, stride: 1);
+            if (score > bestScore)
+            {
+                bestScore = score;
+                bestDelta = delta;
+            }
+        }
+
+        // Preserve sub-sample fractional continuity when signal matches natural continuation
+        double fracOffset = naturalContinuation - Math.Round(naturalContinuation);
+        return Math.Clamp(centerCand + bestDelta + fracOffset, 0d, srcTotalFrames - 1);
+    }
+
+    private static double ComputeCorrelationScore(
+        ReadOnlySpan<float> src,
+        int srcChannels,
+        int refStart,
+        int candStart,
+        int corrLen,
+        int stride)
+    {
+        double dot = 0d;
+        double normRef = 1e-12;
+        double normCand = 1e-12;
+        for (int i = 0; i < corrLen; i += stride)
+        {
+            int rIdx = (refStart + i) * srcChannels;
+            int cIdx = (candStart + i) * srcChannels;
+            double r = srcChannels == 1 ? src[rIdx] : 0.5 * (src[rIdx] + src[rIdx + 1]);
+            double c = srcChannels == 1 ? src[cIdx] : 0.5 * (src[cIdx] + src[cIdx + 1]);
+            dot += r * c;
+            normRef += r * r;
+            normCand += c * c;
+        }
+        return dot / Math.Sqrt(normRef * normCand);
+    }
+
+    private float[] RentAudioMixScratch(int depth, int length)
+    {
+        while (_audioMixScratchPool.Count <= depth)
+        {
+            _audioMixScratchPool.Add([]);
+        }
+        float[] buffer = _audioMixScratchPool[depth];
+        if (buffer.Length < length)
+        {
+            buffer = new float[length];
+            _audioMixScratchPool[depth] = buffer;
+        }
+        return buffer;
+    }
+
     private static float SampleCubicHermite(
         ReadOnlySpan<float> interleaved,
         int channels,
@@ -775,6 +1092,13 @@ public sealed unsafe class MediaComputeTimelineEngine : IDisposable
         GpuTexture targetSlot,
         IMediaComputeVideoSourceResolver? resolver)
     {
+        if (sourceNode.OutOfRangeBehavior == MediaVideoOutOfRangeBehavior.Transparent &&
+            (timelinePosition < sourceNode.StartTime || timelinePosition >= sourceNode.StartTime + sourceNode.Duration))
+        {
+            _compositeExecutor.FillSolidColor(targetSlot, Vector4.Zero);
+            return;
+        }
+
         TimeSpan localTime = timelinePosition >= sourceNode.StartTime
             ? timelinePosition - sourceNode.StartTime
             : TimeSpan.Zero;
@@ -817,7 +1141,8 @@ public sealed unsafe class MediaComputeTimelineEngine : IDisposable
         TimeSpan sampleTime,
         long frameIndex,
         int slotIndex,
-        IMediaComputeVideoSourceResolver? resolver)
+        IMediaComputeVideoSourceResolver? resolver,
+        out ulong contentToken)
     {
         EnsureRetimeScratch(_poolWidth, _poolHeight);
         GpuTexture target = slotIndex == 0 ? _retimeScratchA! : _retimeScratchB!;
@@ -825,10 +1150,12 @@ public sealed unsafe class MediaComputeTimelineEngine : IDisposable
 
         if (slotIndex == 0 && _retimeCacheKeyA == cacheKey)
         {
+            contentToken = _retimeTokenA;
             return target;
         }
         if (slotIndex == 1 && _retimeCacheKeyB == cacheKey)
         {
+            contentToken = _retimeTokenB;
             return target;
         }
 
@@ -837,29 +1164,37 @@ public sealed unsafe class MediaComputeTimelineEngine : IDisposable
         {
             (_retimeScratchA, _retimeScratchB) = (_retimeScratchB, _retimeScratchA);
             (_retimeCacheKeyA, _retimeCacheKeyB) = (_retimeCacheKeyB, _retimeCacheKeyA);
+            (_retimeTokenA, _retimeTokenB) = (_retimeTokenB, _retimeTokenA);
+            contentToken = _retimeTokenA;
             return _retimeScratchA!;
         }
         if (slotIndex == 1 && _retimeCacheKeyA == cacheKey)
         {
             (_retimeScratchA, _retimeScratchB) = (_retimeScratchB, _retimeScratchA);
             (_retimeCacheKeyA, _retimeCacheKeyB) = (_retimeCacheKeyB, _retimeCacheKeyA);
+            (_retimeTokenA, _retimeTokenB) = (_retimeTokenB, _retimeTokenA);
+            contentToken = _retimeTokenB;
             return _retimeScratchB!;
         }
 
-        GpuTexture rendered = EvaluateUpstreamAtTime(graph, upstreamStep, sampleTime, target, resolver);
+        GpuTexture rendered = EvaluateUpstreamAtTime(graph, upstreamStep, sampleTime, target, resolver, scratchDepth: 0);
         if (!ReferenceEquals(rendered, target))
         {
             _compositeExecutor.Copy(rendered, target);
         }
 
+        ulong nextToken = ++_retimeWriteSequence;
         if (slotIndex == 0)
         {
             _retimeCacheKeyA = cacheKey;
+            _retimeTokenA = nextToken;
         }
         else
         {
             _retimeCacheKeyB = cacheKey;
+            _retimeTokenB = nextToken;
         }
+        contentToken = nextToken;
         return target;
     }
 
@@ -868,59 +1203,139 @@ public sealed unsafe class MediaComputeTimelineEngine : IDisposable
         CompiledMediaComputeStep upstreamStep,
         TimeSpan sampleTime,
         GpuTexture target,
-        IMediaComputeVideoSourceResolver? resolver)
+        IMediaComputeVideoSourceResolver? resolver,
+        int scratchDepth)
     {
-        if (upstreamStep.Node is MediaVideoSourceNode sourceNode)
+        switch (upstreamStep.Node)
         {
-            double fps = (double)sourceNode.SourceFrameRateNumerator / sourceNode.SourceFrameRateDenominator;
-            long frameIdx = Math.Max(0L, (long)Math.Floor(sampleTime.TotalSeconds * fps));
-            if (!sourceNode.IsBypassed &&
-                resolver is not null &&
-                resolver.TryResolveVideoFrame(
-                    sourceNode,
-                    sourceNode.TrimStart + sampleTime,
-                    frameIdx,
-                    _context,
-                    target.Width,
-                    target.Height,
-                    out GpuTexture? resolved) &&
-                resolved is not null)
+            case MediaVideoSourceNode sourceNode:
+                RenderVideoSourceAtTime(sourceNode, sampleTime, target, resolver);
+                return target;
+
+            case MediaColorGradeNode gradeNode when upstreamStep.TryGetInputStep(MediaColorGradeNode.VideoInputPort, out int gradeInIdx):
             {
-                _compositeExecutor.Copy(resolved, target);
+                if (gradeNode.IsBypassed)
+                {
+                    return EvaluateUpstreamAtTime(graph, graph.Steps[gradeInIdx], sampleTime, target, resolver, scratchDepth);
+                }
+                GpuTexture temp = RentUpstreamScratch(scratchDepth);
+                EvaluateUpstreamAtTime(graph, graph.Steps[gradeInIdx], sampleTime, temp, resolver, scratchDepth + 1);
+                _lutExecutor.Execute(temp, target, gradeNode, sampleTime);
                 return target;
             }
 
-            if (sourceNode.SolidArgbColor is uint argb)
+            case MediaBlurNode blurNode when upstreamStep.TryGetInputStep(MediaBlurNode.VideoInputPort, out int blurInIdx):
             {
-                _compositeExecutor.FillSolidColor(target, argb);
+                if (blurNode.IsBypassed)
+                {
+                    return EvaluateUpstreamAtTime(graph, graph.Steps[blurInIdx], sampleTime, target, resolver, scratchDepth);
+                }
+                GpuTexture temp = RentUpstreamScratch(scratchDepth);
+                EvaluateUpstreamAtTime(graph, graph.Steps[blurInIdx], sampleTime, temp, resolver, scratchDepth + 1);
+                _compositeExecutor.Blur(temp, target, blurNode.SigmaTrack.Evaluate(sampleTime), blurNode.KernelType);
                 return target;
             }
 
-            _compositeExecutor.FillSolidColor(target, Vector4.Zero);
-            return target;
-        }
+            case MediaVectorOverlayNode vectorNode when upstreamStep.TryGetInputStep(MediaVectorOverlayNode.VideoInputPort, out int vecInIdx):
+            {
+                if (vectorNode.IsBypassed)
+                {
+                    return EvaluateUpstreamAtTime(graph, graph.Steps[vecInIdx], sampleTime, target, resolver, scratchDepth);
+                }
+                GpuTexture temp = RentUpstreamScratch(scratchDepth);
+                EvaluateUpstreamAtTime(graph, graph.Steps[vecInIdx], sampleTime, temp, resolver, scratchDepth + 1);
+                _vectorRenderer.Render(temp, target, vectorNode, sampleTime, _compositeExecutor);
+                return target;
+            }
 
-        // General fallback: evaluate a single-pass upstream node chain into target
-        if (upstreamStep.Node is MediaColorGradeNode gradeNode &&
-            upstreamStep.TryGetInputStep(MediaColorGradeNode.VideoInputPort, out int gradeInIdx))
+            case MediaCompositeNode compositeNode
+                when upstreamStep.TryGetInputStep(MediaCompositeNode.BackgroundInputPort, out int bgIdx) &&
+                     upstreamStep.TryGetInputStep(MediaCompositeNode.ForegroundInputPort, out int fgIdx):
+            {
+                if (compositeNode.IsBypassed)
+                {
+                    return EvaluateUpstreamAtTime(graph, graph.Steps[bgIdx], sampleTime, target, resolver, scratchDepth);
+                }
+                GpuTexture bgTemp = RentUpstreamScratch(scratchDepth);
+                GpuTexture fgTemp = RentUpstreamScratch(scratchDepth + 1);
+                GpuTexture? maskTemp = null;
+                int childDepth = scratchDepth + 2;
+                if (upstreamStep.TryGetInputStep(MediaCompositeNode.MaskInputPort, out int maskIdx))
+                {
+                    maskTemp = RentUpstreamScratch(scratchDepth + 2);
+                    childDepth = scratchDepth + 3;
+                    EvaluateUpstreamAtTime(graph, graph.Steps[maskIdx], sampleTime, maskTemp, resolver, childDepth);
+                }
+                EvaluateUpstreamAtTime(graph, graph.Steps[bgIdx], sampleTime, bgTemp, resolver, childDepth);
+                EvaluateUpstreamAtTime(graph, graph.Steps[fgIdx], sampleTime, fgTemp, resolver, childDepth);
+                _compositeExecutor.Composite(
+                    bgTemp,
+                    fgTemp,
+                    maskTemp,
+                    target,
+                    compositeNode.DestinationRectTrack.Evaluate(sampleTime),
+                    compositeNode.OpacityTrack.Evaluate(sampleTime),
+                    compositeNode.BlendMode);
+                return target;
+            }
+
+            case MediaOpticalFlowRetimeNode nestedRetime
+                when upstreamStep.TryGetInputStep(MediaOpticalFlowRetimeNode.VideoInputPort, out int retimeInIdx):
+            {
+                CompiledMediaComputeStep nestedUpstream = graph.Steps[retimeInIdx];
+                if (nestedRetime.IsBypassed)
+                {
+                    return EvaluateUpstreamAtTime(graph, nestedUpstream, sampleTime, target, resolver, scratchDepth);
+                }
+                (uint fpsNum, uint fpsDen, TimeSpan? durLimit) = ResolveUpstreamTiming(graph, nestedUpstream);
+                RetimingSample sample = nestedRetime.RetimingCurve.SampleFrames(sampleTime, fpsNum, fpsDen, durLimit);
+                TimeSpan tA = FrameIndexToTime(sample.FrameIndexA, fpsNum, fpsDen);
+                TimeSpan tB = FrameIndexToTime(sample.FrameIndexB, fpsNum, fpsDen);
+                if (sample.FrameIndexA == sample.FrameIndexB || sample.BlendAlpha <= 1e-5f)
+                {
+                    return EvaluateUpstreamAtTime(graph, nestedUpstream, tA, target, resolver, scratchDepth);
+                }
+                if (sample.BlendAlpha >= 1f - 1e-5f && nestedRetime.Mode != OpticalFlowRetimeMode.VisualizeFlow)
+                {
+                    return EvaluateUpstreamAtTime(graph, nestedUpstream, tB, target, resolver, scratchDepth);
+                }
+                GpuTexture frameA = RentUpstreamScratch(scratchDepth);
+                GpuTexture frameB = RentUpstreamScratch(scratchDepth + 1);
+                EvaluateUpstreamAtTime(graph, nestedUpstream, tA, frameA, resolver, scratchDepth + 2);
+                EvaluateUpstreamAtTime(graph, nestedUpstream, tB, frameB, resolver, scratchDepth + 2);
+                ulong tokA = ++_retimeWriteSequence;
+                ulong tokB = ++_retimeWriteSequence;
+                _opticalFlowExecutor.SynthesizeFrame(
+                    frameA,
+                    frameB,
+                    target,
+                    sample.BlendAlpha,
+                    nestedRetime.Mode,
+                    nestedRetime.Quality,
+                    prevContentToken: tokA,
+                    nextContentToken: tokB);
+                return target;
+            }
+
+            default:
+                _compositeExecutor.FillSolidColor(target, Vector4.Zero);
+                return target;
+        }
+    }
+
+    private GpuTexture RentUpstreamScratch(int index)
+    {
+        while (_upstreamScratchPool.Count <= index)
         {
-            GpuTexture temp = _videoSlotPool[upstreamStep.VideoOutputSlot];
-            EvaluateUpstreamAtTime(graph, graph.Steps[gradeInIdx], sampleTime, temp, resolver);
-            _lutExecutor.Execute(temp, target, gradeNode, sampleTime);
-            return target;
+            _upstreamScratchPool.Add(new GpuTexture(
+                _context,
+                _poolWidth,
+                _poolHeight,
+                TextureFormat.Rgba8Unorm,
+                TextureUsage.TextureBinding | TextureUsage.StorageBinding | TextureUsage.CopySrc | TextureUsage.CopyDst,
+                $"MediaComputeTimeline UpstreamScratch {_upstreamScratchPool.Count}"));
         }
-
-        if (upstreamStep.Node is MediaBlurNode blurNode &&
-            upstreamStep.TryGetInputStep(MediaBlurNode.VideoInputPort, out int blurInIdx))
-        {
-            GpuTexture temp = _videoSlotPool[upstreamStep.VideoOutputSlot];
-            EvaluateUpstreamAtTime(graph, graph.Steps[blurInIdx], sampleTime, temp, resolver);
-            _compositeExecutor.Blur(temp, target, blurNode.SigmaTrack.Evaluate(sampleTime), blurNode.KernelType);
-            return target;
-        }
-
-        _compositeExecutor.FillSolidColor(target, Vector4.Zero);
-        return target;
+        return _upstreamScratchPool[index];
     }
 
     private void TransferToDestination(GpuTexture finalFrame, GpuTexture destination)
@@ -1081,6 +1496,8 @@ public sealed unsafe class MediaComputeTimelineEngine : IDisposable
             "MediaComputeTimeline RetimeFrameB");
         _retimeCacheKeyA = null;
         _retimeCacheKeyB = null;
+        _retimeTokenA = 0;
+        _retimeTokenB = 0;
     }
 
     private void ReleaseVideoPool()
@@ -1090,12 +1507,20 @@ public sealed unsafe class MediaComputeTimelineEngine : IDisposable
             _videoSlotPool[i]?.Dispose();
         }
         _videoSlotPool = [];
+        for (int i = 0; i < _upstreamScratchPool.Count; i++)
+        {
+            _upstreamScratchPool[i].Dispose();
+        }
+        _upstreamScratchPool.Clear();
         _retimeScratchA?.Dispose();
         _retimeScratchB?.Dispose();
         _retimeScratchA = null;
         _retimeScratchB = null;
         _retimeCacheKeyA = null;
         _retimeCacheKeyB = null;
+        _retimeTokenA = 0;
+        _retimeTokenB = 0;
+        _lastOpticalFlowTexture = null;
         _poolWidth = 0;
         _poolHeight = 0;
     }
@@ -1104,6 +1529,11 @@ public sealed unsafe class MediaComputeTimelineEngine : IDisposable
     {
         _retimeCacheKeyA = null;
         _retimeCacheKeyB = null;
+        _retimeTokenA = 0;
+        _retimeTokenB = 0;
+        _lastOpticalFlowTexture = null;
+        _wsolaState.Clear();
+        _opticalFlowExecutor.InvalidateCache();
     }
 
     public void Dispose()
@@ -1114,6 +1544,8 @@ public sealed unsafe class MediaComputeTimelineEngine : IDisposable
         }
         _disposed = true;
         ReleaseVideoPool();
+        _wsolaState.Clear();
+        _audioMixScratchPool.Clear();
         _lutExecutor.Dispose();
         _opticalFlowExecutor.Dispose();
         _vectorRenderer.Dispose();

@@ -16,4 +16,12 @@ theorem android_pcm16_mix_slice_in_bounds (ch dstFrameOff srcLen dstLen : Nat)
   simp only [Bool.or_eq_true, beq_iff_eq] at hch
   omega
 
+/-- `src/ProGPU.Android.Media/AndroidMediaCodecCompositionExportProvider.cs` &
+    `AndroidMediaCompositionThumbnailProvider.cs`: legacy Android providers fail closed
+    whenever `hasComputeGraph = true`. -/
+theorem android_legacy_media_providers_reject_compute_graph (baseOk hasComputeGraph : Bool) :
+    hasComputeGraph = true → (baseOk && !hasComputeGraph) = false := by
+  intro h
+  simp [h]
+
 end ProGpuLean.Src.ProGPUAndroidMedia.Root

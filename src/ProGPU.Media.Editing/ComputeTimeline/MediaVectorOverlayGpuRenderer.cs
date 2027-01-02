@@ -15,11 +15,11 @@ namespace ProGPU.Media.Editing;
 /// </summary>
 public sealed unsafe class MediaVectorOverlayGpuRenderer : IDisposable
 {
-    private const uint UniformByteSize = 144;
+    private const uint UniformByteSize = 176;
     private const uint WorkgroupSize = 16;
     private const int InitialStopCapacity = 64;
 
-    [StructLayout(LayoutKind.Explicit, Size = 144)]
+    [StructLayout(LayoutKind.Explicit, Size = 176)]
     private struct VectorOverlayUniforms
     {
         [FieldOffset(0)] public Vector4 InvRow0;
@@ -29,14 +29,16 @@ public sealed unsafe class MediaVectorOverlayGpuRenderer : IDisposable
         [FieldOffset(64)] public Vector4 TintColor;
         [FieldOffset(80)] public Vector4 GradGeom0;
         [FieldOffset(96)] public Vector4 GradGeom1;
-        [FieldOffset(112)] public uint BrushType;
-        [FieldOffset(116)] public uint SpreadMethod;
-        [FieldOffset(120)] public uint StopCount;
-        [FieldOffset(124)] public uint BlendMode;
-        [FieldOffset(128)] public uint StopOffset;
-        [FieldOffset(132)] public uint ColorInterpolationMode;
-        [FieldOffset(136)] public uint Reserved0;
-        [FieldOffset(140)] public uint Reserved1;
+        [FieldOffset(112)] public Vector4 GradTransformRow0;
+        [FieldOffset(128)] public Vector4 GradTransformRow1;
+        [FieldOffset(144)] public uint BrushType;
+        [FieldOffset(148)] public uint SpreadMethod;
+        [FieldOffset(152)] public uint StopCount;
+        [FieldOffset(156)] public uint BlendMode;
+        [FieldOffset(160)] public uint StopOffset;
+        [FieldOffset(164)] public uint ColorInterpolationMode;
+        [FieldOffset(168)] public uint Reserved0;
+        [FieldOffset(172)] public uint Reserved1;
     }
 
     [StructLayout(LayoutKind.Explicit, Size = 32)]
@@ -372,6 +374,7 @@ public sealed unsafe class MediaVectorOverlayGpuRenderer : IDisposable
         Vector4 gradGeom0 = Vector4.Zero;
         float effectiveOpacity = Math.Clamp(draw.Opacity * Math.Clamp(draw.Brush.Opacity, 0f, 1f), 0f, 1f);
         Vector4 gradGeom1 = new(1f, 1f, effectiveOpacity, 0f);
+        Matrix4x4 gradTransform = Matrix4x4.Identity;
 
         switch (draw.Brush)
         {
@@ -385,6 +388,7 @@ public sealed unsafe class MediaVectorOverlayGpuRenderer : IDisposable
                 spreadMethod = (uint)linear.SpreadMethod;
                 colorInterpolation = (uint)linear.ColorInterpolationMode;
                 gradGeom0 = new Vector4(linear.StartPoint.X, linear.StartPoint.Y, linear.EndPoint.X, linear.EndPoint.Y);
+                gradTransform = linear.CoordinateTransform;
                 break;
 
             case RadialGradientBrush radial:
@@ -393,6 +397,7 @@ public sealed unsafe class MediaVectorOverlayGpuRenderer : IDisposable
                 colorInterpolation = (uint)radial.ColorInterpolationMode;
                 gradGeom0 = new Vector4(radial.Center.X, radial.Center.Y, radial.GradientOrigin.X, radial.GradientOrigin.Y);
                 gradGeom1 = new Vector4(radial.RadiusX, radial.RadiusY, effectiveOpacity, 0f);
+                gradTransform = radial.CoordinateTransform;
                 break;
 
             default:
@@ -415,6 +420,8 @@ public sealed unsafe class MediaVectorOverlayGpuRenderer : IDisposable
             TintColor = tintColor,
             GradGeom0 = gradGeom0,
             GradGeom1 = gradGeom1,
+            GradTransformRow0 = new Vector4(gradTransform.M11, gradTransform.M21, gradTransform.M41, 0f),
+            GradTransformRow1 = new Vector4(gradTransform.M12, gradTransform.M22, gradTransform.M42, 0f),
             BrushType = brushType,
             SpreadMethod = spreadMethod,
             StopCount = stopCount,

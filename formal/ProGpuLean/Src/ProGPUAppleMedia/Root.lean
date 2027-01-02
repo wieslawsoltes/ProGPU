@@ -15,4 +15,11 @@ theorem apple_audio_tap_frame_stride_bounded (sr ch : Nat)
   simp only [Bool.and_eq_true, decide_eq_true_eq] at h
   omega
 
+/-- `src/ProGPU.Apple.Media/AppleMediaCompositionExportProvider.cs`: legacy Apple AVFoundation
+    export provider fails closed whenever `hasComputeGraph = true`. -/
+theorem apple_legacy_media_export_rejects_compute_graph (baseOk hasComputeGraph : Bool) :
+    hasComputeGraph = true → (baseOk && !hasComputeGraph) = false := by
+  intro h
+  simp [h]
+
 end ProGpuLean.Src.ProGPUAppleMedia.Root

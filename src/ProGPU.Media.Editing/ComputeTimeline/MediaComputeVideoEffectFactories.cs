@@ -293,15 +293,18 @@ public sealed class MediaVideoVectorOverlayEffectFactory : IMediaEffectFactory
 public static class MediaComputeGraphBuilder
 {
     /// <summary>
-    /// Materializes a <see cref="MediaComputeGraph"/> representing the primary video
-    /// clip, overlay layers, and background audio tracks of <paramref name="composition"/>.
-    /// If <paramref name="composition"/> already owns a <see cref="MediaComposition.ProGpuComputeGraph"/>,
-    /// returns an independent clone of that graph.
+    /// Materializes a <see cref="MediaComputeGraph"/> representing all sequential
+    /// video clips (including clip effects and ProGPU color metadata), timed overlay
+    /// layers, embedded clip audio tracks, and background audio tracks of
+    /// <paramref name="composition"/>. If <paramref name="composition"/> already owns
+    /// a <see cref="MediaComposition.ProGpuComputeGraph"/>, returns an independent
+    /// clone of that graph.
     /// </summary>
     public static MediaComputeGraph FromComposition(
         MediaComposition composition,
         uint defaultWidth = 1280,
-        uint defaultHeight = 720)
+        uint defaultHeight = 720,
+        MediaEffectRegistry? effects = null)
     {
         ArgumentNullException.ThrowIfNull(composition);
         if (composition.ProGpuComputeGraph is { } existing)
@@ -309,6 +312,7 @@ public static class MediaComputeGraphBuilder
             return existing.Clone();
         }
 
+        MediaEffectRegistry registry = effects ?? MediaEffectRegistry.Default;
         var graph = new MediaComputeGraph();
         uint width = defaultWidth;
         uint height = defaultHeight;
@@ -317,10 +321,13 @@ public static class MediaComputeGraphBuilder
 
         if (composition.Clips.Count == 0)
         {
+            TimeSpan blankDuration = composition.Duration > TimeSpan.Zero
+                ? composition.Duration
+                : TimeSpan.FromSeconds(1);
             var blank = new MediaVideoSourceNode("video-blank")
             {
                 SolidArgbColor = 0xFF000000u,
-                Duration = TimeSpan.FromSeconds(1)
+                Duration = blankDuration
             };
             var output = new MediaTimelineOutputNode("output")
             {
@@ -328,39 +335,98 @@ public static class MediaComputeGraphBuilder
                 Height = height,
                 FrameRateNumerator = fpsNum,
                 FrameRateDenominator = fpsDen,
-                Duration = TimeSpan.FromSeconds(1)
+                Duration = blankDuration
             };
             graph.AddNode(blank).AddNode(output).ConnectVideo(blank.Id, output.Id);
+            AttachAudioTracks(graph, output, composition, [], blankDuration);
             return graph;
         }
 
-        MediaClip first = composition.Clips[0];
-        var videoProps = first.GetVideoEncodingProperties();
-        if (videoProps.Width > 0 && videoProps.Height > 0)
+        // Resolve canonical canvas size and frame rate from the first clip that specifies them
+        for (int i = 0; i < composition.Clips.Count; i++)
         {
-            width = videoProps.Width;
-            height = videoProps.Height;
-        }
-        if (videoProps.FrameRate.Numerator > 0 && videoProps.FrameRate.Denominator > 0)
-        {
-            fpsNum = videoProps.FrameRate.Numerator;
-            fpsDen = videoProps.FrameRate.Denominator;
+            var vp = composition.Clips[i].GetVideoEncodingProperties();
+            if (vp.Width > 0 && vp.Height > 0 && width == defaultWidth && height == defaultHeight)
+            {
+                width = vp.Width;
+                height = vp.Height;
+            }
+            if (vp.FrameRate.Numerator > 0 && vp.FrameRate.Denominator > 0 && fpsNum == 30 && fpsDen == 1)
+            {
+                fpsNum = vp.FrameRate.Numerator;
+                fpsDen = vp.FrameRate.Denominator;
+            }
         }
 
-        var primarySource = new MediaVideoSourceNode("clip-0")
+        bool multiClip = composition.Clips.Count > 1;
+        string? currentVideoId = null;
+        TimeSpan timelineCursor = TimeSpan.Zero;
+        var clipAudioNodes = new List<MediaAudioSourceNode>();
+
+        for (int clipIdx = 0; clipIdx < composition.Clips.Count; clipIdx++)
         {
-            SourceUri = first.ProGpuSourceUri,
-            SolidArgbColor = first.ProGpuColor is { } col
-                ? (uint)col.A << 24 | (uint)col.R << 16 | (uint)col.G << 8 | col.B
-                : null,
-            StartTime = TimeSpan.Zero,
-            Duration = first.TrimmedDuration > TimeSpan.Zero ? first.TrimmedDuration : TimeSpan.FromSeconds(1),
-            TrimStart = first.TrimTimeFromStart,
-            SourceFrameRateNumerator = fpsNum,
-            SourceFrameRateDenominator = fpsDen
-        };
-        graph.AddNode(primarySource);
-        string currentVideoId = primarySource.Id;
+            MediaClip clip = composition.Clips[clipIdx];
+            var clipVideoProps = clip.GetVideoEncodingProperties();
+            uint clipFpsNum = clipVideoProps.FrameRate.Numerator > 0 ? clipVideoProps.FrameRate.Numerator : fpsNum;
+            uint clipFpsDen = clipVideoProps.FrameRate.Denominator > 0 ? clipVideoProps.FrameRate.Denominator : fpsDen;
+            TimeSpan clipDuration = clip.TrimmedDuration > TimeSpan.Zero
+                ? clip.TrimmedDuration
+                : TimeSpan.FromSeconds(1);
+
+            var clipSource = new MediaVideoSourceNode($"clip-{clipIdx}")
+            {
+                SourceUri = clip.ProGpuSourceUri,
+                SolidArgbColor = clip.ProGpuColor is { } col
+                    ? (uint)col.A << 24 | (uint)col.R << 16 | (uint)col.G << 8 | col.B
+                    : null,
+                OutOfRangeBehavior = multiClip
+                    ? MediaVideoOutOfRangeBehavior.Transparent
+                    : MediaVideoOutOfRangeBehavior.HoldEdgeFrame,
+                StartTime = timelineCursor,
+                Duration = clipDuration,
+                TrimStart = clip.TrimTimeFromStart,
+                SourceFrameRateNumerator = clipFpsNum,
+                SourceFrameRateDenominator = clipFpsDen
+            };
+            graph.AddNode(clipSource);
+            string clipTailId = LowerClipVideoEffects(graph, clip, clipSource.Id, $"clip-{clipIdx}", registry);
+
+            if (currentVideoId is null)
+            {
+                currentVideoId = clipTailId;
+            }
+            else
+            {
+                string compId = $"clip-comp-{clipIdx}";
+                var comp = new MediaCompositeNode(compId)
+                {
+                    BlendMode = MediaComputeBlendMode.SrcOver
+                };
+                comp.DestinationRectTrack.DefaultValue = new Vector4(0f, 0f, 1f, 1f);
+                comp.OpacityTrack.DefaultValue = 1f;
+                graph.AddNode(comp);
+                graph.Connect(currentVideoId, MediaVideoSourceNode.VideoOutputPort, compId, MediaCompositeNode.BackgroundInputPort);
+                graph.Connect(clipTailId, MediaVideoSourceNode.VideoOutputPort, compId, MediaCompositeNode.ForegroundInputPort);
+                currentVideoId = compId;
+            }
+
+            if (clip.ProGpuSourceUri is not null &&
+                clip.EmbeddedAudioTracks.Count > 0 &&
+                clip.Volume > 0d)
+            {
+                var embeddedAudio = new MediaAudioSourceNode($"audio-clip-{clipIdx}")
+                {
+                    SourceUri = clip.ProGpuSourceUri,
+                    Delay = timelineCursor,
+                    TrimStart = clip.TrimTimeFromStart,
+                    Duration = clipDuration
+                };
+                embeddedAudio.GainTrack.DefaultValue = (float)clip.Volume;
+                clipAudioNodes.Add(embeddedAudio);
+            }
+
+            timelineCursor += clipDuration;
+        }
 
         int overlayIndex = 0;
         for (int layerIdx = 0; layerIdx < composition.OverlayLayers.Count; layerIdx++)
@@ -377,12 +443,18 @@ public static class MediaComputeGraphBuilder
                     SolidArgbColor = overlay.Clip.ProGpuColor is { } oc
                         ? (uint)oc.A << 24 | (uint)oc.R << 16 | (uint)oc.G << 8 | oc.B
                         : null,
+                    OutOfRangeBehavior = MediaVideoOutOfRangeBehavior.Transparent,
                     StartTime = overlay.Delay,
                     Duration = overlay.Clip.TrimmedDuration > TimeSpan.Zero
                         ? overlay.Clip.TrimmedDuration
                         : TimeSpan.FromSeconds(1),
-                    TrimStart = overlay.Clip.TrimTimeFromStart
+                    TrimStart = overlay.Clip.TrimTimeFromStart,
+                    SourceFrameRateNumerator = fpsNum,
+                    SourceFrameRateDenominator = fpsDen
                 };
+                graph.AddNode(ovSrc);
+                string ovTailId = LowerClipVideoEffects(graph, overlay.Clip, ovSrc.Id, $"overlay-{overlayIndex}", registry);
+
                 var comp = new MediaCompositeNode(compId);
                 float normW = overlay.Position.Width > 0 ? (float)(overlay.Position.Width / width) : 1f;
                 float normH = overlay.Position.Height > 0 ? (float)(overlay.Position.Height / height) : 1f;
@@ -391,50 +463,285 @@ public static class MediaComputeGraphBuilder
                 comp.DestinationRectTrack.DefaultValue = new Vector4(normX, normY, normW, normH);
                 comp.OpacityTrack.DefaultValue = (float)overlay.Opacity;
 
-                graph.AddNode(ovSrc).AddNode(comp);
-                graph.Connect(currentVideoId, MediaVideoSourceNode.VideoOutputPort, compId, MediaCompositeNode.BackgroundInputPort);
-                graph.Connect(ovSrcId, MediaVideoSourceNode.VideoOutputPort, compId, MediaCompositeNode.ForegroundInputPort);
+                graph.AddNode(comp);
+                graph.Connect(currentVideoId!, MediaVideoSourceNode.VideoOutputPort, compId, MediaCompositeNode.BackgroundInputPort);
+                graph.Connect(ovTailId, MediaVideoSourceNode.VideoOutputPort, compId, MediaCompositeNode.ForegroundInputPort);
                 currentVideoId = compId;
                 overlayIndex++;
             }
         }
 
+        TimeSpan totalDuration = composition.Duration > TimeSpan.Zero
+            ? composition.Duration
+            : (timelineCursor > TimeSpan.Zero ? timelineCursor : TimeSpan.FromSeconds(1));
         var timelineOutput = new MediaTimelineOutputNode("output")
         {
             Width = width,
             Height = height,
             FrameRateNumerator = fpsNum,
             FrameRateDenominator = fpsDen,
-            Duration = composition.Duration > TimeSpan.Zero ? composition.Duration : TimeSpan.FromSeconds(1)
+            Duration = totalDuration
         };
         graph.AddNode(timelineOutput);
-        graph.ConnectVideo(currentVideoId, timelineOutput.Id);
+        graph.ConnectVideo(currentVideoId!, timelineOutput.Id);
 
-        if (composition.BackgroundAudioTracks.Count > 0)
+        AttachAudioTracks(graph, timelineOutput, composition, clipAudioNodes, totalDuration);
+        return graph;
+    }
+
+    private static string LowerClipVideoEffects(
+        MediaComputeGraph graph,
+        MediaClip clip,
+        string upstreamId,
+        string prefix,
+        MediaEffectRegistry registry)
+    {
+        string tail = upstreamId;
+
+        // 1. Honor ProGPU saturation/grayscale UserData hints on MediaClip
+        bool hasUserColor = false;
+        float userSaturation = 1f;
+        float userGrayscale = 0f;
+        if (clip.UserData.TryGetValue("progpu.saturation", out string? satText) &&
+            float.TryParse(satText, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float satVal) &&
+            float.IsFinite(satVal))
         {
-            int count = Math.Min(composition.BackgroundAudioTracks.Count, MediaAudioMixNode.MaxInputChannels);
-            var mix = new MediaAudioMixNode("audio-mix")
-            {
-                TotalDuration = timelineOutput.Duration
-            };
-            graph.AddNode(mix);
-            for (int i = 0; i < count; i++)
-            {
-                BackgroundAudioTrack track = composition.BackgroundAudioTracks[i];
-                var audioSrc = new MediaAudioSourceNode($"audio-bg-{i}")
-                {
-                    SourceUri = track.ProGpuSourceUri,
-                    Delay = track.Delay,
-                    TrimStart = track.TrimTimeFromStart,
-                    Duration = track.TrimmedDuration > TimeSpan.Zero ? track.TrimmedDuration : TimeSpan.MaxValue
-                };
-                audioSrc.GainTrack.DefaultValue = (float)track.Volume;
-                graph.AddNode(audioSrc);
-                graph.ConnectAudio(audioSrc.Id, mix.Id, MediaAudioMixNode.InputPortName(i));
-            }
-            graph.ConnectAudio(mix.Id, timelineOutput.Id);
+            userSaturation = Math.Clamp(satVal, 0f, 2f);
+            hasUserColor = true;
+        }
+        if (clip.UserData.TryGetValue("progpu.grayscale", out string? grayText) &&
+            float.TryParse(grayText, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float grayVal) &&
+            float.IsFinite(grayVal))
+        {
+            userGrayscale = Math.Clamp(grayVal, 0f, 1f);
+            hasUserColor = true;
+        }
+        if (hasUserColor)
+        {
+            var metaGrade = new MediaColorGradeNode($"{prefix}-meta-grade");
+            metaGrade.SaturationTrack.DefaultValue = userSaturation;
+            metaGrade.GrayscaleTrack.DefaultValue = userGrayscale;
+            graph.AddNode(metaGrade);
+            graph.ConnectVideo(tail, metaGrade.Id);
+            tail = metaGrade.Id;
         }
 
-        return graph;
+        // 2. Lower ordered clip VideoEffectDefinitions into typed GPU compute nodes
+        for (int fxIdx = 0; fxIdx < clip.VideoEffectDefinitions.Count; fxIdx++)
+        {
+            var def = clip.VideoEffectDefinitions[fxIdx];
+            var props = new Dictionary<string, object?>(StringComparer.Ordinal);
+            foreach (KeyValuePair<string, object?> kvp in def.Properties)
+            {
+                props[kvp.Key] = kvp.Value;
+            }
+            var descriptor = new MediaEffectDescriptor(def.ActivatableClassId, MediaEffectKind.Video, props);
+            IMediaEffect? effect = null;
+            if (!registry.TryCreate(descriptor, out effect))
+            {
+                effect = TryCreateBuiltInComputeEffect(in descriptor);
+            }
+
+            if (effect is null)
+            {
+                continue;
+            }
+
+            try
+            {
+                switch (effect)
+                {
+                    case MediaVideoLut3DEffectFactory.MediaVideoLut3DEffect lutFx:
+                    {
+                        var node = new MediaColorGradeNode($"{prefix}-fx-{fxIdx}-lut")
+                        {
+                            Lut = lutFx.Lut,
+                            InterpolationMode = lutFx.InterpolationMode
+                        };
+                        node.LutIntensityTrack.DefaultValue = lutFx.Intensity;
+                        graph.AddNode(node);
+                        graph.ConnectVideo(tail, node.Id);
+                        tail = node.Id;
+                        break;
+                    }
+
+                    case MediaVideoOpticalFlowRetimeEffectFactory.MediaVideoOpticalFlowRetimeEffect retimeFx:
+                    {
+                        var node = new MediaOpticalFlowRetimeNode(
+                            $"{prefix}-fx-{fxIdx}-retime",
+                            new RetimingCurve(retimeFx.Speed))
+                        {
+                            Mode = retimeFx.Mode
+                        };
+                        graph.AddNode(node);
+                        graph.ConnectVideo(tail, node.Id);
+                        tail = node.Id;
+                        break;
+                    }
+
+                    case MediaVideoVectorOverlayEffectFactory.MediaVideoVectorOverlayEffect vecFx:
+                    {
+                        var node = new MediaVectorOverlayNode($"{prefix}-fx-{fxIdx}-vec");
+                        node.Elements.Add(vecFx.Element.Clone());
+                        graph.AddNode(node);
+                        graph.ConnectVideo(tail, node.Id);
+                        tail = node.Id;
+                        break;
+                    }
+
+                    case IMediaVideoGraphEffect graphFx:
+                    {
+                        MediaVideoGraphEffectState state = graphFx.CaptureState();
+                        if (state.Kind == MediaVideoGraphEffectKind.GaussianBlur)
+                        {
+                            var blurNode = new MediaBlurNode($"{prefix}-fx-{fxIdx}-blur")
+                            {
+                                KernelType = MediaBlurKernelType.Gaussian
+                            };
+                            blurNode.SigmaTrack.DefaultValue = state.BlurStandardDeviation;
+                            graph.AddNode(blurNode);
+                            graph.ConnectVideo(tail, blurNode.Id);
+                            tail = blurNode.Id;
+                        }
+                        else if (state.Kind == MediaVideoGraphEffectKind.ColorTransform)
+                        {
+                            var colorNode = new MediaColorGradeNode($"{prefix}-fx-{fxIdx}-color");
+                            colorNode.BrightnessTrack.DefaultValue = ReadOptionalFloat(props, MediaVideoColorEffectFactory.BrightnessPropertyName, 0f, -1f, 1f);
+                            colorNode.ContrastTrack.DefaultValue = ReadOptionalFloat(props, MediaVideoColorEffectFactory.ContrastPropertyName, 1f, 0f, 2f);
+                            colorNode.SaturationTrack.DefaultValue = ReadOptionalFloat(props, MediaVideoColorEffectFactory.SaturationPropertyName, 1f, 0f, 2f);
+                            colorNode.GrayscaleTrack.DefaultValue = ReadOptionalFloat(props, MediaVideoColorEffectFactory.GrayscalePropertyName, 0f, 0f, 1f);
+                            colorNode.SepiaTrack.DefaultValue = ReadOptionalFloat(props, MediaVideoColorEffectFactory.SepiaPropertyName, 0f, 0f, 1f);
+                            colorNode.InvertTrack.DefaultValue = ReadOptionalFloat(props, MediaVideoColorEffectFactory.InvertPropertyName, 0f, 0f, 1f);
+                            graph.AddNode(colorNode);
+                            graph.ConnectVideo(tail, colorNode.Id);
+                            tail = colorNode.Id;
+                        }
+                        break;
+                    }
+                }
+            }
+            finally
+            {
+                effect.Dispose();
+            }
+        }
+
+        return tail;
+    }
+
+    private static IMediaEffect? TryCreateBuiltInComputeEffect(in MediaEffectDescriptor descriptor)
+    {
+        try
+        {
+            return descriptor.ActivatableClassId switch
+            {
+                "ProGPU.Media.Editing.Lut3D" => new MediaVideoLut3DEffectFactory().Create(in descriptor),
+                "ProGPU.Media.Editing.OpticalFlowRetime" => new MediaVideoOpticalFlowRetimeEffectFactory().Create(in descriptor),
+                "ProGPU.Media.Editing.VectorOverlay" => new MediaVideoVectorOverlayEffectFactory().Create(in descriptor),
+                _ => null
+            };
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static float ReadOptionalFloat(
+        IReadOnlyDictionary<string, object?> props,
+        string key,
+        float fallback,
+        float min,
+        float max)
+    {
+        if (!props.TryGetValue(key, out object? raw) || raw is null)
+        {
+            return fallback;
+        }
+        try
+        {
+            float v = Convert.ToSingle(raw);
+            return float.IsFinite(v) ? Math.Clamp(v, min, max) : fallback;
+        }
+        catch
+        {
+            return fallback;
+        }
+    }
+
+    private static void AttachAudioTracks(
+        MediaComputeGraph graph,
+        MediaTimelineOutputNode timelineOutput,
+        MediaComposition composition,
+        List<MediaAudioSourceNode> clipAudioNodes,
+        TimeSpan totalDuration)
+    {
+        var allAudioSources = new List<MediaAudioSourceNode>(clipAudioNodes.Count + composition.BackgroundAudioTracks.Count);
+        for (int i = 0; i < clipAudioNodes.Count; i++)
+        {
+            allAudioSources.Add(clipAudioNodes[i]);
+        }
+        for (int i = 0; i < composition.BackgroundAudioTracks.Count; i++)
+        {
+            BackgroundAudioTrack track = composition.BackgroundAudioTracks[i];
+            var audioSrc = new MediaAudioSourceNode($"audio-bg-{i}")
+            {
+                SourceUri = track.ProGpuSourceUri,
+                Delay = track.Delay,
+                TrimStart = track.TrimTimeFromStart,
+                Duration = track.TrimmedDuration > TimeSpan.Zero ? track.TrimmedDuration : TimeSpan.MaxValue
+            };
+            audioSrc.GainTrack.DefaultValue = (float)track.Volume;
+            allAudioSources.Add(audioSrc);
+        }
+
+        if (allAudioSources.Count == 0)
+        {
+            return;
+        }
+
+        for (int i = 0; i < allAudioSources.Count; i++)
+        {
+            graph.AddNode(allAudioSources[i]);
+        }
+
+        // Cascade MediaAudioMixNodes if more than MaxInputChannels audio tracks exist
+        var currentLevelIds = new List<string>(allAudioSources.Count);
+        for (int i = 0; i < allAudioSources.Count; i++)
+        {
+            currentLevelIds.Add(allAudioSources[i].Id);
+        }
+
+        int mixIndex = 0;
+        while (currentLevelIds.Count > MediaAudioMixNode.MaxInputChannels)
+        {
+            var nextLevelIds = new List<string>();
+            for (int offset = 0; offset < currentLevelIds.Count; offset += MediaAudioMixNode.MaxInputChannels)
+            {
+                int chunkCount = Math.Min(MediaAudioMixNode.MaxInputChannels, currentLevelIds.Count - offset);
+                var subMix = new MediaAudioMixNode($"audio-submix-{mixIndex++}")
+                {
+                    TotalDuration = totalDuration
+                };
+                graph.AddNode(subMix);
+                for (int c = 0; c < chunkCount; c++)
+                {
+                    graph.ConnectAudio(currentLevelIds[offset + c], subMix.Id, MediaAudioMixNode.InputPortName(c));
+                }
+                nextLevelIds.Add(subMix.Id);
+            }
+            currentLevelIds = nextLevelIds;
+        }
+
+        var masterMix = new MediaAudioMixNode("audio-mix")
+        {
+            TotalDuration = totalDuration
+        };
+        graph.AddNode(masterMix);
+        for (int i = 0; i < currentLevelIds.Count; i++)
+        {
+            graph.ConnectAudio(currentLevelIds[i], masterMix.Id, MediaAudioMixNode.InputPortName(i));
+        }
+        graph.ConnectAudio(masterMix.Id, timelineOutput.Id);
     }
 }

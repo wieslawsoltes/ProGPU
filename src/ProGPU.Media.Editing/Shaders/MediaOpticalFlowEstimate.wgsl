@@ -20,9 +20,22 @@ fn load_feature(tex: texture_2d<f32>, coord: vec2<i32>, dims: vec2<i32>) -> vec3
     return textureLoad(tex, clamped, 0).xyz;
 }
 
-fn sample_coarse_flow(coord: vec2<i32>, coarseDims: vec2<i32>) -> vec4<f32> {
-    let c = clamp(coord / 2, vec2<i32>(0), coarseDims - vec2<i32>(1));
-    return textureLoad(coarseFlow, c, 0) * 2.0;
+fn sample_coarse_flow(coord: vec2<i32>, fineDims: vec2<i32>, coarseDims: vec2<i32>) -> vec4<f32> {
+    let fineF = max(vec2<f32>(fineDims), vec2<f32>(1.0));
+    let coarseF = max(vec2<f32>(coarseDims), vec2<f32>(1.0));
+    let ratio = fineF / coarseF;
+    let pos = (vec2<f32>(coord) + vec2<f32>(0.5)) * (coarseF / fineF) - vec2<f32>(0.5);
+    let maxC = coarseDims - vec2<i32>(1);
+    let p0 = clamp(vec2<i32>(floor(pos)), vec2<i32>(0), maxC);
+    let p1 = min(p0 + vec2<i32>(1), maxC);
+    let frac = clamp(pos - vec2<f32>(p0), vec2<f32>(0.0), vec2<f32>(1.0));
+
+    let f00 = textureLoad(coarseFlow, p0, 0);
+    let f10 = textureLoad(coarseFlow, vec2<i32>(p1.x, p0.y), 0);
+    let f01 = textureLoad(coarseFlow, vec2<i32>(p0.x, p1.y), 0);
+    let f11 = textureLoad(coarseFlow, p1, 0);
+    let upsampled = mix(mix(f00, f10, frac.x), mix(f01, f11, frac.x), frac.y);
+    return vec4<f32>(upsampled.xy * ratio, upsampled.zw * ratio);
 }
 
 fn patch_cost_forward(
@@ -81,7 +94,8 @@ fn estimate_direction(
     regWeight: f32,
     maxDisp: f32,
     isForward: bool) -> vec2<f32> {
-    let baseDisp = vec2<i32>(round(prior));
+    let clampedPrior = clamp(prior, vec2<f32>(-maxDisp), vec2<f32>(maxDisp));
+    let baseDisp = vec2<i32>(round(clampedPrior));
     var bestDisp = baseDisp;
     var bestCost = 1e20;
 
@@ -100,7 +114,7 @@ fn estimate_direction(
                 dataCost = patch_cost_backward(p, candidate, dims, patchRadius, gradWeight);
             }
 
-            let delta = candidateF - prior;
+            let delta = candidateF - clampedPrior;
             let totalCost = dataCost + regWeight * dot(delta, delta);
             if (totalCost < bestCost) {
                 bestCost = totalCost;
@@ -152,7 +166,7 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     var prior = vec4<f32>(0.0);
     if (params.config.z != 0u) {
         let coarseDims = vec2<i32>(textureDimensions(coarseFlow));
-        prior = sample_coarse_flow(p, coarseDims);
+        prior = sample_coarse_flow(p, dims, coarseDims);
     }
 
     let fwd = estimate_direction(
