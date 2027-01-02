@@ -26,4 +26,22 @@ theorem native_rhi_interop_contract_struct_sizes :
     8 ∣ 32 ∧ 8 ∣ 56 := by
   decide
 
+/-- `src/ProGPU.Tests/MediaComputeTimelineTests.cs`: RGBA8 pixel buffer byte length `w * h * 4`
+    is 4-byte aligned and sample pixel offset `(y * w + x) * 4 + 3 < w * h * 4` for all `x < w, y < h`. -/
+theorem media_compute_timeline_tests_rational_and_rgba_stride (w h x y : Nat)
+    (hx : x < w) (hy : y < h) :
+    4 ∣ (w * h * 4) ∧ (y * w + x) * 4 + 3 < w * h * 4 := by
+  constructor
+  · exact Nat.dvd_mul_left 4 (w * h)
+  · have h1 : y * w + x < h * w := by
+      have hy' : y ≤ h - 1 := Nat.le_sub_one_of_lt hy
+      have hm : y * w ≤ (h - 1) * w := Nat.mul_le_mul_right w hy'
+      have hpos : 0 < h := Nat.lt_of_le_of_lt (Nat.zero_le _) hy
+      have hprod : (h - 1) * w + w = h * w := by
+        rw [← Nat.add_one_mul]
+        rw [Nat.sub_add_cancel hpos]
+      omega
+    have hcomm : h * w = w * h := Nat.mul_comm h w
+    omega
+
 end ProGpuLean.Src.ProGPUTests.Root

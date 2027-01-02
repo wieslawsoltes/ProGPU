@@ -153,7 +153,7 @@
     {
       "path": "src/ProGPU.Linux.Media",
       "domain": "mediaAudioVideo",
-      "fileCount": 20,
+      "fileCount": 21,
       "primaryLaw": "ProGpuLean.Src.ProGPULinuxMedia.Root.linux_media_annexb_expansion_bounded"
     },
     {
@@ -165,7 +165,7 @@
     {
       "path": "src/ProGPU.Media.Editing",
       "domain": "mediaAudioVideo",
-      "fileCount": 8,
+      "fileCount": 30,
       "primaryLaw": "ProGpuLean.Src.ProGPUMediaEditing.Root.media_clip_trim_conservation"
     },
     {
@@ -543,7 +543,7 @@
     {
       "path": "src/ProGPU.Tests",
       "domain": "samplesTestsBench",
-      "fileCount": 488,
+      "fileCount": 489,
       "primaryLaw": "ProGpuLean.Src.ProGPUTests.Root.binary_glyph_visit_trace_lane_bounds"
     },
     {
@@ -633,7 +633,7 @@
     {
       "path": "src/ProGPU.Windows.Media",
       "domain": "mediaAudioVideo",
-      "fileCount": 13,
+      "fileCount": 14,
       "primaryLaw": "ProGpuLean.Src.ProGPUWindowsMedia.Root.windows_media_effect_plan_identity_iff"
     },
     {
@@ -650,5 +650,5 @@
     }
   ],
   "unitCount": 108,
-  "totalSourceFiles": 3967
+  "totalSourceFiles": 4011
 }

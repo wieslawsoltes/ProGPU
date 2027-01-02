@@ -72,6 +72,7 @@ public sealed partial class
         MediaCompositionExportRequest composition =
             request.Composition;
         if (!isBrowser ||
+            composition.HasComputeGraph ||
             request.Positions.Count == 0 ||
             !Enum.IsDefined(request.Precision) ||
             request.PixelWidth is 0 or > MaximumDimension ||

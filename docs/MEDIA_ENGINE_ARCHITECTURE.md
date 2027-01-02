@@ -3391,3 +3391,83 @@ contract also audits the new source for forbidden FFmpeg/GStreamer coupling.
 No external AAC implementation was installed for this checkpoint, so audible
 codec output quality, latency, bitrate control, and Linux hardware behavior
 remain provider-specific runtime gates.
+
+### GPU-Accelerated Audio/Video Compute Timeline checkpoint
+
+`ProGPU.Media.Editing` now provides a node-based, reflection-free GPU compute
+timeline graph (`MediaComputeGraph`, compiled by `MediaComputeGraphCompiler`
+into an immutable `CompiledMediaComputeGraph`) while preserving full
+UI-framework independence (referencing `ProGPU.Backend` and `ProGPU.Vector`
+only, with zero WinUI/Avalonia/WPF/WinForms dependencies).
+
+- **DAG compiler & texture slot allocation**: `MediaComputeGraphCompiler.Compile`
+  performs Kahn's topological sort (`O(V + E)`), validates typed `Video`/`Audio`
+  ports and cycle freedom, prunes nodes unreachable from `MediaTimelineOutputNode`,
+  and assigns non-aliasing transient GPU texture slots via live-range reuse
+  (`O(V * S)` for `S` live slots) so deep chains reuse at most 2–3 GPU textures
+  without in-place read/write hazards.
+- **Keyframe curves & analytic retiming**: `KeyframeTrack<T>` evaluates `Hold`,
+  `Linear`, `EaseIn`, `EaseOut`, `EaseInOut`, and cubic Bézier (`KeyframeEasing`,
+  Newton-Raphson + bisection fallback) in `O(log K)` per sample.
+  `RetimingCurve` supports exact piecewise integration of speed-ramp curves and
+  direct time remapping (`O(K)`), producing frame brackets (`FrameIndexA`,
+  `FrameIndexB`, `BlendAlpha`) and instantaneous speed derivatives for both
+  optical-flow video retiming and Catmull-Rom varispeed / 50%-overlap
+  Hann-windowed WSOLA pitch-preserving audio time-stretching
+  (`PreservePitch = true`).
+- **Real-time 3D LUT color grading**: `ColorLut3D` + `CubeLutParser` parse and
+  serialize Adobe/Iridas `.cube` 3D and 1D LUTs with FNV-1a content hashing and
+  CPU reference evaluation. `MediaLutGradeGpuExecutor` caches uploaded RGBA16F
+  3D textures in a true O(1) LRU (promoting hits on lookup) and dispatches
+  `Shaders/MediaLutGrade.wgsl` (`O(W * H)`) supporting exposure, white balance,
+  lift/gamma/gain, 3x4 affine matrix, sRGB/Linear/Rec.709/Log shaper curves, and
+  both trilinear and 6-simplex tetrahedral 3D LUT interpolation.
+- **Multi-scale GPU optical-flow retiming**: `MediaOpticalFlowGpuExecutor`
+  builds coarse-to-fine RGBA16F luma+gradient pyramids
+  (`MediaOpticalFlowDownsample.wgsl`), estimates bidirectional flow with
+  bilinear coarse-to-fine upsampling and parabolic subpixel refinement
+  (`MediaOpticalFlowEstimate.wgsl`), applies edge-preserving bilateral smoothing
+  (`MediaOpticalFlowSmooth.wgsl`), and warps intermediate frames with
+  forward-backward occlusion weighting (`MediaOpticalFlowWarp.wgsl`). Estimated
+  flow fields are keyed by `(prevSource, prevGen, prevContentToken, nextSource,
+  nextGen, nextContentToken, quality)` so slow-motion sub-frames reuse flow
+  without stale hits across reused scratch textures, and upstream optical-flow
+  inputs recursively evaluate arbitrary video subgraphs (sources, color grades,
+  blurs, vector overlays, composites, or nested retime nodes).
+- **Keyframed vector overlays sharing `ProGPU.Vector`**:
+  `KeyframedVectorOverlayElement` directly reuses `ProGPU.Vector.PathGeometry`
+  (including SVG paths and deferred boolean trees), `SolidColorBrush`,
+  `LinearGradientBrush`, `RadialGradientBrush`, and `Pen` (widened via
+  `StrokePathGeometry.TryCreateWidenedPath` with optional arc-length
+  `TrimStart`/`TrimEnd`). `MediaVectorOverlayGpuRenderer` shares
+  `ProGPU.Vector.PathAtlas` R8 analytical coverage tiles and composites them in
+  compute (`MediaVectorOverlayComposite.wgsl`) with keyframed 2D affine
+  transforms, brush `CoordinateTransform`, exact two-point focal radial
+  gradients (`GradientOrigin`), gradient stops, tint, opacity, and 10 blend
+  modes (including straight-alpha additive `Plus`).
+- **Synchronized audio mixing & hardware-encoded export pipelines**:
+  `MediaComputeTimelineEngine` renders video directly into any
+  `IMediaGpuEncoderFrame` (zero CPU video readback) or NV12 planes
+  (`RenderToNv12EncoderPlanes`) and renders retimed (WSOLA pitch-preserving or
+  varispeed), keyframed, fade-enveloped, `IMediaAudioProcessor`-processed PCM
+  blocks (`RenderAudioBlock`) with depth-indexed nested `MediaAudioMixNode`
+  scratch isolation. `MediaComputeGraphBuilder.FromComposition` lowers
+  multi-clip timelines (`MediaVideoOutOfRangeBehavior.Transparent`), clip and
+  overlay `UserData` / `VideoEffectDefinitions`, embedded clip audio, and
+  cascaded background audio tracks without reflection.
+  `MediaComputeExportPipeline.ExportAsync` drives a drift-free 128-bit rational
+  frame clock with bounded `IMediaGpuEncoderFrameSink` backpressure draining,
+  abort-on-failure slot disposal, and synchronized audio interleaving.
+  `MediaComposition.ProGpuComputeGraph` persists via zero-reflection JSON
+  (`MediaComputeGraphSerializer`) with strict schema/enum/finite-value
+  validation and attaches an immutable `IMediaCompositionComputeGraphSnapshot`
+  to `MediaCompositionExportRequest`; legacy exporters decline
+  `request.HasComputeGraph` fail-closed while
+  `MediaComputeTimelineExportProvider`,
+  `LinuxV4l2ComputeEncoderSessionFactory` (zero-copy WebGPU RGBA -> GBM NV12
+  DMA-BUF -> SyncFD -> V4L2 H.264 + pluggable AAC -> atomic ISO-BMFF MP4), and
+  `WindowsMediaFoundationComputeEncoderSessionFactory` (zero-readback DXGI
+  3-slot keyed-mutex ring -> Dawn D3D12 -> `IMFTrackedSample` -> Media
+  Foundation H.264 + AAC SinkWriter -> atomic MP4) execute compute timelines
+  natively.
+

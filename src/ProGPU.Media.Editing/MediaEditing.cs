@@ -468,6 +468,7 @@ public sealed class MediaComposition
         _overlayLayers = [];
     private readonly Dictionary<string, string> _userData =
         new(StringComparer.Ordinal);
+    private MediaComputeGraph? _computeGraph;
 
     public MediaComposition()
     {
@@ -482,6 +483,18 @@ public sealed class MediaComposition
 
     public IList<MediaOverlayLayer> OverlayLayers =>
         _overlayLayers;
+
+    /// <summary>
+    /// Gets or sets the optional node-based GPU Audio/Video compute timeline
+    /// graph attached to this composition (LUT grading, optical-flow retiming,
+    /// keyframed ProGPU.Vector overlays, compositing, and hardware export).
+    /// This is a ProGPU extension to the official MediaComposition surface.
+    /// </summary>
+    public MediaComputeGraph? ProGpuComputeGraph
+    {
+        get => _computeGraph;
+        set => _computeGraph = value;
+    }
 
     public TimeSpan Duration
     {
@@ -504,6 +517,21 @@ public sealed class MediaComposition
                     track.Delay.Ticks +
                     track.TrimmedDuration.Ticks);
                 ticks = Math.Max(ticks, Math.Max(0, endTicks));
+            }
+            if (ticks == 0 && _computeGraph is not null)
+            {
+                for (int index = 0;
+                     index < _computeGraph.Nodes.Count;
+                     index++)
+                {
+                    if (_computeGraph.Nodes[index] is
+                        MediaTimelineOutputNode output &&
+                        output.Duration > TimeSpan.Zero)
+                    {
+                        ticks = output.Duration.Ticks;
+                        break;
+                    }
+                }
             }
             return TimeSpan.FromTicks(ticks);
         }
@@ -538,6 +566,7 @@ public sealed class MediaComposition
         {
             clone._userData.Add(key, value);
         }
+        clone._computeGraph = _computeGraph?.Clone();
         return clone;
     }
 
@@ -668,6 +697,7 @@ public sealed class MediaComposition
     {
         uint naturalWidth = 1280;
         uint naturalHeight = 720;
+        bool foundNaturalDimensions = false;
         for (int index = 0;
              index < _clips.Count;
              index++)
@@ -680,7 +710,25 @@ public sealed class MediaComposition
             {
                 naturalWidth = video.Width;
                 naturalHeight = video.Height;
+                foundNaturalDimensions = true;
                 break;
+            }
+        }
+        if (!foundNaturalDimensions && _computeGraph is not null)
+        {
+            for (int index = 0;
+                 index < _computeGraph.Nodes.Count;
+                 index++)
+            {
+                if (_computeGraph.Nodes[index] is
+                    MediaTimelineOutputNode output &&
+                    output.Width != 0 &&
+                    output.Height != 0)
+                {
+                    naturalWidth = output.Width;
+                    naturalHeight = output.Height;
+                    break;
+                }
             }
         }
 
@@ -855,6 +903,13 @@ public sealed class MediaComposition
                 writer.WriteEndObject();
             }
             writer.WriteEndArray();
+            if (_computeGraph is not null)
+            {
+                writer.WritePropertyName("computeGraph");
+                MediaComputeGraphSerializer.WriteGraph(
+                    writer,
+                    _computeGraph);
+            }
             writer.WriteEndObject();
         }
 
@@ -916,6 +971,7 @@ public sealed class MediaComposition
             _overlayLayers.Add(
                 loaded.OverlayLayers[index].Clone());
         }
+        _computeGraph = loaded._computeGraph?.Clone();
     }
 
     public Task<TranscodeFailureReason> RenderToFileAsync(
@@ -1139,7 +1195,8 @@ public sealed class MediaComposition
             BackgroundAudioTracks =
                 Array.AsReadOnly(backgroundAudioTracks),
             OverlayLayers =
-                Array.AsReadOnly(overlayLayers)
+                Array.AsReadOnly(overlayLayers),
+            ComputeGraphSnapshot = _computeGraph?.Compile()
         };
     }
 
@@ -1450,6 +1507,19 @@ public sealed class MediaComposition
                 }
                 composition.OverlayLayers.Add(layer);
             }
+        }
+        if (root.TryGetProperty(
+                "computeGraph",
+                out JsonElement computeGraphElement) &&
+            computeGraphElement.ValueKind != JsonValueKind.Null)
+        {
+            if (computeGraphElement.ValueKind != JsonValueKind.Object)
+            {
+                throw new InvalidDataException(
+                    "'computeGraph' must be a JSON object.");
+            }
+            composition._computeGraph =
+                MediaComputeGraphSerializer.ReadGraph(computeGraphElement);
         }
         return composition;
     }

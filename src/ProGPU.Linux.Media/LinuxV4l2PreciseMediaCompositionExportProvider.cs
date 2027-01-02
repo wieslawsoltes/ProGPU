@@ -91,6 +91,7 @@ public sealed class
             request.EncodingProfile.AudioSubtype is
                 not null;
         if (!isLinux ||
+            request.HasComputeGraph ||
             request.TrimmingMode !=
                 MediaCompositionTrimmingMode.Precise ||
             request.Clips.Count == 0 ||

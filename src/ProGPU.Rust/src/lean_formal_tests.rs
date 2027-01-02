@@ -267,7 +267,7 @@ fn differential_shader_invariants_against_lean_oracle() {
     }
 
     queries.push("shader_count".to_string());
-    expected.push("144".to_string());
+    expected.push("152".to_string());
 
     if let Some(lines) = query_lean_oracle(&queries) {
         for (exp, got) in expected.iter().zip(lines.iter()) {

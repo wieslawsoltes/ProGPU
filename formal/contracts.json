@@ -25441,6 +25441,186 @@
       "file": "src/ProGPU.Text/OpenTypeTextShaper.cs",
       "pattern": "private readonly struct DesignUnitShapingCacheKey",
       "law": "ProGpuLean.Src.ProGPUText.Root.open_type_design_unit_cache_admissibility_and_bound"
+    },
+    {
+      "id": "src.pro_gpu_backend.gpu_texture_3d_view_array_layer_count",
+      "file": "src/ProGPU.Backend/GpuTexture.cs",
+      "pattern": "ArrayLayerCount = Dimension == GpuTextureDimension\\.Dimension3D \\? 1u : DepthOrArrayLayers",
+      "law": "ProGpuLean.Src.ProGPUBackend.RootFilesPart02.gpu_texture_3d_view_array_layer_count_one"
+    },
+    {
+      "id": "src.pro_gpu_media.media_export_request_has_compute_graph",
+      "file": "src/ProGPU.Media/Editing/MediaCompositionExport.cs",
+      "pattern": "public bool HasComputeGraph =>",
+      "law": "ProGpuLean.Src.ProGPUMedia.Editing.media_export_request_has_compute_graph_iff"
+    },
+    {
+      "id": "src.pro_gpu_android_media.android_legacy_export_rejects_compute_graph",
+      "file": "src/ProGPU.Android.Media/AndroidMediaCodecCompositionExportProvider.cs",
+      "pattern": "request\\.HasComputeGraph \\|\\|",
+      "law": "ProGpuLean.Src.ProGPUAndroidMedia.Root.android_legacy_media_providers_reject_compute_graph"
+    },
+    {
+      "id": "src.pro_gpu_apple_media.apple_legacy_export_rejects_compute_graph",
+      "file": "src/ProGPU.Apple.Media/AppleMediaCompositionExportProvider.cs",
+      "pattern": "request\\.HasComputeGraph \\|\\|",
+      "law": "ProGpuLean.Src.ProGPUAppleMedia.Root.apple_legacy_media_export_rejects_compute_graph"
+    },
+    {
+      "id": "src.pro_gpu_browser.browser_legacy_export_rejects_compute_graph",
+      "file": "src/ProGPU.Browser/BrowserWebGpuMediaCompositionExportProvider.cs",
+      "pattern": "request\\.HasComputeGraph \\|\\|",
+      "law": "ProGpuLean.Src.ProGPUBrowser.RootPart02.browser_legacy_media_providers_reject_compute_graph"
+    },
+    {
+      "id": "src.pro_gpu_linux_media.linux_v4l2_compute_encoder_session_factory",
+      "file": "src/ProGPU.Linux.Media/LinuxV4l2ComputeEncoderSessionFactory.cs",
+      "pattern": "public sealed class LinuxV4l2ComputeEncoderSessionFactory",
+      "law": "ProGpuLean.Src.ProGPULinuxMedia.RootFiles.linux_v4l2_compute_encoder_session_factory_lifecycle_close_fail_closed"
+    },
+    {
+      "id": "src.pro_gpu_windows_media.windows_mf_compute_encoder_session_factory",
+      "file": "src/ProGPU.Windows.Media/WindowsMediaFoundationComputeEncoderSessionFactory.cs",
+      "pattern": "public sealed class WindowsMediaFoundationComputeEncoderSessionFactory",
+      "law": "ProGpuLean.Src.ProGPUWindowsMedia.RootFiles.windows_media_foundation_compute_encoder_session_factory_lifecycle_close_fail_closed"
+    },
+    {
+      "id": "src.pro_gpu_media_editing.compute_timeline_color_lut3d",
+      "file": "src/ProGPU.Media.Editing/ComputeTimeline/ColorLut3D.cs",
+      "pattern": "public sealed class ColorLut3D",
+      "law": "ProGpuLean.Src.ProGPUMediaEditing.ComputeTimelineFiles.compute_timeline_color_lut3d_discriminants_valid"
+    },
+    {
+      "id": "src.pro_gpu_media_editing.compute_timeline_keyframe_track",
+      "file": "src/ProGPU.Media.Editing/ComputeTimeline/KeyframeTrack.cs",
+      "pattern": "public enum KeyframeInterpolation",
+      "law": "ProGpuLean.Src.ProGPUMediaEditing.ComputeTimelineFiles.compute_timeline_keyframe_track_discriminants_valid"
+    },
+    {
+      "id": "src.pro_gpu_media_editing.compute_timeline_keyframed_vector_overlay",
+      "file": "src/ProGPU.Media.Editing/ComputeTimeline/KeyframedVectorOverlay.cs",
+      "pattern": "public enum MediaComputeBlendMode",
+      "law": "ProGpuLean.Src.ProGPUMediaEditing.ComputeTimelineFiles.compute_timeline_keyframed_vector_overlay_discriminants_valid"
+    },
+    {
+      "id": "src.pro_gpu_media_editing.compute_timeline_media_composite_gpu_executor",
+      "file": "src/ProGPU.Media.Editing/ComputeTimeline/MediaCompositeGpuExecutor.cs",
+      "pattern": "public sealed unsafe class MediaCompositeGpuExecutor : IDisposable",
+      "law": "ProGpuLean.Src.ProGPUMediaEditing.ComputeTimelineFiles.compute_timeline_media_composite_gpu_executor_lifecycle_close_fail_closed"
+    },
+    {
+      "id": "src.pro_gpu_media_editing.compute_timeline_media_compute_export_pipeline",
+      "file": "src/ProGPU.Media.Editing/ComputeTimeline/MediaComputeExportPipeline.cs",
+      "pattern": "public static class MediaComputeExportPipeline",
+      "law": "ProGpuLean.Src.ProGPUMediaEditing.ComputeTimelineFiles.compute_timeline_media_compute_export_pipeline_bounded_clamp_order_safe"
+    },
+    {
+      "id": "src.pro_gpu_media_editing.compute_timeline_media_compute_graph",
+      "file": "src/ProGPU.Media.Editing/ComputeTimeline/MediaComputeGraph.cs",
+      "pattern": "public enum MediaVideoOutOfRangeBehavior",
+      "law": "ProGpuLean.Src.ProGPUMediaEditing.ComputeTimelineFiles.compute_timeline_media_compute_graph_discriminants_valid"
+    },
+    {
+      "id": "src.pro_gpu_media_editing.compute_timeline_media_compute_graph_compiler",
+      "file": "src/ProGPU.Media.Editing/ComputeTimeline/MediaComputeGraphCompiler.cs",
+      "pattern": "public sealed class CompiledMediaComputeGraph",
+      "law": "ProGpuLean.Src.ProGPUMediaEditing.ComputeTimelineFiles.compute_timeline_media_compute_graph_compiler_type_contract"
+    },
+    {
+      "id": "src.pro_gpu_media_editing.compute_timeline_media_compute_graph_serializer",
+      "file": "src/ProGPU.Media.Editing/ComputeTimeline/MediaComputeGraphSerializer.cs",
+      "pattern": "public static class MediaComputeGraphSerializer",
+      "law": "ProGpuLean.Src.ProGPUMediaEditing.ComputeTimelineFiles.compute_timeline_media_compute_graph_serializer_type_contract"
+    },
+    {
+      "id": "src.pro_gpu_media_editing.compute_timeline_media_compute_shaders",
+      "file": "src/ProGPU.Media.Editing/ComputeTimeline/MediaComputeShaders.cs",
+      "pattern": "public static class MediaComputeShaders",
+      "law": "ProGpuLean.Src.ProGPUMediaEditing.ComputeTimelineFiles.compute_timeline_media_compute_shaders_keys_distinct"
+    },
+    {
+      "id": "src.pro_gpu_media_editing.compute_timeline_media_compute_timeline_engine",
+      "file": "src/ProGPU.Media.Editing/ComputeTimeline/MediaComputeTimelineEngine.cs",
+      "pattern": "public sealed unsafe class MediaComputeTimelineEngine : IDisposable",
+      "law": "ProGpuLean.Src.ProGPUMediaEditing.ComputeTimelineFiles.compute_timeline_media_compute_timeline_engine_lifecycle_close_fail_closed"
+    },
+    {
+      "id": "src.pro_gpu_media_editing.compute_timeline_media_compute_video_effect_factories",
+      "file": "src/ProGPU.Media.Editing/ComputeTimeline/MediaComputeVideoEffectFactories.cs",
+      "pattern": "public static class MediaComputeGraphBuilder",
+      "law": "ProGpuLean.Src.ProGPUMediaEditing.ComputeTimelineFiles.compute_timeline_media_compute_video_effect_factories_type_contract"
+    },
+    {
+      "id": "src.pro_gpu_media_editing.compute_timeline_media_lut_grade_gpu_executor",
+      "file": "src/ProGPU.Media.Editing/ComputeTimeline/MediaLutGradeGpuExecutor.cs",
+      "pattern": "public sealed unsafe class MediaLutGradeGpuExecutor : IDisposable",
+      "law": "ProGpuLean.Src.ProGPUMediaEditing.ComputeTimelineFiles.compute_timeline_media_lut_grade_gpu_executor_lifecycle_close_fail_closed"
+    },
+    {
+      "id": "src.pro_gpu_media_editing.compute_timeline_media_optical_flow_gpu_executor",
+      "file": "src/ProGPU.Media.Editing/ComputeTimeline/MediaOpticalFlowGpuExecutor.cs",
+      "pattern": "public sealed unsafe class MediaOpticalFlowGpuExecutor : IDisposable",
+      "law": "ProGpuLean.Src.ProGPUMediaEditing.ComputeTimelineFiles.compute_timeline_media_optical_flow_gpu_executor_lifecycle_close_fail_closed"
+    },
+    {
+      "id": "src.pro_gpu_media_editing.compute_timeline_media_vector_overlay_gpu_renderer",
+      "file": "src/ProGPU.Media.Editing/ComputeTimeline/MediaVectorOverlayGpuRenderer.cs",
+      "pattern": "public sealed unsafe class MediaVectorOverlayGpuRenderer : IDisposable",
+      "law": "ProGpuLean.Src.ProGPUMediaEditing.ComputeTimelineFiles.compute_timeline_media_vector_overlay_gpu_renderer_lifecycle_close_fail_closed"
+    },
+    {
+      "id": "src.pro_gpu_media_editing.shaders_media_composite_blend",
+      "file": "src/ProGPU.Media.Editing/Shaders/MediaCompositeBlend.wgsl",
+      "pattern": "@compute @workgroup_size\\(16, 16\\)",
+      "law": "ProGpuLean.Src.ProGPUMediaEditing.ShadersFiles.shaders_media_composite_blend_channel_clamp_bounds"
+    },
+    {
+      "id": "src.pro_gpu_media_editing.shaders_media_lut_grade",
+      "file": "src/ProGPU.Media.Editing/Shaders/MediaLutGrade.wgsl",
+      "pattern": "@compute @workgroup_size\\(16, 16\\)",
+      "law": "ProGpuLean.Src.ProGPUMediaEditing.ShadersFiles.shaders_media_lut_grade_channel_clamp_bounds"
+    },
+    {
+      "id": "src.pro_gpu_media_editing.shaders_media_optical_flow_downsample",
+      "file": "src/ProGPU.Media.Editing/Shaders/MediaOpticalFlowDownsample.wgsl",
+      "pattern": "@compute @workgroup_size\\(16, 16\\)",
+      "law": "ProGpuLean.Src.ProGPUMediaEditing.ShadersFiles.shaders_media_optical_flow_downsample_channel_clamp_bounds"
+    },
+    {
+      "id": "src.pro_gpu_media_editing.shaders_media_optical_flow_estimate",
+      "file": "src/ProGPU.Media.Editing/Shaders/MediaOpticalFlowEstimate.wgsl",
+      "pattern": "@compute @workgroup_size\\(8, 8\\)",
+      "law": "ProGpuLean.Src.ProGPUMediaEditing.ShadersFiles.shaders_media_optical_flow_estimate_displacement_clamp_bounds"
+    },
+    {
+      "id": "src.pro_gpu_media_editing.shaders_media_optical_flow_smooth",
+      "file": "src/ProGPU.Media.Editing/Shaders/MediaOpticalFlowSmooth.wgsl",
+      "pattern": "@compute @workgroup_size\\(16, 16\\)",
+      "law": "ProGpuLean.Src.ProGPUMediaEditing.ShadersFiles.shaders_media_optical_flow_smooth_channel_clamp_bounds"
+    },
+    {
+      "id": "src.pro_gpu_media_editing.shaders_media_optical_flow_warp",
+      "file": "src/ProGPU.Media.Editing/Shaders/MediaOpticalFlowWarp.wgsl",
+      "pattern": "@compute @workgroup_size\\(16, 16\\)",
+      "law": "ProGpuLean.Src.ProGPUMediaEditing.ShadersFiles.shaders_media_optical_flow_warp_channel_clamp_bounds"
+    },
+    {
+      "id": "src.pro_gpu_media_editing.shaders_media_separable_blur",
+      "file": "src/ProGPU.Media.Editing/Shaders/MediaSeparableBlur.wgsl",
+      "pattern": "@compute @workgroup_size\\(16, 16\\)",
+      "law": "ProGpuLean.Src.ProGPUMediaEditing.ShadersFiles.shaders_media_separable_blur_channel_clamp_bounds"
+    },
+    {
+      "id": "src.pro_gpu_media_editing.shaders_media_vector_overlay_composite",
+      "file": "src/ProGPU.Media.Editing/Shaders/MediaVectorOverlayComposite.wgsl",
+      "pattern": "@compute @workgroup_size\\(16, 16\\)",
+      "law": "ProGpuLean.Src.ProGPUMediaEditing.ShadersFiles.shaders_media_vector_overlay_composite_channel_clamp_bounds"
+    },
+    {
+      "id": "src.pro_gpu_tests.media_compute_timeline_tests",
+      "file": "src/ProGPU.Tests/MediaComputeTimelineTests.cs",
+      "pattern": "public sealed class MediaComputeTimelineTests",
+      "law": "ProGpuLean.Src.ProGPUTests.Root.media_compute_timeline_tests_rational_and_rgba_stride"
     }
   ]
 }

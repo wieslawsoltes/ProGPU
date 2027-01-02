@@ -89,4 +89,11 @@ theorem windows_pcm16_mixer_buffer_capacity_and_subslice_safe (cur req maxCap of
     ProGpuLean.Core.Models.FileInvariants.sliceSafe (off + subOff) subLen total :=
   ⟨ProGpuLean.Core.Models.FileInvariants.grow_cap_bounds hreq, ProGpuLean.Core.Models.FileInvariants.subslice_safe h1 h2⟩
 
+/-- `src/ProGPU.Windows.Media/WindowsMediaFoundationComputeEncoderSessionFactory.cs` (L250-L325): WindowsMediaFoundationComputeEncoderSessionFactory.cs: DXGI/MF compute encoder session closes fail-closed, strictly advances generation, and keeps repeated close closed. -/
+theorem windows_media_foundation_compute_encoder_session_factory_lifecycle_close_fail_closed (s : ProGpuLean.Core.Models.FileInvariants.LifecycleState) :
+    (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s).isOpen = false ∧
+    s.generation < (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s).generation ∧
+    (ProGpuLean.Core.Models.FileInvariants.closeLifecycle (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s)).isOpen = false :=
+  ProGpuLean.Core.Models.FileInvariants.close_lifecycle_laws s
+
 end ProGpuLean.Src.ProGPUWindowsMedia.RootFiles

@@ -3,12 +3,16 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Description>Reusable non-destructive ProGPU media composition, project serialization, overlays, effects, and native export coordination.</Description>
-    <PackageDescription>Reusable non-destructive ProGPU media composition, project serialization, overlays, effects, and native export coordination.</PackageDescription>
-    <PackageTags>progpu;media;editing;composition;video;audio;cross-platform</PackageTags>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <IsAotCompatible>true</IsAotCompatible>
+    <Description>Reusable non-destructive ProGPU media composition, node-based GPU compute timeline, LUT grading, optical-flow retiming, keyframed vector overlays, project serialization, and hardware-encoded export coordination.</Description>
+    <PackageDescription>Reusable non-destructive ProGPU media composition, node-based GPU compute timeline, LUT grading, optical-flow retiming, keyframed vector overlays, project serialization, and hardware-encoded export coordination.</PackageDescription>
+    <PackageTags>progpu;media;editing;composition;timeline;compute;lut;optical-flow;vector;video;audio;cross-platform</PackageTags>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="..\ProGPU.Backend\ProGPU.Backend.csproj" />
     <ProjectReference Include="..\ProGPU.Media\ProGPU.Media.csproj" />
+    <ProjectReference Include="..\ProGPU.Vector\ProGPU.Vector.csproj" />
     <ProjectReference Include="..\ProGPU.WinRT\ProGPU.WinRT.csproj" />
   </ItemGroup>
   <ItemGroup>

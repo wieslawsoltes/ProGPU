@@ -73,6 +73,7 @@ public sealed class AndroidMediaCompositionThumbnailProvider :
         MediaCompositionExportRequest composition =
             request.Composition;
         if (!isAndroid ||
+            composition.HasComputeGraph ||
             request.Positions.Count == 0 ||
             !Enum.IsDefined(request.Precision) ||
             request.PixelWidth == 0 ||

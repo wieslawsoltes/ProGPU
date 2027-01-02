@@ -22,4 +22,12 @@ theorem browser_texture_limits_gen_fence_sound (storedGen reqGen val out : Nat) 
     omega
   · cases h
 
+/-- `src/ProGPU.Browser/BrowserWebGpuMediaCompositionExportProvider.cs` &
+    `BrowserWebGpuMediaCompositionThumbnailProvider.cs`: legacy Browser WebGPU providers
+    fail closed whenever `hasComputeGraph = true`. -/
+theorem browser_legacy_media_providers_reject_compute_graph (baseOk hasComputeGraph : Bool) :
+    hasComputeGraph = true → (baseOk && !hasComputeGraph) = false := by
+  intro h
+  simp [h]
+
 end ProGpuLean.Src.ProGPUBrowser.RootPart02

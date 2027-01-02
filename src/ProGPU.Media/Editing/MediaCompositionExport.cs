@@ -194,6 +194,19 @@ public sealed record MediaCompositionExportOverlayLayer(
     { get; init; }
 }
 
+/// <summary>
+/// Framework-neutral marker for an immutable compiled compute timeline graph
+/// attached to a <see cref="MediaCompositionExportRequest"/>. Providers that do
+/// not execute compute graphs inspect <see cref="MediaCompositionExportRequest.HasComputeGraph"/>
+/// and decline unsupported requests cleanly.
+/// </summary>
+public interface IMediaCompositionComputeGraphSnapshot
+{
+    int NodeCount { get; }
+
+    string SerializeToJson();
+}
+
 public sealed record MediaCompositionExportRequest(
     string DestinationPath,
     IReadOnlyList<MediaCompositionExportClip> Clips,
@@ -208,6 +221,26 @@ public sealed record MediaCompositionExportRequest(
     public IReadOnlyList<MediaCompositionExportOverlayLayer>
         OverlayLayers
     { get; init; } = [];
+
+    /// <summary>
+    /// Gets an optional immutable compiled compute timeline graph snapshot.
+    /// </summary>
+    public IMediaCompositionComputeGraphSnapshot?
+        ComputeGraphSnapshot
+    { get; init; }
+
+    /// <summary>
+    /// Gets an optional serialized JSON payload of the composition's GPU
+    /// compute timeline graph when transport crosses process or serializer boundaries.
+    /// </summary>
+    public string? ComputeGraphPayload { get; init; }
+
+    /// <summary>
+    /// True when the export request includes a GPU compute timeline graph.
+    /// </summary>
+    public bool HasComputeGraph =>
+        ComputeGraphSnapshot is not null ||
+        !string.IsNullOrEmpty(ComputeGraphPayload);
 }
 
 /// <summary>

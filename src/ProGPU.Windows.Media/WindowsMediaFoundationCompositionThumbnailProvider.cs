@@ -69,6 +69,7 @@ public sealed class
         MediaCompositionEncodingProfile profile =
             composition.EncodingProfile;
         if (!isWindows ||
+            composition.HasComputeGraph ||
             request.Positions.Count == 0 ||
             !Enum.IsDefined(request.Precision) ||
             request.PixelWidth is 0 or > MaximumDimension ||

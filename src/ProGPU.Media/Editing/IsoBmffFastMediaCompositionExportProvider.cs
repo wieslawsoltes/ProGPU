@@ -36,6 +36,7 @@ public sealed class IsoBmffFastMediaCompositionExportProvider :
             request.Clips.Count == 0 ||
             request.BackgroundAudioTracks.Count != 0 ||
             request.OverlayLayers.Count != 0 ||
+            request.HasComputeGraph ||
             !string.Equals(
                 request.EncodingProfile.ContainerSubtype,
                 "MPEG4",

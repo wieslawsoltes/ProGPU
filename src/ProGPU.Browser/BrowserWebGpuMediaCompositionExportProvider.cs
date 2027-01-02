@@ -54,6 +54,7 @@ public sealed partial class
     {
         ArgumentNullException.ThrowIfNull(request);
         if (!OperatingSystem.IsBrowser() ||
+            request.HasComputeGraph ||
             request.Clips.Count == 0 ||
             request.EncodingProfile.Width is 0 or > 8_192 ||
             request.EncodingProfile.Height is 0 or > 8_192 ||

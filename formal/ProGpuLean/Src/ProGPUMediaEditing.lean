@@ -1,2 +1,6 @@
 import ProGpuLean.Src.ProGPUMediaEditing.Root
 import ProGpuLean.Src.ProGPUMediaEditing.RootFiles
+import ProGpuLean.Src.ProGPUMediaEditing.ComputeTimeline
+import ProGpuLean.Src.ProGPUMediaEditing.ComputeTimelineFiles
+import ProGpuLean.Src.ProGPUMediaEditing.Shaders
+import ProGpuLean.Src.ProGPUMediaEditing.ShadersFiles
