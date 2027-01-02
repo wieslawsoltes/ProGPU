@@ -2920,7 +2920,16 @@ async function initializeGpu(request, canvas, executionMode, diagnostics,
     activeProfile = 0;
     diagnostics.push('Full profile downgraded: bgra8unorm-storage is unavailable; dependent Wavefront storage output is disabled.');
   }
-  state.context.configure({ device: state.device, format: state.format, alphaMode: 'premultiplied' });
+  state.colorSpace = 'srgb';
+  state.toneMappingMode = 'standard';
+  const supportsHdr = typeof globalThis.matchMedia === 'function' && globalThis.matchMedia('(dynamic-range: high)').matches;
+  const supportsDisplayP3 = typeof globalThis.matchMedia === 'function' && globalThis.matchMedia('(color-gamut: p3)').matches;
+  const canvasConfig = { device: state.device, format: state.format, alphaMode: 'premultiplied' };
+  if (webGpu.backendKind !== 'webgl2') {
+    canvasConfig.colorSpace = state.colorSpace;
+    canvasConfig.toneMapping = { mode: state.toneMappingMode };
+  }
+  state.context.configure(canvasConfig);
   publishTextureLimitsDevice(state.device, deviceGeneration);
 
   const adapterInfo = state.adapter.info;
@@ -2928,6 +2937,10 @@ async function initializeGpu(request, canvas, executionMode, diagnostics,
     isSupported: true,
     adapterName: adapterInfo?.description || adapterInfo?.device || adapterInfo?.vendor || 'WebGPU adapter',
     canvasFormat: state.format,
+    colorSpace: state.colorSpace,
+    toneMappingMode: state.toneMappingMode,
+    supportsHdr,
+    supportsDisplayP3,
     executionMode: executionMode === 'IsolatedWorker' ? 3 : executionMode === 'Worker' ? 2 : 1,
     requestedProfile: request.gpuProfile === 'Full' ? 1 : 0,
     activeProfile,
@@ -3869,6 +3882,28 @@ function execute(opcode, view, payload, payloadLength, absoluteBase) {
       const handle = view.getUint32(payload, true);
       state.resources.set(handle, state.context.getCurrentTexture());
       state.resourceMetadata.set(handle, { kind: 'texture', dimension: '2d' });
+      break;
+    }
+    case 27: {
+      const formatValue = enumValue(textureFormats, view.getUint32(payload, true), 'surface format');
+      const colorSpaceCode = view.getUint32(payload + 4, true);
+      const toneMappingCode = view.getUint32(payload + 8, true);
+      state.format = formatValue;
+      state.colorSpace = colorSpaceCode === 1 ? 'display-p3' : 'srgb';
+      state.toneMappingMode = toneMappingCode === 1 ? 'extended' : 'standard';
+      const canvasConfig = {
+        device: state.device,
+        format: state.format,
+        alphaMode: 'premultiplied',
+        colorSpace: state.colorSpace,
+        toneMapping: { mode: state.toneMappingMode }
+      };
+      try {
+        state.context.configure(canvasConfig);
+      } catch {
+        // Fallback when display-p3 / extended toneMapping is not supported by the browser version
+        state.context.configure({ device: state.device, format: state.format, alphaMode: 'premultiplied' });
+      }
       break;
     }
     case 30: {

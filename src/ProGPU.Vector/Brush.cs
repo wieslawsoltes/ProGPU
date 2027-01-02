@@ -33,6 +33,13 @@ public readonly struct PathGradientBlendStop
 public abstract class Brush
 {
     public float Opacity { get; set; } = 1.0f;
+
+    /// <summary>
+    /// Optional color space of colors stored on this brush (for example <see cref="ProGPU.Backend.ProGpuColorSpace.DisplayP3"/>,
+    /// <see cref="ProGPU.Backend.ProGpuColorSpace.Rec2020"/>, or <see cref="ProGPU.Backend.ProGpuColorSpace.LinearDisplayP3"/> for HDR values).
+    /// When <see langword="null"/>, the compositor's configured input color space (default sRGB) is assumed.
+    /// </summary>
+    public ProGPU.Backend.ProGpuColorSpace? ColorSpace { get; set; }
 }
 
 /// <summary>

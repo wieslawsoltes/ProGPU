@@ -13,7 +13,7 @@ namespace ProGPU.Browser;
 /// Browser implementation of the renderer-facing WebGPU seam. Silk pointer values are opaque,
 /// generation-checked browser resource tokens; no browser code dereferences them.
 /// </summary>
-public unsafe sealed partial class BrowserWebGpuApi : IWebGpuApi, IDisposable
+public unsafe sealed partial class BrowserWebGpuApi : IWebGpuApi, IWebGpuBrowserSurfaceColorApi, IDisposable
 {
     private readonly BrowserGpuHandlePool _handles = new();
     private readonly BrowserGpuCommandEncoder _commands;
@@ -682,6 +682,20 @@ public unsafe sealed partial class BrowserWebGpuApi : IWebGpuApi, IDisposable
         surfaceTexture->Suboptimal = false;
         surfaceTexture->Status = SurfaceGetCurrentTextureStatus.Success;
     }
+    public void ConfigureBrowserSurfaceColor(
+        TextureFormat format,
+        string colorSpace,
+        string toneMappingMode)
+    {
+        uint colorSpaceCode = string.Equals(colorSpace, "display-p3", StringComparison.OrdinalIgnoreCase) ? 1u : 0u;
+        uint toneMappingCode = string.Equals(toneMappingMode, "extended", StringComparison.OrdinalIgnoreCase) ? 1u : 0u;
+        var payload = _commands.BeginCommand(BrowserGpuOpcode.ConfigureSurfaceColor, 12);
+        WriteUInt32(payload, 0, (uint)format);
+        WriteUInt32(payload, 4, colorSpaceCode);
+        WriteUInt32(payload, 8, toneMappingCode);
+        _commands.CompleteCommand();
+    }
+
     // Browser canvas presentation is implicit in queue submission. Deferred releases join the
     // next frame packet so steady rendering remains one managed-to-JavaScript dispatch per frame.
     public void SurfacePresent(Surface* surface) { }

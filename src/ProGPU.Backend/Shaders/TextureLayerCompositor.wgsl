@@ -86,10 +86,11 @@ fn fs_main(
         sampled.a * parameters.layer.x,
         0.0,
         1.0);
+    let rgb = select(
+        clamp(filtered, vec3<f32>(0.0), vec3<f32>(1.0)),
+        filtered,
+        parameters.layer.y > 0.5);
     return vec4<f32>(
-        clamp(
-            filtered,
-            vec3<f32>(0.0),
-            vec3<f32>(1.0)) * alpha,
+        rgb * alpha,
         alpha);
 }

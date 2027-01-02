@@ -1,3 +1,5 @@
+using ProGPU.Media.Playback;
+
 namespace ProGPU.Media.Containers;
 
 /// <summary>
@@ -10,7 +12,23 @@ public readonly record struct MediaVideoStreamMetadata(
     uint Bitrate,
     uint FrameRateNumerator,
     uint FrameRateDenominator,
-    TimeSpan Duration);
+    TimeSpan Duration)
+{
+    /// <summary>
+    /// Parsed color primaries, transfer function, YUV matrix, and range from ISO-BMFF <c>colr</c> boxes.
+    /// </summary>
+    public MediaColorInfo? ColorInfo { get; init; }
+
+    /// <summary>
+    /// Parsed HDR mastering display and content light level metadata from ISO-BMFF <c>mdcv</c> / <c>clli</c> boxes.
+    /// </summary>
+    public MediaHdrMetadata? HdrMetadata { get; init; }
+
+    /// <summary>
+    /// Embedded ICC profile bytes extracted from ISO-BMFF <c>colr</c> (<c>rICC</c>/<c>prof</c>) boxes.
+    /// </summary>
+    public byte[]? IccProfile { get; init; }
+}
 
 /// <summary>
 /// Provider-neutral metadata for one encoded audio stream.
@@ -65,6 +83,28 @@ public static class MediaFileMetadataReader
             {
                 (uint numerator, uint denominator) =
                     CalculateFrameRate(track);
+                MediaColorInfo? colorInfo = track.ColorInfo;
+                if (colorInfo.HasValue && (track.HdrMetadata.HasValue || track.IccProfile is { Length: > 0 }))
+                {
+                    colorInfo = colorInfo.Value with
+                    {
+                        HdrMetadata = track.HdrMetadata ?? colorInfo.Value.HdrMetadata,
+                        IccProfile = track.IccProfile ?? colorInfo.Value.IccProfile
+                    };
+                }
+                else if (!colorInfo.HasValue && (track.HdrMetadata.HasValue || track.IccProfile is { Length: > 0 }))
+                {
+                    colorInfo = new MediaColorInfo(
+                        MediaColorPrimaries.Unknown,
+                        MediaTransferFunction.Unknown,
+                        MediaMatrixCoefficients.Unknown,
+                        FullRange: false)
+                    {
+                        HdrMetadata = track.HdrMetadata,
+                        IccProfile = track.IccProfile
+                    };
+                }
+
                 video.Add(
                     new MediaVideoStreamMetadata(
                         VideoSubtype(track.Codec),
@@ -73,7 +113,12 @@ public static class MediaFileMetadataReader
                         bitrate,
                         numerator,
                         denominator,
-                        trackDuration));
+                        trackDuration)
+                    {
+                        ColorInfo = colorInfo,
+                        HdrMetadata = track.HdrMetadata,
+                        IccProfile = track.IccProfile
+                    });
             }
             else if (track.Kind ==
                      IsoBmffTrackKind.Audio)

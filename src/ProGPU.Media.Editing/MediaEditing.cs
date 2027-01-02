@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Text.Json;
+using ProGPU.Backend;
 using ProGPU.Media.Containers;
 using ProGPU.Media.Editing;
 using Windows.Foundation.Collections;
@@ -164,6 +165,29 @@ public sealed class MediaClip
     /// </summary>
     public Color? ProGpuColor { get; }
 
+    /// <summary>
+    /// Gets the extended-range floating-point RGBA color for an HDR clip created by
+    /// <see cref="CreateFromHdrColor"/>.
+    /// </summary>
+    public System.Numerics.Vector4? ProGpuHdrColor { get; private init; }
+
+    /// <summary>
+    /// Gets or sets the source color space of this clip (for wide-gamut, HDR PQ/HLG, or linear media).
+    /// Populated automatically from ISO-BMFF <c>colr</c> metadata when available.
+    /// </summary>
+    public ProGpuColorSpace? ProGpuColorSpace { get; set; }
+
+    /// <summary>
+    /// Gets or sets the HDR mastering display and content light level metadata of this clip.
+    /// Populated automatically from ISO-BMFF <c>mdcv</c>/<c>clli</c> metadata when available.
+    /// </summary>
+    public HdrDisplayMetadata? ProGpuHdrMetadata { get; set; }
+
+    /// <summary>
+    /// Gets or sets an optional embedded ICC v2/v4 profile for this clip.
+    /// </summary>
+    public byte[]? ProGpuIccProfileBytes { get; set; }
+
     public static async Task<MediaClip> CreateFromFileAsync(
         StorageFile file)
     {
@@ -184,6 +208,18 @@ public sealed class MediaClip
                     source,
                     video.Duration,
                     null);
+                if (video.ColorInfo is { } colorInfo && colorInfo.RequiresColorManagement)
+                {
+                    clip.ProGpuColorSpace = colorInfo.ToProGpuColorSpace();
+                }
+                if (video.HdrMetadata is { } hdrMeta)
+                {
+                    clip.ProGpuHdrMetadata = hdrMeta.ToHdrDisplayMetadata();
+                }
+                if (video.IccProfile is { Length: > 0 } icc)
+                {
+                    clip.ProGpuIccProfileBytes = (byte[])icc.Clone();
+                }
                 var videoProperties =
                     new VideoEncodingProperties
                     {
@@ -245,6 +281,39 @@ public sealed class MediaClip
     }
 
     /// <summary>
+    /// Creates an extended-range floating-point solid-color clip for HDR / wide-gamut timelines
+    /// (for example linear Display P3 or Rec.2020 highlights exceeding 1.0 SDR white).
+    /// </summary>
+    public static MediaClip CreateFromHdrColor(
+        System.Numerics.Vector4 linearRgba,
+        TimeSpan originalDuration,
+        ProGpuColorSpace? colorSpace = null)
+    {
+        if (originalDuration <= TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(originalDuration));
+        }
+        if (!float.IsFinite(linearRgba.X) || !float.IsFinite(linearRgba.Y) ||
+            !float.IsFinite(linearRgba.Z) || !float.IsFinite(linearRgba.W))
+        {
+            throw new ArgumentOutOfRangeException(nameof(linearRgba), "HDR color components must be finite.");
+        }
+
+        var cs = colorSpace ?? ProGpuColorSpace.LinearDisplayP3;
+        var srgbApprox = cs.ConvertRgbTo(new System.Numerics.Vector3(linearRgba.X, linearRgba.Y, linearRgba.Z), ProGpuColorSpace.Srgb);
+        Color fallbackColor = Color.FromArgb(
+            (byte)Math.Clamp((int)MathF.Round(linearRgba.W * 255f), 0, 255),
+            (byte)Math.Clamp((int)MathF.Round(srgbApprox.X * 255f), 0, 255),
+            (byte)Math.Clamp((int)MathF.Round(srgbApprox.Y * 255f), 0, 255),
+            (byte)Math.Clamp((int)MathF.Round(srgbApprox.Z * 255f), 0, 255));
+        return new MediaClip(null, originalDuration, fallbackColor)
+        {
+            ProGpuHdrColor = linearRgba,
+            ProGpuColorSpace = cs
+        };
+    }
+
+    /// <summary>
     /// Creates a provider-backed URI clip. This is a ProGPU extension for
     /// desktop, mobile, and browser targets where a WinRT StorageFile is not
     /// available.
@@ -278,6 +347,10 @@ public sealed class MediaClip
             _originalDuration,
             ProGpuColor)
         {
+            ProGpuHdrColor = ProGpuHdrColor,
+            ProGpuColorSpace = ProGpuColorSpace,
+            ProGpuHdrMetadata = ProGpuHdrMetadata,
+            ProGpuIccProfileBytes = ProGpuIccProfileBytes is { } icc ? (byte[])icc.Clone() : null,
             _trimTimeFromStart =
                 _trimTimeFromStart,
             _trimTimeFromEnd =
@@ -509,12 +582,30 @@ public sealed class MediaComposition
         }
     }
 
+    private MediaCompositionColorPipeline _colorPipeline = MediaCompositionColorPipeline.SdrSrgb;
+
     public IDictionary<string, string> UserData =>
         _userData;
 
+    /// <summary>
+    /// Configures end-to-end linear-light compositing, wide-gamut working/output spaces,
+    /// HDR mastering luminance metadata, ICC profiling, and shader-based tone mapping.
+    /// </summary>
+    public MediaCompositionColorPipeline ProGpuColorPipeline
+    {
+        get => _colorPipeline;
+        set => _colorPipeline = value ?? throw new ArgumentNullException(nameof(value));
+    }
+
     public MediaComposition Clone()
     {
-        var clone = new MediaComposition();
+        var clone = new MediaComposition
+        {
+            _colorPipeline = _colorPipeline with
+            {
+                OutputIccProfileBytes = _colorPipeline.OutputIccProfileBytes is { } icc ? (byte[])icc.Clone() : null
+            }
+        };
         foreach (MediaClip clip in _clips)
         {
             clone.Clips.Add(clip.Clone());
@@ -751,6 +842,11 @@ public sealed class MediaComposition
             writer.WriteStartObject();
             writer.WriteNumber("version", ProjectFormatVersion);
             WriteStringMap(writer, "userData", _userData);
+            if (_colorPipeline is not null && !_colorPipeline.IsDefaultSdr)
+            {
+                writer.WritePropertyName("colorPipeline");
+                WriteColorPipeline(writer, _colorPipeline);
+            }
             writer.WriteStartArray("clips");
             foreach (MediaClip clip in _clips)
             {
@@ -894,6 +990,7 @@ public sealed class MediaComposition
         _backgroundAudioTracks.Clear();
         _overlayLayers.Clear();
         _userData.Clear();
+        _colorPipeline = loaded._colorPipeline;
         foreach (MediaClip clip in loaded.Clips)
         {
             _clips.Add(clip.Clone());
@@ -1113,6 +1210,7 @@ public sealed class MediaComposition
                 };
         }
 
+        var colorPipeline = ProGpuColorPipeline ?? MediaCompositionColorPipeline.SdrSrgb;
         var encoding =
             new MediaCompositionEncodingProfile(
                 profile.ContainerSubtype,
@@ -1125,7 +1223,15 @@ public sealed class MediaComposition
                 profile.FrameRateDenominator,
                 profile.AudioBitrate,
                 profile.AudioSampleRate,
-                profile.AudioChannelCount);
+                profile.AudioChannelCount)
+            {
+                ColorSpace = colorPipeline.OutputColorSpace,
+                HdrMetadata = colorPipeline.DisplayMetadata,
+                ToneMapping = colorPipeline.ToneMapping,
+                EnableLinearCompositing = colorPipeline.EnableLinearCompositing,
+                BitDepth = colorPipeline.OutputBitDepth,
+                OutputIccProfile = colorPipeline.OutputIccProfileBytes
+            };
         return new MediaCompositionExportRequest(
             destinationPath,
             Array.AsReadOnly(clips),
@@ -1139,7 +1245,11 @@ public sealed class MediaComposition
             BackgroundAudioTracks =
                 Array.AsReadOnly(backgroundAudioTracks),
             OverlayLayers =
-                Array.AsReadOnly(overlayLayers)
+                Array.AsReadOnly(overlayLayers),
+            WorkingColorSpace = colorPipeline.WorkingColorSpace,
+            EnableLinearCompositing = colorPipeline.EnableLinearCompositing,
+            ToneMapping = colorPipeline.ToneMapping,
+            DisplayMetadata = colorPipeline.DisplayMetadata
         };
     }
 
@@ -1178,6 +1288,10 @@ public sealed class MediaComposition
                 audio?.SampleRate ?? 0,
             SourceAudioChannelCount =
                 audio?.ChannelCount ?? 0,
+            SourceColorSpace = clip.ProGpuColorSpace,
+            SourceHdrMetadata = clip.ProGpuHdrMetadata,
+            SourceIccProfile = clip.ProGpuIccProfileBytes,
+            HdrSolidColor = clip.ProGpuHdrColor,
             AudioEffectDefinitions =
                 SnapshotEffects(
                     clip.AudioEffectDefinitions),
@@ -1275,6 +1389,11 @@ public sealed class MediaComposition
 
         var composition = new MediaComposition();
         ReadStringMap(root, "userData", composition._userData);
+        if (root.TryGetProperty("colorPipeline", out JsonElement pipelineElement) &&
+            pipelineElement.ValueKind == JsonValueKind.Object)
+        {
+            composition.ProGpuColorPipeline = ReadColorPipeline(pipelineElement);
+        }
         if (!root.TryGetProperty(
                 "clips",
                 out JsonElement clipsElement) ||
@@ -1482,6 +1601,27 @@ public sealed class MediaComposition
                 TimeSpan.FromTicks(durationTicks));
         }
         else if (element.TryGetProperty(
+                     "hdrColor",
+                     out JsonElement hdrColorElement) &&
+                 hdrColorElement.ValueKind == JsonValueKind.Array &&
+                 hdrColorElement.GetArrayLength() == 4)
+        {
+            var hdrVec = new System.Numerics.Vector4(
+                (float)hdrColorElement[0].GetDouble(),
+                (float)hdrColorElement[1].GetDouble(),
+                (float)hdrColorElement[2].GetDouble(),
+                (float)hdrColorElement[3].GetDouble());
+            ProGpuColorSpace? clipSpace = null;
+            if (element.TryGetProperty("colorSpace", out JsonElement csEl))
+            {
+                clipSpace = MediaCompositionColorEffects.ParseColorSpaceToken(csEl.GetString(), ProGpuColorSpace.LinearDisplayP3);
+            }
+            clip = MediaClip.CreateFromHdrColor(
+                hdrVec,
+                TimeSpan.FromTicks(durationTicks),
+                clipSpace);
+        }
+        else if (element.TryGetProperty(
                      "argbColor",
                      out JsonElement colorElement))
         {
@@ -1493,6 +1633,25 @@ public sealed class MediaComposition
         {
             throw new InvalidDataException(
                 "A clip must contain a source URI or a color.");
+        }
+
+        if (element.TryGetProperty("colorSpace", out JsonElement clipColorSpaceEl) &&
+            clip.ProGpuColorSpace is null)
+        {
+            clip.ProGpuColorSpace = MediaCompositionColorEffects.ParseColorSpaceToken(
+                clipColorSpaceEl.GetString(),
+                ProGpuColorSpace.Srgb);
+        }
+        if (element.TryGetProperty("hdrMetadata", out JsonElement clipHdrEl) &&
+            clipHdrEl.ValueKind == JsonValueKind.Object)
+        {
+            clip.ProGpuHdrMetadata = ReadHdrMetadata(clipHdrEl);
+        }
+        if (element.TryGetProperty("iccProfileBase64", out JsonElement clipIccEl) &&
+            clipIccEl.ValueKind == JsonValueKind.String &&
+            !string.IsNullOrWhiteSpace(clipIccEl.GetString()))
+        {
+            clip.ProGpuIccProfileBytes = Convert.FromBase64String(clipIccEl.GetString()!);
         }
 
         if (element.TryGetProperty(
@@ -1610,6 +1769,30 @@ public sealed class MediaComposition
                 "argbColor",
                 PackColor(color));
         }
+        if (clip.ProGpuHdrColor is System.Numerics.Vector4 hdrColor)
+        {
+            writer.WriteStartArray("hdrColor");
+            writer.WriteNumberValue(hdrColor.X);
+            writer.WriteNumberValue(hdrColor.Y);
+            writer.WriteNumberValue(hdrColor.Z);
+            writer.WriteNumberValue(hdrColor.W);
+            writer.WriteEndArray();
+        }
+        if (clip.ProGpuColorSpace is not null)
+        {
+            writer.WriteString(
+                "colorSpace",
+                MediaCompositionColorEffects.FormatColorSpaceToken(clip.ProGpuColorSpace));
+        }
+        if (clip.ProGpuHdrMetadata is { } clipHdrMeta)
+        {
+            writer.WritePropertyName("hdrMetadata");
+            WriteHdrMetadata(writer, clipHdrMeta);
+        }
+        if (clip.ProGpuIccProfileBytes is { Length: > 0 } clipIcc)
+        {
+            writer.WriteString("iccProfileBase64", Convert.ToBase64String(clipIcc));
+        }
         writer.WriteNumber(
             "originalDurationTicks",
             clip.OriginalDuration.Ticks);
@@ -1653,6 +1836,107 @@ public sealed class MediaComposition
             clip.VideoEffectDefinitions);
         writer.WriteEndObject();
     }
+
+    private static void WriteColorPipeline(Utf8JsonWriter writer, MediaCompositionColorPipeline pipeline)
+    {
+        writer.WriteStartObject();
+        writer.WriteBoolean("enableLinearCompositing", pipeline.EnableLinearCompositing);
+        writer.WriteString("workingColorSpace", MediaCompositionColorEffects.FormatColorSpaceToken(pipeline.WorkingColorSpace));
+        writer.WriteString("outputColorSpace", MediaCompositionColorEffects.FormatColorSpaceToken(pipeline.OutputColorSpace));
+        writer.WriteNumber("outputBitDepth", pipeline.OutputBitDepth);
+        writer.WritePropertyName("toneMapping");
+        writer.WriteStartObject();
+        var tm = pipeline.ToneMapping.Sanitize();
+        writer.WriteString("operator", tm.Operator.ToString());
+        writer.WriteString("gamutMapping", tm.GamutMapping.ToString());
+        writer.WriteNumber("exposureEv", tm.ExposureEv);
+        writer.WriteNumber("whitePoint", tm.WhitePoint);
+        writer.WriteNumber("sourcePeakLuminanceNits", tm.SourcePeakLuminanceNits);
+        writer.WriteNumber("displayPeakLuminanceNits", tm.DisplayPeakLuminanceNits);
+        writer.WriteNumber("paperWhiteNits", tm.PaperWhiteNits);
+        writer.WriteNumber("contrast", tm.Contrast);
+        writer.WriteNumber("saturation", tm.Saturation);
+        writer.WriteBoolean("enableDithering", tm.EnableDithering);
+        writer.WriteEndObject();
+        writer.WritePropertyName("displayMetadata");
+        WriteHdrMetadata(writer, pipeline.DisplayMetadata);
+        if (pipeline.OutputIccProfileBytes is { Length: > 0 } icc)
+        {
+            writer.WriteString("outputIccProfileBase64", Convert.ToBase64String(icc));
+        }
+        writer.WriteEndObject();
+    }
+
+    private static MediaCompositionColorPipeline ReadColorPipeline(JsonElement el)
+    {
+        bool linear = el.TryGetProperty("enableLinearCompositing", out var linEl) && linEl.GetBoolean();
+        ProGpuColorSpace working = el.TryGetProperty("workingColorSpace", out var wkEl)
+            ? MediaCompositionColorEffects.ParseColorSpaceToken(wkEl.GetString(), linear ? ProGpuColorSpace.LinearSrgb : ProGpuColorSpace.Srgb)
+            : (linear ? ProGpuColorSpace.LinearSrgb : ProGpuColorSpace.Srgb);
+        ProGpuColorSpace output = el.TryGetProperty("outputColorSpace", out var outEl)
+            ? MediaCompositionColorEffects.ParseColorSpaceToken(outEl.GetString(), ProGpuColorSpace.Srgb)
+            : ProGpuColorSpace.Srgb;
+        uint bitDepth = el.TryGetProperty("outputBitDepth", out var bdEl) ? bdEl.GetUInt32() : 8u;
+
+        ToneMappingOptions tm = ToneMappingOptions.None;
+        if (el.TryGetProperty("toneMapping", out var tmEl) && tmEl.ValueKind == JsonValueKind.Object)
+        {
+            var op = tmEl.TryGetProperty("operator", out var opEl) && Enum.TryParse<ToneMappingOperator>(opEl.GetString(), true, out var parsedOp)
+                ? parsedOp : ToneMappingOperator.None;
+            var gm = tmEl.TryGetProperty("gamutMapping", out var gmEl) && Enum.TryParse<GamutMappingMode>(gmEl.GetString(), true, out var parsedGm)
+                ? parsedGm : GamutMappingMode.SoftDesaturate;
+            tm = new ToneMappingOptions(
+                Operator: op,
+                GamutMapping: gm,
+                ExposureEv: tmEl.TryGetProperty("exposureEv", out var expEl) ? (float)expEl.GetDouble() : 0f,
+                WhitePoint: tmEl.TryGetProperty("whitePoint", out var wpEl) ? (float)wpEl.GetDouble() : 4f,
+                SourcePeakLuminanceNits: tmEl.TryGetProperty("sourcePeakLuminanceNits", out var spEl) ? (float)spEl.GetDouble() : 1000f,
+                DisplayPeakLuminanceNits: tmEl.TryGetProperty("displayPeakLuminanceNits", out var dpEl) ? (float)dpEl.GetDouble() : HdrDisplayMetadata.DefaultPaperWhiteNits,
+                PaperWhiteNits: tmEl.TryGetProperty("paperWhiteNits", out var pwEl) ? (float)pwEl.GetDouble() : HdrDisplayMetadata.DefaultPaperWhiteNits,
+                Contrast: tmEl.TryGetProperty("contrast", out var cEl) ? (float)cEl.GetDouble() : 1f,
+                Saturation: tmEl.TryGetProperty("saturation", out var sEl) ? (float)sEl.GetDouble() : 1f,
+                EnableDithering: !tmEl.TryGetProperty("enableDithering", out var dEl) || dEl.GetBoolean()).Sanitize();
+        }
+
+        HdrDisplayMetadata meta = el.TryGetProperty("displayMetadata", out var metaEl) && metaEl.ValueKind == JsonValueKind.Object
+            ? ReadHdrMetadata(metaEl)
+            : HdrDisplayMetadata.Sdr;
+
+        byte[]? outputIcc = el.TryGetProperty("outputIccProfileBase64", out var iccEl) && iccEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(iccEl.GetString())
+            ? Convert.FromBase64String(iccEl.GetString()!)
+            : null;
+
+        return new MediaCompositionColorPipeline
+        {
+            EnableLinearCompositing = linear,
+            WorkingColorSpace = working,
+            OutputColorSpace = output,
+            ToneMapping = tm,
+            DisplayMetadata = meta,
+            OutputBitDepth = bitDepth,
+            OutputIccProfileBytes = outputIcc
+        };
+    }
+
+    private static void WriteHdrMetadata(Utf8JsonWriter writer, HdrDisplayMetadata meta)
+    {
+        writer.WriteStartObject();
+        writer.WriteNumber("paperWhiteNits", meta.PaperWhiteNits);
+        writer.WriteNumber("maxLuminanceNits", meta.MaxLuminanceNits);
+        writer.WriteNumber("minLuminanceNits", meta.MinLuminanceNits);
+        writer.WriteNumber("maxContentLightLevelNits", meta.MaxContentLightLevelNits);
+        writer.WriteNumber("maxFrameAverageLightLevelNits", meta.MaxFrameAverageLightLevelNits);
+        writer.WriteNumber("outputReferenceWhiteNits", meta.OutputReferenceWhiteNits);
+        writer.WriteEndObject();
+    }
+
+    private static HdrDisplayMetadata ReadHdrMetadata(JsonElement el) => new(
+        PaperWhiteNits: el.TryGetProperty("paperWhiteNits", out var pwEl) ? (float)pwEl.GetDouble() : HdrDisplayMetadata.DefaultPaperWhiteNits,
+        MaxLuminanceNits: el.TryGetProperty("maxLuminanceNits", out var maxEl) ? (float)maxEl.GetDouble() : HdrDisplayMetadata.DefaultPaperWhiteNits,
+        MinLuminanceNits: el.TryGetProperty("minLuminanceNits", out var minEl) ? (float)minEl.GetDouble() : 0.005f,
+        MaxContentLightLevelNits: el.TryGetProperty("maxContentLightLevelNits", out var cllEl) ? (float)cllEl.GetDouble() : 0f,
+        MaxFrameAverageLightLevelNits: el.TryGetProperty("maxFrameAverageLightLevelNits", out var fallEl) ? (float)fallEl.GetDouble() : 0f,
+        OutputReferenceWhiteNits: el.TryGetProperty("outputReferenceWhiteNits", out var refEl) ? (float)refEl.GetDouble() : HdrDisplayMetadata.DefaultPaperWhiteNits);
 
     private static void WriteVideoEncodingProperties(
         Utf8JsonWriter writer,

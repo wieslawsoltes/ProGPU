@@ -15,7 +15,9 @@ public enum MediaVideoPixelFormat
     Rgba8,
     Bgra8,
     Nv12,
-    P010
+    P010,
+    Rgba16Float,
+    Rgb10a2
 }
 
 public enum MediaColorPrimaries
@@ -23,7 +25,9 @@ public enum MediaColorPrimaries
     Unknown,
     Bt709,
     Bt2020,
-    DisplayP3
+    DisplayP3,
+    Bt601,
+    AdobeRgb
 }
 
 public enum MediaTransferFunction
@@ -45,11 +49,132 @@ public enum MediaMatrixCoefficients
     Bt2020NonConstantLuminance
 }
 
+/// <summary>
+/// Mastering display and content light level HDR metadata (SMPTE ST.2086 / CTA-861.3).
+/// </summary>
+public readonly record struct MediaHdrMetadata(
+    float MaxMasteringLuminanceNits = 1000f,
+    float MinMasteringLuminanceNits = 0.005f,
+    float MaxContentLightLevelNits = 1000f,
+    float MaxFrameAverageLightLevelNits = 400f,
+    float PaperWhiteNits = HdrDisplayMetadata.DefaultPaperWhiteNits)
+{
+    public HdrDisplayMetadata ToHdrDisplayMetadata() => new(
+        MaxLuminanceNits: MaxMasteringLuminanceNits > 0f ? MaxMasteringLuminanceNits : 1000f,
+        MinLuminanceNits: MathF.Max(0f, MinMasteringLuminanceNits),
+        MaxContentLightLevelNits: MaxContentLightLevelNits,
+        MaxFrameAverageLightLevelNits: MaxFrameAverageLightLevelNits,
+        PaperWhiteNits: PaperWhiteNits > 0f ? PaperWhiteNits : HdrDisplayMetadata.DefaultPaperWhiteNits);
+}
+
 public readonly record struct MediaColorInfo(
     MediaColorPrimaries Primaries,
     MediaTransferFunction TransferFunction,
     MediaMatrixCoefficients Matrix,
-    bool FullRange);
+    bool FullRange)
+{
+    public MediaHdrMetadata? HdrMetadata { get; init; }
+    public byte[]? IccProfile { get; init; }
+
+    public bool IsHdr =>
+        TransferFunction is MediaTransferFunction.Pq or MediaTransferFunction.Hlg ||
+        HdrMetadata.HasValue;
+
+    public bool IsWideGamut =>
+        Primaries is MediaColorPrimaries.DisplayP3 or MediaColorPrimaries.Bt2020 or MediaColorPrimaries.AdobeRgb;
+
+    public bool RequiresColorManagement =>
+        IsHdr ||
+        IsWideGamut ||
+        TransferFunction is MediaTransferFunction.Linear or MediaTransferFunction.Bt709 ||
+        IccProfile is { Length: > 0 };
+
+    public ProGpuColorSpace ToProGpuColorSpace()
+    {
+        if (IccProfile is { Length: > 0 } iccBytes &&
+            IccColorProfile.TryParse(iccBytes, out var parsed) &&
+            parsed is not null &&
+            ProGpuColorSpace.FromIccProfile(parsed) is { } iccSpace)
+        {
+            return iccSpace;
+        }
+
+        ColorGamut gamut = Primaries switch
+        {
+            MediaColorPrimaries.DisplayP3 => ColorGamut.DisplayP3,
+            MediaColorPrimaries.Bt2020 => ColorGamut.Rec2020,
+            MediaColorPrimaries.AdobeRgb => ColorGamut.AdobeRgb,
+            _ => ColorGamut.Srgb
+        };
+
+        float paperWhite = HdrMetadata?.PaperWhiteNits is > 0f and float pw
+            ? pw
+            : HdrDisplayMetadata.DefaultPaperWhiteNits;
+        float peakNits = HdrMetadata?.MaxMasteringLuminanceNits is > 0f and float pk
+            ? pk
+            : 1000f;
+
+        return (gamut, TransferFunction) switch
+        {
+            (ColorGamut.Srgb, MediaTransferFunction.Linear) => ProGpuColorSpace.LinearSrgb,
+            (ColorGamut.DisplayP3, MediaTransferFunction.Linear) => ProGpuColorSpace.LinearDisplayP3,
+            (ColorGamut.Rec2020, MediaTransferFunction.Linear) => ProGpuColorSpace.LinearRec2020,
+            (ColorGamut.AdobeRgb, MediaTransferFunction.Linear) => ProGpuColorSpace.LinearAdobeRgb,
+            (ColorGamut.DisplayP3, MediaTransferFunction.Srgb or MediaTransferFunction.Unknown) => ProGpuColorSpace.DisplayP3,
+            (ColorGamut.Rec2020, MediaTransferFunction.Pq) =>
+                MathF.Abs(paperWhite - HdrDisplayMetadata.DefaultPaperWhiteNits) < 0.5f
+                    ? ProGpuColorSpace.Hdr10PqRec2020
+                    : ProGpuColorSpace.CreateRgb(
+                        ColorTransferParameters.CreatePq(paperWhite),
+                        ColorMatrix3x3.Rec2020ToXyzD50,
+                        $"HDR10 PQ Rec.2020 ({paperWhite:0} nits)",
+                        isExtendedRange: true),
+            (ColorGamut.Rec2020, MediaTransferFunction.Hlg) =>
+                MathF.Abs(paperWhite - HdrDisplayMetadata.DefaultPaperWhiteNits) < 0.5f &&
+                MathF.Abs(peakNits - 1000f) < 1f
+                    ? ProGpuColorSpace.HlgRec2020
+                    : ProGpuColorSpace.CreateRgb(
+                        ColorTransferParameters.CreateHlg(peakNits, paperWhite),
+                        ColorMatrix3x3.Rec2020ToXyzD50,
+                        $"HLG Rec.2020 ({peakNits:0} nits)",
+                        isExtendedRange: true),
+            (ColorGamut.Rec2020, MediaTransferFunction.Srgb or MediaTransferFunction.Unknown) => ProGpuColorSpace.Rec2020,
+            (ColorGamut.Rec2020, MediaTransferFunction.Bt709) => ProGpuColorSpace.CreateRgb(
+                ColorTransferParameters.Bt709,
+                ColorMatrix3x3.Rec2020ToXyzD50,
+                "Rec.2020 BT.709 TRC"),
+            (ColorGamut.DisplayP3, MediaTransferFunction.Pq) => ProGpuColorSpace.CreateRgb(
+                ColorTransferParameters.CreatePq(paperWhite),
+                ColorMatrix3x3.DisplayP3ToXyzD50,
+                "Display P3 PQ",
+                isExtendedRange: true),
+            (ColorGamut.DisplayP3, MediaTransferFunction.Hlg) => ProGpuColorSpace.CreateRgb(
+                ColorTransferParameters.CreateHlg(peakNits, paperWhite),
+                ColorMatrix3x3.DisplayP3ToXyzD50,
+                "Display P3 HLG",
+                isExtendedRange: true),
+            (ColorGamut.DisplayP3, MediaTransferFunction.Bt709) => ProGpuColorSpace.CreateRgb(
+                ColorTransferParameters.Bt709,
+                ColorMatrix3x3.DisplayP3ToXyzD50,
+                "Display P3 BT.709 TRC"),
+            (ColorGamut.AdobeRgb, _) => ProGpuColorSpace.AdobeRgb,
+            (_, MediaTransferFunction.Pq) => ProGpuColorSpace.CreateRgb(
+                ColorTransferParameters.CreatePq(paperWhite),
+                ColorMatrix3x3.SrgbToXyzD50,
+                "BT.709 PQ",
+                isExtendedRange: true),
+            (_, MediaTransferFunction.Hlg) => ProGpuColorSpace.CreateRgb(
+                ColorTransferParameters.CreateHlg(peakNits, paperWhite),
+                ColorMatrix3x3.SrgbToXyzD50,
+                "BT.709 HLG",
+                isExtendedRange: true),
+            (_, MediaTransferFunction.Bt709) => ProGpuColorSpace.Bt709,
+            _ => ProGpuColorSpace.Srgb
+        };
+    }
+
+    public HdrDisplayMetadata? ToHdrDisplayMetadata() => HdrMetadata?.ToHdrDisplayMetadata();
+}
 
 public readonly record struct MediaGpuFrameDescriptor(
     long Sequence,

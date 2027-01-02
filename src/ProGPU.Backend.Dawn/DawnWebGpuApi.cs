@@ -23,6 +23,7 @@ public sealed unsafe class DawnWebGpuApi :
     IWebGpuRenderPassExtendedApi,
     IWebGpuExternalSurfaceApi,
     IWebGpuExternalSurfacePresentationApi,
+    IWebGpuExternalSurfaceColorApi,
     IWebGpuTextureLimitsSource
 {
     private const int MaxDescriptorItems = 256;
@@ -1126,6 +1127,22 @@ public sealed unsafe class DawnWebGpuApi :
         bool vsync)
     {
         return PresentationSurface(surface).ConfigureExternal(width, height, vsync);
+    }
+
+    public SwapChainColorState ConfigureExternalSurfaceColor(
+        SW.Surface* surface,
+        uint width,
+        uint height,
+        bool vsync,
+        SwapChainColorConfiguration colorConfiguration,
+        out SW.PresentMode presentMode)
+    {
+        return PresentationSurface(surface).ConfigureExternalColor(
+            width,
+            height,
+            vsync,
+            colorConfiguration,
+            out presentMode);
     }
 
     internal SW.Surface* AttachPresentationSurface(

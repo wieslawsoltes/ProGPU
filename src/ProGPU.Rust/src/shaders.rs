@@ -107,7 +107,11 @@ pub const PATH_OPERATION: &str = shader!("PathOpGeometry");
 /// Original separate ordered output-record finalizer.
 pub const PATH_OPERATION_FINALIZER: &str = shader!("PathOpRecordFinalizer");
 /// Original fused RGB/YUV, color matrix, spherical image effect.
+/// Canonical image effect shader (color adjustments, blur, planar YUV, spherical).
 pub const IMAGE_EFFECT: &str = include_str!("../../ProGPU.Scene/Shaders/ImageEffect.wgsl");
+/// Canonical single-pass color-managed & HDR/tone-mapped image/video effect shader.
+pub const COLOR_MANAGED_IMAGE_EFFECT: &str =
+    include_str!("../../ProGPU.Scene/Shaders/ColorManagedImageEffect.wgsl");
 /// Original paired-tap filterable image Gaussian kernel.
 pub const IMAGE_BLUR: &str = shader!("TextureGaussianBlur");
 /// Original integer-load unfilterable planar Gaussian kernel.
@@ -132,6 +136,8 @@ pub const PATH_SIGNED_ROWS: &str = shader!("PathSignedWindingEvaluate");
 pub const PATH_SIGNED_PACK: &str = shader!("PathSignedWindingCoverage");
 /// Original uniform-backdrop group blending.
 pub const GROUP_BLEND: &str = shader!("GroupBlend");
+/// Canonical end-to-end linear color management, ICC 3D LUT, tone mapping, and HDR output resolve shader.
+pub const COLOR_MANAGEMENT_RESOLVE: &str = shader!("ColorManagementResolve");
 /// Original separately submitted pixel-layer effects.
 pub const LAYER_EFFECTS: &str = shader!("LayerEffects");
 /// Original legacy bytecode-effect wrapper; validated body is inserted at preparation.
@@ -351,6 +357,7 @@ pub const MODULES: &[(&str, &str)] = &[
     ("path_signed_pack", PATH_SIGNED_PACK),
     ("clip_compose", CLIP_COMPOSE),
     ("image_effect", IMAGE_EFFECT),
+    ("color_managed_image_effect", COLOR_MANAGED_IMAGE_EFFECT),
     ("image_blur", IMAGE_BLUR),
     ("image_blur_unfilterable", IMAGE_BLUR_UNFILTERABLE),
     ("vector", VECTOR),
@@ -363,6 +370,7 @@ pub const MODULES: &[(&str, &str)] = &[
     ("texture", TEXTURE),
     ("mip_generator", MIP_GENERATOR),
     ("advanced_blend", ADVANCED_BLEND),
+    ("color_management_resolve", COLOR_MANAGEMENT_RESOLVE),
     ("target_clear", TARGET_CLEAR),
     ("blur_horizontal", BLUR_HORIZONTAL),
     ("blur_vertical", BLUR_VERTICAL),

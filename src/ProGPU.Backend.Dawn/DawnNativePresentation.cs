@@ -353,7 +353,8 @@ public sealed unsafe partial class DawnGpuContext
                 surface,
                 format,
                 alphaMode,
-                capabilities.PresentModes);
+                capabilities.PresentModes,
+                capabilities.Formats);
         }
         catch
         {
@@ -486,9 +487,31 @@ public sealed unsafe partial class DawnGpuContext
         }
     }
 
-    private static W.TextureFormat SelectSurfaceFormat(
-        IReadOnlyList<W.TextureFormat> formats)
+    internal static W.TextureFormat SelectSurfaceFormat(
+        IReadOnlyList<W.TextureFormat> formats,
+        SwapChainColorConfiguration? colorConfiguration = null)
     {
+        if (colorConfiguration is not null &&
+            colorConfiguration.Preset != SwapChainColorPreset.LegacySrgb)
+        {
+            var silkList = new SW.TextureFormat[formats.Count];
+            int count = 0;
+            for (int i = 0; i < formats.Count; i++)
+            {
+                if (TryToSilkFormat(formats[i], out var silkFmt))
+                {
+                    silkList[count++] = silkFmt;
+                }
+            }
+            if (count > 0)
+            {
+                SW.TextureFormat selected = SwapChainColorNegotiator.ChooseSurfaceFormat(
+                    silkList.AsSpan(0, count),
+                    colorConfiguration);
+                return ToWebGpuSharpFormat(selected);
+            }
+        }
+
         if (formats.Contains(W.TextureFormat.BGRA8Unorm))
         {
             return W.TextureFormat.BGRA8Unorm;
@@ -500,6 +523,30 @@ public sealed unsafe partial class DawnGpuContext
         throw new NotSupportedException(
             "The Dawn surface exposes neither BGRA8Unorm nor RGBA8Unorm.");
     }
+
+    internal static W.PredefinedColorSpace ResolveDawnColorSpace(
+        ProGpuColorSpace outputColorSpace,
+        bool isLinearFormat)
+    {
+        ArgumentNullException.ThrowIfNull(outputColorSpace);
+        if (isLinearFormat)
+        {
+            return outputColorSpace.Gamut is ColorGamut.DisplayP3 or ColorGamut.Rec2020
+                ? W.PredefinedColorSpace.DisplayP3Linear
+                : W.PredefinedColorSpace.SRGBLinear;
+        }
+
+        return outputColorSpace.Gamut is ColorGamut.DisplayP3 or ColorGamut.Rec2020
+            ? W.PredefinedColorSpace.DisplayP3
+            : W.PredefinedColorSpace.SRGB;
+    }
+
+    internal static W.ToneMappingMode ResolveDawnToneMappingMode(
+        bool isHdrActive,
+        bool isLinearFormat) =>
+        isHdrActive && isLinearFormat
+            ? W.ToneMappingMode.Extended
+            : W.ToneMappingMode.Standard;
 
     internal static W.CompositeAlphaMode SelectAlphaMode(
         IReadOnlyList<W.CompositeAlphaMode> modes,
@@ -541,17 +588,42 @@ public sealed unsafe partial class DawnGpuContext
             "The Dawn surface exposes no composite alpha mode.");
     }
 
+    internal static bool TryToSilkFormat(
+        W.TextureFormat format,
+        out SW.TextureFormat silkFormat)
+    {
+        switch (format)
+        {
+            case W.TextureFormat.BGRA8Unorm:
+                silkFormat = SW.TextureFormat.Bgra8Unorm;
+                return true;
+            case W.TextureFormat.BGRA8UnormSrgb:
+                silkFormat = SW.TextureFormat.Bgra8UnormSrgb;
+                return true;
+            case W.TextureFormat.RGBA8Unorm:
+                silkFormat = SW.TextureFormat.Rgba8Unorm;
+                return true;
+            case W.TextureFormat.RGBA8UnormSrgb:
+                silkFormat = SW.TextureFormat.Rgba8UnormSrgb;
+                return true;
+            case W.TextureFormat.RGB10A2Unorm:
+                silkFormat = SW.TextureFormat.Rgb10A2Unorm;
+                return true;
+            case W.TextureFormat.RGBA16Float:
+                silkFormat = SW.TextureFormat.Rgba16float;
+                return true;
+            default:
+                silkFormat = SW.TextureFormat.Undefined;
+                return false;
+        }
+    }
+
     internal static SW.TextureFormat ToSilkFormat(
         W.TextureFormat format) =>
-        format switch
-        {
-            W.TextureFormat.BGRA8Unorm =>
-                SW.TextureFormat.Bgra8Unorm,
-            W.TextureFormat.RGBA8Unorm =>
-                SW.TextureFormat.Rgba8Unorm,
-            _ => throw new NotSupportedException(
-                $"Unsupported Dawn presentation format {format}.")
-        };
+        TryToSilkFormat(format, out var silkFormat)
+            ? silkFormat
+            : throw new NotSupportedException(
+                $"Unsupported Dawn presentation format {format}.");
 
     internal static W.TextureFormat ToWebGpuSharpFormat(
         SW.TextureFormat format) =>
@@ -559,8 +631,16 @@ public sealed unsafe partial class DawnGpuContext
         {
             SW.TextureFormat.Bgra8Unorm =>
                 W.TextureFormat.BGRA8Unorm,
+            SW.TextureFormat.Bgra8UnormSrgb =>
+                W.TextureFormat.BGRA8UnormSrgb,
             SW.TextureFormat.Rgba8Unorm =>
                 W.TextureFormat.RGBA8Unorm,
+            SW.TextureFormat.Rgba8UnormSrgb =>
+                W.TextureFormat.RGBA8UnormSrgb,
+            SW.TextureFormat.Rgb10A2Unorm =>
+                W.TextureFormat.RGB10A2Unorm,
+            SW.TextureFormat.Rgba16float =>
+                W.TextureFormat.RGBA16Float,
             _ => throw new NotSupportedException(
                 $"Unsupported ProGPU presentation format {format}.")
         };
@@ -595,11 +675,14 @@ public sealed unsafe class DawnNativePresentationSurface : IDisposable
     private readonly DawnGpuContext _owner;
     private IDisposable? _ownerLifetime;
     private SurfaceHandle _surface;
-    private readonly W.TextureFormat _format;
+    private readonly W.TextureFormat[] _advertisedFormats;
+    private W.TextureFormat _format;
     private readonly W.CompositeAlphaMode _alphaMode;
     private readonly W.PresentMode _vsyncPresentMode;
     private readonly W.PresentMode _uncappedPresentMode;
     private W.PresentMode _presentMode;
+    private SwapChainColorConfiguration _colorConfiguration = SwapChainColorConfiguration.LegacySrgb;
+    private SwapChainColorState _colorState;
     private uint _width;
     private uint _height;
     private bool _configured;
@@ -610,7 +693,8 @@ public sealed unsafe class DawnNativePresentationSurface : IDisposable
         SurfaceHandle surface,
         W.TextureFormat format,
         W.CompositeAlphaMode alphaMode,
-        ReadOnlySpan<W.PresentMode> presentModes)
+        ReadOnlySpan<W.PresentMode> presentModes,
+        W.TextureFormat[]? advertisedFormats = null)
     {
         _vsyncPresentMode = DawnSurfacePresentModePolicy.Select(true, presentModes);
         _uncappedPresentMode = DawnSurfacePresentModePolicy.Select(false, presentModes);
@@ -619,11 +703,15 @@ public sealed unsafe class DawnNativePresentationSurface : IDisposable
         _ownerLifetime = owner.AcquireLifetimeLease();
         _surface = surface;
         _format = format;
+        _advertisedFormats = advertisedFormats is { Length: > 0 } ? advertisedFormats : [format];
         _alphaMode = alphaMode;
+        _colorState = SwapChainColorState.CreateLegacy(DawnGpuContext.ToSilkFormat(format));
     }
 
     public SW.TextureFormat Format =>
         DawnGpuContext.ToSilkFormat(_format);
+
+    public SwapChainColorState ColorState => _colorState;
 
     public bool UsesPremultipliedAlpha =>
         _alphaMode == W.CompositeAlphaMode.Premultiplied;
@@ -766,6 +854,54 @@ public sealed unsafe class DawnNativePresentationSurface : IDisposable
         }
     }
 
+    internal SwapChainColorState ConfigureExternalColor(
+        uint width,
+        uint height,
+        bool vsync,
+        SwapChainColorConfiguration colorConfiguration,
+        out SW.PresentMode presentMode)
+    {
+        ArgumentNullException.ThrowIfNull(colorConfiguration);
+        if (width == 0 || height == 0)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(width),
+                "Presentation dimensions must be nonzero.");
+        }
+
+        lock (_owner.Context.RenderLock)
+        {
+            ObjectDisposedException.ThrowIf(
+                _surface == SurfaceHandle.Null,
+                this);
+
+            W.TextureFormat selectedFormat = DawnGpuContext.SelectSurfaceFormat(
+                _advertisedFormats,
+                colorConfiguration);
+            W.PresentMode selectedMode = vsync ? _vsyncPresentMode : _uncappedPresentMode;
+            bool colorChanged = !Equals(_colorConfiguration, colorConfiguration) || _format != selectedFormat;
+
+            _colorConfiguration = colorConfiguration;
+            _format = selectedFormat;
+            _colorState = SwapChainColorNegotiator.ResolveState(
+                DawnGpuContext.ToSilkFormat(selectedFormat),
+                colorConfiguration,
+                probedDisplayMetadata: null);
+
+            if (colorChanged)
+            {
+                Configure(width, height, selectedMode);
+            }
+            else
+            {
+                ConfigureIfNeeded(width, height, selectedMode);
+            }
+
+            presentMode = DawnSurfacePresentModePolicy.ToSilk(_presentMode);
+            return _colorState;
+        }
+    }
+
     internal void GetCurrentTexture(SW.SurfaceTexture* target)
     {
         ArgumentNullException.ThrowIfNull(target);
@@ -849,11 +985,41 @@ public sealed unsafe class DawnNativePresentationSurface : IDisposable
             throw new InvalidOperationException(
                 "The Dawn presentation device is lost.");
         }
+
+        W.SurfaceColorManagement colorManagement = default;
+        W.ChainedStruct* nextInChain = null;
+        if (_colorConfiguration.Preset != SwapChainColorPreset.LegacySrgb)
+        {
+            colorManagement = new W.SurfaceColorManagement
+            {
+                Chain = new W.ChainedStruct
+                {
+                    Next = null,
+                    SType = W.SType.SurfaceColorManagement
+                },
+                ColorSpace = DawnGpuContext.ResolveDawnColorSpace(
+                    _colorState.OutputColorSpace,
+                    _colorState.IsLinearHardwareFormat),
+                ToneMappingMode = DawnGpuContext.ResolveDawnToneMappingMode(
+                    _colorState.IsHdrActive,
+                    _colorState.IsLinearHardwareFormat)
+            };
+            nextInChain = &colorManagement.Chain;
+        }
+
+        W.TextureFormat aliasViewFormat = default;
+        bool useAliasViewFormat = _colorConfiguration.AllowSrgbViewAliasing &&
+                                  SwapChainColorNegotiator.TryGetSrgbAliasFormat(Format, out var silkAlias) &&
+                                  TryMapAlias(silkAlias, out aliasViewFormat);
+
         var configuration = new SurfaceConfigurationFFI
         {
+            NextInChain = nextInChain,
             Device = _owner.Device,
             Format = _format,
             Usage = W.TextureUsage.RenderAttachment,
+            ViewFormatCount = useAliasViewFormat ? 1u : 0u,
+            ViewFormats = useAliasViewFormat ? &aliasViewFormat : null,
             Width = width,
             Height = height,
             PresentMode = presentMode,
@@ -870,6 +1036,20 @@ public sealed unsafe class DawnNativePresentationSurface : IDisposable
         _height = height;
         _presentMode = presentMode;
         _configured = true;
+    }
+
+    private static bool TryMapAlias(SW.TextureFormat silkFormat, out W.TextureFormat dawnFormat)
+    {
+        try
+        {
+            dawnFormat = DawnGpuContext.ToWebGpuSharpFormat(silkFormat);
+            return true;
+        }
+        catch (NotSupportedException)
+        {
+            dawnFormat = default;
+            return false;
+        }
     }
 
     public void Dispose()

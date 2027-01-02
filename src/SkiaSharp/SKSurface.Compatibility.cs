@@ -74,13 +74,14 @@ public partial class SKSurface
                 srcY);
         }
 
+        var readbackInfo = CreateBackingTextureReadbackInfo();
         var readbackPixels = ReadBackingTexturePixels();
         fixed (byte* readbackAddress = readbackPixels)
         {
             using var gpuSource = new SKPixmap(
-                CreateBackingTextureReadbackInfo(),
+                readbackInfo,
                 (IntPtr)readbackAddress,
-                checked(_width * 4));
+                readbackInfo.RowBytes);
             return gpuSource.ReadPixels(
                 dstInfo,
                 dstPixels,

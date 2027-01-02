@@ -49,10 +49,14 @@ public unsafe sealed class BrowserGpuContext : IDisposable
         _disposed = true;
     }
 
-    private static TextureFormat ParseTextureFormat(string format) => format switch
+    internal static TextureFormat ParseTextureFormat(string format) => format switch
     {
         "bgra8unorm" => TextureFormat.Bgra8Unorm,
+        "bgra8unorm-srgb" => TextureFormat.Bgra8UnormSrgb,
         "rgba8unorm" => TextureFormat.Rgba8Unorm,
+        "rgba8unorm-srgb" => TextureFormat.Rgba8UnormSrgb,
+        "rgba16float" => TextureFormat.Rgba16float,
+        "rgb10a2unorm" => TextureFormat.Rgb10A2Unorm,
         _ => throw new NotSupportedException($"The browser canvas format '{format}' is unsupported.")
     };
 }

@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Text;
+using ProGPU.Media.Playback;
 
 namespace ProGPU.Media.Containers;
 
@@ -63,6 +64,9 @@ internal sealed record IsoBmffTrack(
     internal IsoBmffEdit[] EditList { get; init; } = [];
     internal string Language { get; init; } = string.Empty;
     internal string Name { get; init; } = string.Empty;
+    internal MediaColorInfo? ColorInfo { get; init; }
+    internal MediaHdrMetadata? HdrMetadata { get; init; }
+    internal byte[]? IccProfile { get; init; }
 }
 
 internal sealed record IsoBmffMovie(
@@ -673,8 +677,132 @@ internal sealed class IsoBmffDemuxer
                             ? (configuration[21] & 0x03) + 1
                             : 0;
             }
+            else if (child.Type == BoxType.Colr)
+            {
+                ParseColrBox(child, builder);
+            }
+            else if (child.Type == BoxType.Mdcv)
+            {
+                ParseMdcvBox(child, builder);
+            }
+            else if (child.Type == BoxType.Clli)
+            {
+                ParseClliBox(child, builder);
+            }
             position = child.End;
         }
+    }
+
+    private void ParseColrBox(in Box box, TrackBuilder builder)
+    {
+        long length = box.End - box.PayloadStart;
+        if (length < 4)
+        {
+            return;
+        }
+
+        Span<byte> colorType = stackalloc byte[4];
+        ReadAt(box.PayloadStart, colorType);
+
+        if (colorType.SequenceEqual("nclx"u8) || colorType.SequenceEqual("nclc"u8))
+        {
+            if (length < 10)
+            {
+                return;
+            }
+            Span<byte> payload = stackalloc byte[7];
+            int toRead = length >= 11 ? 7 : 6;
+            ReadAt(box.PayloadStart + 4, payload[..toRead]);
+            ushort primariesCode = BinaryPrimitives.ReadUInt16BigEndian(payload[0..2]);
+            ushort transferCode = BinaryPrimitives.ReadUInt16BigEndian(payload[2..4]);
+            ushort matrixCode = BinaryPrimitives.ReadUInt16BigEndian(payload[4..6]);
+            bool fullRange = toRead == 7 && (payload[6] & 0x80) != 0;
+
+            MediaColorPrimaries primaries = primariesCode switch
+            {
+                1 => MediaColorPrimaries.Bt709,
+                5 or 6 => MediaColorPrimaries.Bt601,
+                9 => MediaColorPrimaries.Bt2020,
+                11 or 12 => MediaColorPrimaries.DisplayP3,
+                _ => MediaColorPrimaries.Unknown
+            };
+            MediaTransferFunction transfer = transferCode switch
+            {
+                1 or 6 or 14 or 15 => MediaTransferFunction.Bt709,
+                8 => MediaTransferFunction.Linear,
+                13 => MediaTransferFunction.Srgb,
+                16 => MediaTransferFunction.Pq,
+                18 => MediaTransferFunction.Hlg,
+                _ => MediaTransferFunction.Unknown
+            };
+            MediaMatrixCoefficients matrix = matrixCode switch
+            {
+                0 => MediaMatrixCoefficients.Identity,
+                1 => MediaMatrixCoefficients.Bt709,
+                5 or 6 => MediaMatrixCoefficients.Bt601,
+                9 => MediaMatrixCoefficients.Bt2020NonConstantLuminance,
+                _ => MediaMatrixCoefficients.Unknown
+            };
+
+            builder.ColorInfo = new MediaColorInfo(primaries, transfer, matrix, fullRange)
+            {
+                HdrMetadata = builder.HdrMetadata,
+                IccProfile = builder.IccProfile
+            };
+        }
+        else if (colorType.SequenceEqual("rICC"u8) || colorType.SequenceEqual("prof"u8))
+        {
+            long iccLength = length - 4;
+            if (iccLength is >= 128 and <= MaximumCodecConfigurationBytes)
+            {
+                byte[] iccBytes = new byte[checked((int)iccLength)];
+                ReadAt(box.PayloadStart + 4, iccBytes);
+                builder.IccProfile = iccBytes;
+            }
+        }
+    }
+
+    private void ParseMdcvBox(in Box box, TrackBuilder builder)
+    {
+        // SMPTE ST.2086 mastering display color volume: 24 bytes
+        // [0..11]: G/B/R primaries (16-bit), [12..15]: white point (16-bit),
+        // [16..19]: max display mastering luminance (uint32, 0.0001 cd/m^2),
+        // [20..23]: min display mastering luminance (uint32, 0.0001 cd/m^2).
+        long length = box.End - box.PayloadStart;
+        if (length < 24)
+        {
+            return;
+        }
+        Span<byte> payload = stackalloc byte[24];
+        ReadAt(box.PayloadStart, payload);
+        float maxNits = BinaryPrimitives.ReadUInt32BigEndian(payload[16..20]) / 10000f;
+        float minNits = BinaryPrimitives.ReadUInt32BigEndian(payload[20..24]) / 10000f;
+        var current = builder.HdrMetadata ?? new MediaHdrMetadata();
+        builder.HdrMetadata = current with
+        {
+            MaxMasteringLuminanceNits = maxNits > 0f ? maxNits : current.MaxMasteringLuminanceNits,
+            MinMasteringLuminanceNits = minNits >= 0f ? minNits : current.MinMasteringLuminanceNits
+        };
+    }
+
+    private void ParseClliBox(in Box box, TrackBuilder builder)
+    {
+        // CTA-861.3 content light level info: 4 bytes (uint16 MaxCLL, uint16 MaxFALL in cd/m^2)
+        long length = box.End - box.PayloadStart;
+        if (length < 4)
+        {
+            return;
+        }
+        Span<byte> payload = stackalloc byte[4];
+        ReadAt(box.PayloadStart, payload);
+        ushort maxCll = BinaryPrimitives.ReadUInt16BigEndian(payload[0..2]);
+        ushort maxFall = BinaryPrimitives.ReadUInt16BigEndian(payload[2..4]);
+        var current = builder.HdrMetadata ?? new MediaHdrMetadata();
+        builder.HdrMetadata = current with
+        {
+            MaxContentLightLevelNits = maxCll,
+            MaxFrameAverageLightLevelNits = maxFall
+        };
     }
 
     private TimeEntry[] ReadTimeEntries(
@@ -976,6 +1104,9 @@ internal sealed class IsoBmffDemuxer
         public TimeEntry[] CompositionTimeEntries = [];
         public SampleToChunkEntry[] SampleToChunkEntries = [];
         public HashSet<int>? SyncSamples;
+        public MediaColorInfo? ColorInfo;
+        public MediaHdrMetadata? HdrMetadata;
+        public byte[]? IccProfile;
 
         public IsoBmffTrack? Build()
         {
@@ -1047,7 +1178,13 @@ internal sealed class IsoBmffDemuxer
                 Language =
                     Language,
                 Name =
-                    Name
+                    Name,
+                ColorInfo =
+                    ColorInfo,
+                HdrMetadata =
+                    HdrMetadata,
+                IccProfile =
+                    IccProfile
             };
         }
 
@@ -1199,5 +1336,8 @@ internal sealed class IsoBmffDemuxer
         public const uint Wvtt = 0x7776_7474;
         public const uint AvcC = 0x6176_6343;
         public const uint HvcC = 0x6876_6343;
+        public const uint Colr = 0x636F_6C72;
+        public const uint Mdcv = 0x6D64_6376;
+        public const uint Clli = 0x636C_6C69;
     }
 }

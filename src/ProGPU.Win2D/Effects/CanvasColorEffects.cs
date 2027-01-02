@@ -1,4 +1,5 @@
 using System.Numerics;
+using ProGPU.Backend;
 using Windows.Foundation;
 using Windows.Graphics.Effects;
 using Color = Windows.UI.Color;
@@ -560,17 +561,31 @@ public sealed class HighlightsAndShadowsEffect : CanvasEffectBase
         EffectImageBuffer src = ResolveRequiredSource(Source, device, dpi, requestedBounds);
         var dst = new EffectImageBuffer(src.Width, src.Height, src.Dpi, src.OriginX, src.OriginY);
         int count = src.Width * src.Height;
+        bool isLinear = SourceIsLinearGamma;
         for (int i = 0; i < count; i++)
         {
             int o = i * 4;
             var s = EffectImageBuffer.Unpremultiply(new Vector4(src.Pixels[o], src.Pixels[o + 1], src.Pixels[o + 2], src.Pixels[o + 3]));
-            float lum = Math.Clamp(s.X * 0.2126f + s.Y * 0.7152f + s.Z * 0.0722f, 0f, 1f);
+            Vector3 rgb = isLinear
+                ? new Vector3(s.X, s.Y, s.Z)
+                : ProGPU.Backend.ColorTransferParameters.Srgb.ToLinearRgb(new Vector3(s.X, s.Y, s.Z));
+            float lum = Math.Clamp(rgb.X * 0.2126f + rgb.Y * 0.7152f + rgb.Z * 0.0722f, 0f, 1f);
             float shadowWeight = (1f - lum) * (1f - lum);
             float highlightWeight = lum * lum;
             float delta = _shadows * shadowWeight * 0.5f + _highlights * highlightWeight * 0.5f + _clarity * (lum - 0.5f) * 0.25f;
-            s.X = Math.Clamp(s.X + delta, 0f, 1f);
-            s.Y = Math.Clamp(s.Y + delta, 0f, 1f);
-            s.Z = Math.Clamp(s.Z + delta, 0f, 1f);
+            if (isLinear)
+            {
+                rgb = new Vector3(MathF.Max(0f, rgb.X + delta), MathF.Max(0f, rgb.Y + delta), MathF.Max(0f, rgb.Z + delta));
+                s.X = rgb.X; s.Y = rgb.Y; s.Z = rgb.Z;
+            }
+            else
+            {
+                rgb = new Vector3(Math.Clamp(rgb.X + delta, 0f, 1f), Math.Clamp(rgb.Y + delta, 0f, 1f), Math.Clamp(rgb.Z + delta, 0f, 1f));
+                Vector3 encoded = ProGPU.Backend.ColorTransferParameters.Srgb.FromLinearRgb(rgb);
+                s.X = Math.Clamp(encoded.X, 0f, 1f);
+                s.Y = Math.Clamp(encoded.Y, 0f, 1f);
+                s.Z = Math.Clamp(encoded.Z, 0f, 1f);
+            }
             var p = EffectImageBuffer.Premultiply(s);
             dst.Pixels[o] = p.X; dst.Pixels[o + 1] = p.Y; dst.Pixels[o + 2] = p.Z; dst.Pixels[o + 3] = p.W;
         }
@@ -1084,37 +1099,60 @@ public sealed class ColorManagementEffect : CanvasEffectBase
     internal override EffectImageBuffer Evaluate(CanvasDevice device, float dpi, Rect? requestedBounds)
     {
         EffectImageBuffer src = ResolveRequiredSource(Source, device, dpi, requestedBounds);
-        CanvasColorSpace from = SourceColorProfile?.ColorSpace ?? CanvasColorSpace.Srgb;
-        CanvasColorSpace to = DestinationColorProfile?.ColorSpace ?? CanvasColorSpace.Srgb;
-        if (from == to)
+        var srcSpace = ResolveProGpuColorSpace(SourceColorProfile);
+        var dstSpace = ResolveProGpuColorSpace(DestinationColorProfile);
+        bool hasIcc = SourceColorProfile?.Type == ColorManagementProfileType.Icc ||
+                      DestinationColorProfile?.Type == ColorManagementProfileType.Icc;
+
+        if (!hasIcc && srcSpace.Equals(dstSpace))
         {
             return src.Clone();
         }
+
+        IccColorTransform? iccTransform = hasIcc
+            ? IccColorTransform.Create(srcSpace, dstSpace)
+            : null;
+        bool premul = SourceAlphaMode == ColorManagementAlphaMode.Premultiplied;
         var dst = new EffectImageBuffer(src.Width, src.Height, src.Dpi, src.OriginX, src.OriginY);
         int count = src.Width * src.Height;
         for (int i = 0; i < count; i++)
         {
             int o = i * 4;
-            var s = EffectImageBuffer.Unpremultiply(new Vector4(src.Pixels[o], src.Pixels[o + 1], src.Pixels[o + 2], src.Pixels[o + 3]));
-            if (from == CanvasColorSpace.Srgb && to == CanvasColorSpace.ScRgb)
-            {
-                s.X = SrgbToLinear(s.X); s.Y = SrgbToLinear(s.Y); s.Z = SrgbToLinear(s.Z);
-            }
-            else if (from == CanvasColorSpace.ScRgb && to == CanvasColorSpace.Srgb)
-            {
-                s.X = LinearToSrgb(s.X); s.Y = LinearToSrgb(s.Y); s.Z = LinearToSrgb(s.Z);
-            }
-            var p = EffectImageBuffer.Premultiply(s);
+            var pixel = new Vector4(src.Pixels[o], src.Pixels[o + 1], src.Pixels[o + 2], src.Pixels[o + 3]);
+            var s = premul ? EffectImageBuffer.Unpremultiply(pixel) : pixel;
+            Vector3 rgb = new(s.X, s.Y, s.Z);
+            Vector3 converted = iccTransform is not null
+                ? iccTransform.TransformRgb(rgb)
+                : srcSpace.ConvertRgbTo(rgb, dstSpace);
+            var outStraight = new Vector4(converted.X, converted.Y, converted.Z, s.W);
+            var p = premul ? EffectImageBuffer.Premultiply(outStraight) : outStraight;
             dst.Pixels[o] = p.X; dst.Pixels[o + 1] = p.Y; dst.Pixels[o + 2] = p.Z; dst.Pixels[o + 3] = p.W;
         }
         return dst;
     }
 
-    private static float SrgbToLinear(float c) =>
-        c <= 0.04045f ? c / 12.92f : MathF.Pow((c + 0.055f) / 1.055f, 2.4f);
+    private static ProGPU.Backend.ProGpuColorSpace ResolveProGpuColorSpace(ColorManagementProfile? profile)
+    {
+        if (profile is null)
+        {
+            return ProGPU.Backend.ProGpuColorSpace.Srgb;
+        }
 
-    private static float LinearToSrgb(float c) =>
-        c <= 0.0031308f ? c * 12.92f : 1.055f * MathF.Pow(MathF.Max(0f, c), 1f / 2.4f) - 0.055f;
+        if (profile.Type == ColorManagementProfileType.Icc &&
+            profile.IccProfile is { Length: > 0 } iccBytes &&
+            ProGPU.Backend.IccColorProfile.TryParse(iccBytes, out var parsed) &&
+            parsed is not null &&
+            ProGPU.Backend.ProGpuColorSpace.FromIccProfile(parsed) is { } iccSpace)
+        {
+            return iccSpace;
+        }
+
+        return profile.ColorSpace switch
+        {
+            CanvasColorSpace.ScRgb => ProGPU.Backend.ProGpuColorSpace.LinearSrgb,
+            _ => ProGPU.Backend.ProGpuColorSpace.Srgb
+        };
+    }
 }
 
 public sealed class RgbToHueEffect : CanvasEffectBase

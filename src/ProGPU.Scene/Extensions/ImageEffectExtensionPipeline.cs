@@ -18,6 +18,7 @@ namespace ProGPU.Scene.Extensions
             "Image effect texture is no longer bindable";
 
         private static readonly string ShaderCode = ShaderResource.Load(typeof(ImageEffectExtensionPipeline), "ImageEffect.wgsl");
+        private static readonly string ColorManagedShaderCode = ShaderResource.Load(typeof(ImageEffectExtensionPipeline), "ColorManagedImageEffect.wgsl");
 
         [StructLayout(LayoutKind.Sequential, Pack = 1)]
         private struct EffectUniforms
@@ -40,6 +41,38 @@ namespace ProGPU.Scene.Extensions
             public Vector4 SphericalRotation0;
             public Vector4 SphericalRotation1;
             public Vector4 SphericalRotation2;
+        }
+
+        [StructLayout(LayoutKind.Sequential, Pack = 1)]
+        private struct ColorManagedEffectUniforms
+        {
+            public Vector4 ColorMatrixRed;
+            public Vector4 ColorMatrixGreen;
+            public Vector4 ColorMatrixBlue;
+            public Vector4 ColorMatrixAlpha;
+            public Vector4 ColorMatrixOffset;
+            public Vector4 Effects0;
+            public Vector4 Effects1;
+            public Vector4 Texture0;
+            public Vector4 Flags0;
+            public Vector4 YuvRange;
+            public Vector4 YuvRed;
+            public Vector4 YuvGreen;
+            public Vector4 YuvBlue;
+            public Vector4 Spherical0;
+            public Vector4 SphericalUvRect;
+            public Vector4 SphericalRotation0;
+            public Vector4 SphericalRotation1;
+            public Vector4 SphericalRotation2;
+            public Vector4 CmModes;
+            public Vector4 CmGrading;
+            public Vector4 CmLum0;
+            public Vector4 CmLum1;
+            public Vector4 CmGamutRow0;
+            public Vector4 CmGamutRow1;
+            public Vector4 CmGamutRow2;
+            public Vector4 CmLumaWeights;
+            public Vector4 CmToneGrading;
         }
 
         private struct EffectGpuResources
@@ -179,7 +212,7 @@ namespace ProGPU.Scene.Extensions
             }
         }
 
-        private readonly Dictionary<(bool IsOffscreen, GpuTextureAlphaMode PipelineSourceAlphaMode, GpuBlendMode BlendMode), nint> _cachedPipelines = new();
+        private readonly Dictionary<(bool IsOffscreen, GpuTextureAlphaMode PipelineSourceAlphaMode, GpuBlendMode BlendMode, TextureFormat TargetFormat, bool UsesColorManagement), nint> _cachedPipelines = new();
         private WgpuContext? _contextRef;
         private BindGroupLayout* _effectBindGroupLayout;
         private BindGroupLayout* _textureBindGroupLayout;
@@ -189,6 +222,8 @@ namespace ProGPU.Scene.Extensions
         // Dynamic pool to recycle uniform buffers and bind groups without frame allocation
         private readonly List<EffectGpuResources> _pool = new();
         private int _usedCount;
+        private readonly List<EffectGpuResources> _cmPool = new();
+        private int _cmUsedCount;
         private readonly List<LiveBlurResources>
             _liveBlurPool = new();
         private int _usedLiveBlurCount;
@@ -422,6 +457,7 @@ namespace ProGPU.Scene.Extensions
         public void BeginFrame(Compositor compositor)
         {
             _usedCount = 0;
+            _cmUsedCount = 0;
             _usedLiveBlurCount = 0;
             _preparedLiveBlurDrawCallCount = 0;
             _liveBlurSubmissionCount = 0;
@@ -771,14 +807,40 @@ namespace ProGPU.Scene.Extensions
             bool hasYuvConversion =
                 effect.ChromaTexture is not null &&
                 effect.YuvConversion.HasValue;
+            var cm = effect.ColorManagement;
+            bool usesColorManagement =
+                cm.HasValue ||
+                compositor.IsLinearBlendingEnabled ||
+                (!hasYuvConversion && !texture.ColorSpace.Equals(ProGpuColorSpace.Srgb));
+
+            // If an explicit source ICC profile or texture ICC profile requires 3D LUT evaluation,
+            // resolve through GpuColorManagementProcessor into a cached linear working texture before sampling.
+            ProGpuColorSpace effectiveSourceSpace = hasYuvConversion
+                ? (cm?.SourceColorSpace ?? ProGpuColorSpace.Srgb)
+                : ((cm?.SourceIccProfile is { } iccOverride ? ProGpuColorSpace.FromIccProfile(iccOverride) : null)
+                    ?? cm?.SourceColorSpace
+                    ?? texture.ColorSpace);
+            if (!hasYuvConversion && effectiveSourceSpace.IccProfile is { RequiresLutEvaluation: true })
+            {
+                var prevSpace = texture.ColorSpace;
+                if (!prevSpace.Equals(effectiveSourceSpace))
+                {
+                    texture.ColorSpace = effectiveSourceSpace;
+                }
+                texture = compositor.ResolveTextureForWorkingSpace(texture);
+                effectiveSourceSpace = texture.ColorSpace;
+            }
+
             var sourceAlphaMode = hasYuvConversion
                 ? GpuTextureAlphaMode.Straight
                 : texture.AlphaMode;
             var pipelineSourceAlphaMode = GetPipelineSourceAlphaMode(sourceAlphaMode, dc.BlendMode);
-            var pipelineCacheKey = (isOffscreen, pipelineSourceAlphaMode, dc.BlendMode);
+            var pipelineCacheKey = (isOffscreen, pipelineSourceAlphaMode, dc.BlendMode, compositor.RenderFormat, usesColorManagement);
             if (!_cachedPipelines.TryGetValue(pipelineCacheKey, out var activePipelinePtr))
             {
-                var shaderModule = compositor.PipelineCache.GetOrCreateShader("ImageEffectShader_v3", ShaderCode, "ImageEffect WGSL Shader");
+                var shaderModule = usesColorManagement
+                    ? compositor.PipelineCache.GetOrCreateShader("ColorManagedImageEffectShader_v1", ColorManagedShaderCode, "ColorManagedImageEffect WGSL Shader")
+                    : compositor.PipelineCache.GetOrCreateShader("ImageEffectShader_v3", ShaderCode, "ImageEffect WGSL Shader");
                 
                 Span<VertexAttribute> attrs = stackalloc VertexAttribute[3];
                 attrs[0] = new VertexAttribute { Format = VertexFormat.Float32x2, Offset = 0, ShaderLocation = 0 }; // Position
@@ -796,10 +858,11 @@ namespace ProGPU.Scene.Extensions
                         Attributes = attrsPtr
                     };
 
+                    var pipelinePrefix = usesColorManagement ? "ColorManagedImageEffectPipeline_v1" : "ImageEffectPipeline_v3";
                     var pipeline = compositor.PipelineCache.GetOrCreateRenderPipeline(
                         isOffscreen
-                            ? $"ImageEffectPipeline_v3_Offscreen_{pipelineSourceAlphaMode}_{dc.BlendMode}"
-                            : $"ImageEffectPipeline_v3_{pipelineSourceAlphaMode}_{dc.BlendMode}",
+                            ? $"{pipelinePrefix}_Offscreen_{pipelineSourceAlphaMode}_{dc.BlendMode}_{compositor.RenderFormat}"
+                            : $"{pipelinePrefix}_{pipelineSourceAlphaMode}_{dc.BlendMode}_{compositor.RenderFormat}",
                         shaderModule,
                         layouts,
                         topology: PrimitiveTopology.TriangleList,
@@ -818,35 +881,6 @@ namespace ProGPU.Scene.Extensions
             var activePipeline = (RenderPipeline*)activePipelinePtr;
 
             // 1. Uniform parameters buffer management
-            if (_usedCount >= _pool.Count)
-            {
-                var uniformSize = (uint)Unsafe.SizeOf<EffectUniforms>();
-                var buf = new GpuBuffer(compositor.Context, uniformSize, BufferUsage.Uniform | BufferUsage.CopyDst, $"ImageEffect Uniforms {_pool.Count}");
-
-                var bgEntries = stackalloc BindGroupEntry[1];
-                bgEntries[0] = new BindGroupEntry
-                {
-                    Binding = 0,
-                    Buffer = buf.BufferPtr,
-                    Offset = 0,
-                    Size = uniformSize
-                };
-
-                var bgDesc = new BindGroupDescriptor
-                {
-                    Layout = _effectBindGroupLayout,
-                    EntryCount = 1,
-                    Entries = bgEntries,
-                    Label = (byte*)SilkMarshal.StringToPtr($"ImageEffect Param BG {_pool.Count}")
-                };
-
-                var bg = wgpu.DeviceCreateBindGroup(device, &bgDesc);
-                SilkMarshal.Free((nint)bgDesc.Label);
-
-                _pool.Add(new EffectGpuResources { UniformBuffer = buf, BindGroupPtr = (nint)bg });
-            }
-
-            var gpuRes = _pool[_usedCount++];
             var effectiveMaskTexture = effect.MaskTexture ?? dc.MaskTexture;
             bool usesDrawCallMask = effect.MaskTexture == null;
             bool hasEffectiveMask = effectiveMaskTexture != null ||
@@ -862,63 +896,242 @@ namespace ProGPU.Scene.Extensions
                 ? Matrix4x4.CreateFromQuaternion(
                     spherical.Value.ViewOrientation)
                 : Matrix4x4.Identity;
-            gpuRes.UniformBuffer.WriteSingle(new EffectUniforms
+
+            EffectGpuResources gpuRes;
+            if (usesColorManagement)
             {
-                ColorMatrixRed = colorMatrix?.Red ?? default,
-                ColorMatrixGreen = colorMatrix?.Green ?? default,
-                ColorMatrixBlue = colorMatrix?.Blue ?? default,
-                ColorMatrixAlpha = colorMatrix?.Alpha ?? default,
-                ColorMatrixOffset = colorMatrix?.Offset ?? default,
-                Effects0 = new Vector4(
-                    effect.Brightness,
-                    effect.Contrast,
-                    effect.Saturation,
-                    effect.Grayscale),
-                Effects1 = new Vector4(
-                    effect.Sepia,
-                    effect.Invert,
-                    effect.BlurSigma,
-                    hasEffectiveMask ? 1f : 0f),
-                Texture0 = new Vector4(
-                    MathF.Max(1f, maskCanvasWidth),
-                    MathF.Max(1f, maskCanvasHeight),
-                    sourceAlphaMode == GpuTextureAlphaMode.Premultiplied ? 1f : 0f,
-                    pipelineSourceAlphaMode == GpuTextureAlphaMode.Premultiplied ? 1f : 0f),
-                Flags0 = new Vector4(
-                    hasYuvConversion ? 1f : 0f,
-                    0f,
-                    colorMatrix.HasValue ? 1f : 0f,
-                    effect.LuminanceToAlpha ? 1f : 0f),
-                YuvRange = yuv?.Range ?? default,
-                YuvRed = yuv?.Red ?? default,
-                YuvGreen = yuv?.Green ?? default,
-                YuvBlue = yuv?.Blue ?? default,
-                Spherical0 = spherical.HasValue
-                    ? new Vector4(
-                        1f,
-                        spherical.Value
-                            .HorizontalFieldOfViewRadians,
-                        spherical.Value.OutputAspectRatio,
+                if (_cmUsedCount >= _cmPool.Count)
+                {
+                    var uniformSize = (uint)Unsafe.SizeOf<ColorManagedEffectUniforms>();
+                    var buf = new GpuBuffer(compositor.Context, uniformSize, BufferUsage.Uniform | BufferUsage.CopyDst, $"ColorManagedImageEffect Uniforms {_cmPool.Count}");
+                    var bgEntries = stackalloc BindGroupEntry[1];
+                    bgEntries[0] = new BindGroupEntry
+                    {
+                        Binding = 0,
+                        Buffer = buf.BufferPtr,
+                        Offset = 0,
+                        Size = uniformSize
+                    };
+                    var bgDesc = new BindGroupDescriptor
+                    {
+                        Layout = _effectBindGroupLayout,
+                        EntryCount = 1,
+                        Entries = bgEntries,
+                        Label = (byte*)SilkMarshal.StringToPtr($"ColorManagedImageEffect Param BG {_cmPool.Count}")
+                    };
+                    var bg = wgpu.DeviceCreateBindGroup(device, &bgDesc);
+                    SilkMarshal.Free((nint)bgDesc.Label);
+                    _cmPool.Add(new EffectGpuResources { UniformBuffer = buf, BindGroupPtr = (nint)bg });
+                }
+
+                gpuRes = _cmPool[_cmUsedCount++];
+
+                ProGpuColorSpace dstSpace = cm?.TargetColorSpace ??
+                    (compositor.IsLinearBlendingEnabled ? compositor.WorkingColorSpace : ProGpuColorSpace.Srgb);
+                ToneMappingOptions tm = (cm?.ToneMapping ?? ToneMappingOptions.None).Sanitize();
+                HdrDisplayMetadata meta = (cm?.DisplayMetadata ?? texture.HdrMetadata ?? compositor.EffectiveDisplayMetadata).Sanitize();
+
+                // Hardware sRGB texture views decode sRGB -> Linear automatically during textureSample().
+                ColorTransferParameters srcTransfer = effectiveSourceSpace.Transfer;
+                if (!hasYuvConversion &&
+                    texture.Format is TextureFormat.Rgba8UnormSrgb or TextureFormat.Bgra8UnormSrgb &&
+                    srcTransfer.Kind == ColorTransferFunction.Srgb)
+                {
+                    srcTransfer = ColorTransferParameters.Linear;
+                }
+
+                ColorTransferParameters dstTransfer = dstSpace.Transfer;
+                if (compositor.RenderFormat is TextureFormat.Bgra8UnormSrgb or TextureFormat.Rgba8UnormSrgb &&
+                    dstTransfer.Kind == ColorTransferFunction.Srgb)
+                {
+                    dstTransfer = ColorTransferParameters.Linear;
+                }
+
+                ColorMatrix3x3 gamutMatrix = effectiveSourceSpace.GetLinearGamutMatrixTo(dstSpace);
+                bool isFloatTarget = compositor.RenderFormat is TextureFormat.Rgba16float or TextureFormat.Rgba32float;
+                bool clampOutput01 = cm?.ClampOutputToUnitRange ?? !isFloatTarget;
+                bool linearEffects = cm?.LinearLightEffects ?? compositor.IsLinearBlendingEnabled;
+
+                float linearOutScale = 1f;
+                if (dstTransfer.IsLinear)
+                {
+                    linearOutScale = MathF.Abs(dstSpace.ReferenceWhiteNits - HdrDisplayMetadata.WindowsScRgbReferenceWhiteNits) < 1f
+                        ? meta.PaperWhiteNits / HdrDisplayMetadata.WindowsScRgbReferenceWhiteNits
+                        : meta.LinearOutputScale;
+                }
+
+                float exposureScale = tm.ExposureScale;
+                if (srcTransfer.IsLinear &&
+                    MathF.Abs(effectiveSourceSpace.ReferenceWhiteNits - HdrDisplayMetadata.WindowsScRgbReferenceWhiteNits) < 1f &&
+                    MathF.Abs(dstSpace.ReferenceWhiteNits - HdrDisplayMetadata.WindowsScRgbReferenceWhiteNits) >= 1f)
+                {
+                    exposureScale *= HdrDisplayMetadata.WindowsScRgbReferenceWhiteNits / MathF.Max(meta.PaperWhiteNits, 1f);
+                }
+
+                float srcPaperWhite = effectiveSourceSpace.Transfer.Kind is ColorTransferFunction.Pq or ColorTransferFunction.Hlg
+                    ? MathF.Max(effectiveSourceSpace.Transfer.PaperWhiteNits, 1f)
+                    : meta.PaperWhiteNits;
+                float srcPeak = MathF.Max(tm.SourcePeakLuminanceNits, effectiveSourceSpace.Transfer.PeakLuminanceNits);
+                float dstPeak = tm.Operator != ToneMappingOperator.None
+                    ? tm.DisplayPeakLuminanceNits
+                    : MathF.Max(tm.DisplayPeakLuminanceNits, meta.MaxLuminanceNits);
+                float srcHlgGamma = ColorTransferParameters.ComputeHlgSystemGamma(
+                    effectiveSourceSpace.Transfer.PeakLuminanceNits,
+                    effectiveSourceSpace.Transfer.HlgSystemGamma);
+                float dstHlgGamma = ColorTransferParameters.ComputeHlgSystemGamma(
+                    dstPeak,
+                    dstSpace.Transfer.HlgSystemGamma);
+
+                gpuRes.UniformBuffer.WriteSingle(new ColorManagedEffectUniforms
+                {
+                    ColorMatrixRed = colorMatrix?.Red ?? default,
+                    ColorMatrixGreen = colorMatrix?.Green ?? default,
+                    ColorMatrixBlue = colorMatrix?.Blue ?? default,
+                    ColorMatrixAlpha = colorMatrix?.Alpha ?? default,
+                    ColorMatrixOffset = colorMatrix?.Offset ?? default,
+                    Effects0 = new Vector4(
+                        effect.Brightness,
+                        effect.Contrast,
+                        effect.Saturation,
+                        effect.Grayscale),
+                    Effects1 = new Vector4(
+                        effect.Sepia,
+                        effect.Invert,
+                        effect.BlurSigma,
+                        hasEffectiveMask ? 1f : 0f),
+                    Texture0 = new Vector4(
+                        MathF.Max(1f, maskCanvasWidth),
+                        MathF.Max(1f, maskCanvasHeight),
+                        sourceAlphaMode == GpuTextureAlphaMode.Premultiplied ? 1f : 0f,
+                        pipelineSourceAlphaMode == GpuTextureAlphaMode.Premultiplied ? 1f : 0f),
+                    Flags0 = new Vector4(
+                        hasYuvConversion ? 1f : 0f,
+                        0f,
+                        colorMatrix.HasValue ? 1f : 0f,
+                        effect.LuminanceToAlpha ? 1f : 0f),
+                    YuvRange = yuv?.Range ?? default,
+                    YuvRed = yuv?.Red ?? default,
+                    YuvGreen = yuv?.Green ?? default,
+                    YuvBlue = yuv?.Blue ?? default,
+                    Spherical0 = spherical.HasValue
+                        ? new Vector4(
+                            1f,
+                            spherical.Value.HorizontalFieldOfViewRadians,
+                            spherical.Value.OutputAspectRatio,
+                            0f)
+                        : default,
+                    SphericalUvRect = spherical?.SourceUvRect ?? default,
+                    SphericalRotation0 = new Vector4(sphericalRotation.M11, sphericalRotation.M12, sphericalRotation.M13, 0f),
+                    SphericalRotation1 = new Vector4(sphericalRotation.M21, sphericalRotation.M22, sphericalRotation.M23, 0f),
+                    SphericalRotation2 = new Vector4(sphericalRotation.M31, sphericalRotation.M32, sphericalRotation.M33, 0f),
+                    CmModes = new Vector4(
+                        EncodeTransferId(srcTransfer.Kind),
+                        EncodeTransferId(dstTransfer.Kind),
+                        (float)tm.Operator,
+                        (float)tm.GamutMapping),
+                    CmGrading = new Vector4(
+                        exposureScale,
+                        tm.WhitePoint,
+                        clampOutput01 ? 1f : 0f,
+                        linearEffects ? 1f : 0f),
+                    CmLum0 = new Vector4(srcPaperWhite, srcPeak, tm.PaperWhiteNits, dstPeak),
+                    CmLum1 = new Vector4(tm.MinDisplayLuminanceNits, linearOutScale, srcHlgGamma, dstHlgGamma),
+                    CmGamutRow0 = gamutMatrix.Row0,
+                    CmGamutRow1 = gamutMatrix.Row1,
+                    CmGamutRow2 = gamutMatrix.Row2,
+                    CmLumaWeights = new Vector4(dstSpace.LuminanceWeights, 0f),
+                    CmToneGrading = new Vector4(tm.Contrast, tm.Saturation, 0f, 0f)
+                });
+            }
+            else
+            {
+                if (_usedCount >= _pool.Count)
+                {
+                    var uniformSize = (uint)Unsafe.SizeOf<EffectUniforms>();
+                    var buf = new GpuBuffer(compositor.Context, uniformSize, BufferUsage.Uniform | BufferUsage.CopyDst, $"ImageEffect Uniforms {_pool.Count}");
+
+                    var bgEntries = stackalloc BindGroupEntry[1];
+                    bgEntries[0] = new BindGroupEntry
+                    {
+                        Binding = 0,
+                        Buffer = buf.BufferPtr,
+                        Offset = 0,
+                        Size = uniformSize
+                    };
+
+                    var bgDesc = new BindGroupDescriptor
+                    {
+                        Layout = _effectBindGroupLayout,
+                        EntryCount = 1,
+                        Entries = bgEntries,
+                        Label = (byte*)SilkMarshal.StringToPtr($"ImageEffect Param BG {_pool.Count}")
+                    };
+
+                    var bg = wgpu.DeviceCreateBindGroup(device, &bgDesc);
+                    SilkMarshal.Free((nint)bgDesc.Label);
+
+                    _pool.Add(new EffectGpuResources { UniformBuffer = buf, BindGroupPtr = (nint)bg });
+                }
+
+                gpuRes = _pool[_usedCount++];
+                gpuRes.UniformBuffer.WriteSingle(new EffectUniforms
+                {
+                    ColorMatrixRed = colorMatrix?.Red ?? default,
+                    ColorMatrixGreen = colorMatrix?.Green ?? default,
+                    ColorMatrixBlue = colorMatrix?.Blue ?? default,
+                    ColorMatrixAlpha = colorMatrix?.Alpha ?? default,
+                    ColorMatrixOffset = colorMatrix?.Offset ?? default,
+                    Effects0 = new Vector4(
+                        effect.Brightness,
+                        effect.Contrast,
+                        effect.Saturation,
+                        effect.Grayscale),
+                    Effects1 = new Vector4(
+                        effect.Sepia,
+                        effect.Invert,
+                        effect.BlurSigma,
+                        hasEffectiveMask ? 1f : 0f),
+                    Texture0 = new Vector4(
+                        MathF.Max(1f, maskCanvasWidth),
+                        MathF.Max(1f, maskCanvasHeight),
+                        sourceAlphaMode == GpuTextureAlphaMode.Premultiplied ? 1f : 0f,
+                        pipelineSourceAlphaMode == GpuTextureAlphaMode.Premultiplied ? 1f : 0f),
+                    Flags0 = new Vector4(
+                        hasYuvConversion ? 1f : 0f,
+                        0f,
+                        colorMatrix.HasValue ? 1f : 0f,
+                        effect.LuminanceToAlpha ? 1f : 0f),
+                    YuvRange = yuv?.Range ?? default,
+                    YuvRed = yuv?.Red ?? default,
+                    YuvGreen = yuv?.Green ?? default,
+                    YuvBlue = yuv?.Blue ?? default,
+                    Spherical0 = spherical.HasValue
+                        ? new Vector4(
+                            1f,
+                            spherical.Value
+                                .HorizontalFieldOfViewRadians,
+                            spherical.Value.OutputAspectRatio,
+                            0f)
+                        : default,
+                    SphericalUvRect =
+                        spherical?.SourceUvRect ?? default,
+                    SphericalRotation0 = new Vector4(
+                        sphericalRotation.M11,
+                        sphericalRotation.M12,
+                        sphericalRotation.M13,
+                        0f),
+                    SphericalRotation1 = new Vector4(
+                        sphericalRotation.M21,
+                        sphericalRotation.M22,
+                        sphericalRotation.M23,
+                        0f),
+                    SphericalRotation2 = new Vector4(
+                        sphericalRotation.M31,
+                        sphericalRotation.M32,
+                        sphericalRotation.M33,
                         0f)
-                    : default,
-                SphericalUvRect =
-                    spherical?.SourceUvRect ?? default,
-                SphericalRotation0 = new Vector4(
-                    sphericalRotation.M11,
-                    sphericalRotation.M12,
-                    sphericalRotation.M13,
-                    0f),
-                SphericalRotation1 = new Vector4(
-                    sphericalRotation.M21,
-                    sphericalRotation.M22,
-                    sphericalRotation.M23,
-                    0f),
-                SphericalRotation2 = new Vector4(
-                    sphericalRotation.M31,
-                    sphericalRotation.M32,
-                    sphericalRotation.M33,
-                    0f)
-            });
+                });
+            }
 
             // 2. Texture & Sampler BindGroup (Group 2)
             GpuTexture chromaTexture =
@@ -1070,8 +1283,22 @@ namespace ProGPU.Scene.Extensions
                 parameters.BlurSigma,
                 parameters.MaskTexture,
                 parameters.ColorMatrix,
-                parameters.LuminanceToAlpha);
+                parameters.LuminanceToAlpha,
+                colorManagement: parameters.ColorManagement);
         }
+
+        private static float EncodeTransferId(ColorTransferFunction kind) => kind switch
+        {
+            ColorTransferFunction.Linear => 0f,
+            ColorTransferFunction.Srgb => 1f,
+            ColorTransferFunction.Bt709 => 2f,
+            ColorTransferFunction.Gamma22 => 3f,
+            ColorTransferFunction.Gamma24 => 4f,
+            ColorTransferFunction.Gamma26 => 5f,
+            ColorTransferFunction.Pq => 6f,
+            ColorTransferFunction.Hlg => 7f,
+            _ => 0f
+        };
 
         private static bool ValidateTextureContext(
             WgpuContext targetContext,
@@ -1121,6 +1348,17 @@ namespace ProGPU.Scene.Extensions
                     resource.UniformBuffer.Dispose();
                 }
 
+                for (int i = 0; i < _cmPool.Count; i++)
+                {
+                    var resource = _cmPool[i];
+                    if (resource.BindGroupPtr != 0)
+                    {
+                        QueueBindGroupRelease(_contextRef, resource.BindGroupPtr);
+                    }
+
+                    resource.UniformBuffer.Dispose();
+                }
+
                 var textureBindGroupValueEnumerator = _textureBindGroups.Values.GetEnumerator();
                 while (textureBindGroupValueEnumerator.MoveNext())
                 {
@@ -1157,6 +1395,7 @@ namespace ProGPU.Scene.Extensions
             }
 
             _pool.Clear();
+            _cmPool.Clear();
             _liveBlurPool.Clear();
             _textureBindGroups.Clear();
         }

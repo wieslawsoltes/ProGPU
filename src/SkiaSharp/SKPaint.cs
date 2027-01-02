@@ -1728,18 +1728,27 @@ public partial class SKShader : SKObject
     public static SKShader CreateColor(SKColorF color, SKColorSpace colorspace)
     {
         ArgumentNullException.ThrowIfNull(colorspace);
+        var converted = SKColorSpaceBridge.ConvertColorToSrgb(color, colorspace);
         var value = new Vector4(
-            Math.Clamp(color.R, 0f, 1f),
-            Math.Clamp(color.G, 0f, 1f),
-            Math.Clamp(color.B, 0f, 1f),
-            Math.Clamp(color.A, 0f, 1f));
+            converted.R,
+            converted.G,
+            converted.B,
+            Math.Clamp(converted.A, 0f, 1f));
         return new SKShader(() => new SolidColorBrush(value));
     }
 
     public static SKShader CreateColor(SKColor color, SKColorSpace colorSpace)
     {
         ArgumentNullException.ThrowIfNull(colorSpace);
-        return CreateColor(color);
+        var converted = SKColorSpaceBridge.ConvertColorToSrgb(
+            new SKColorF(color.R / 255f, color.G / 255f, color.B / 255f, color.A / 255f),
+            colorSpace);
+        var value = new Vector4(
+            converted.R,
+            converted.G,
+            converted.B,
+            Math.Clamp(converted.A, 0f, 1f));
+        return new SKShader(() => new SolidColorBrush(value));
     }
 
     public static SKShader CreatePicture(

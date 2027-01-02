@@ -243,19 +243,22 @@ fn axis_clip_pixel_area(bounds: vec4<f32>, position: vec2<f32>) -> f32 {
 @fragment
 fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     let pixel = vec2<i32>(position.xy);
-    let destination = clamp(
-        textureLoad(destinationTexture, pixel, 0),
-        vec4<f32>(0.0),
-        vec4<f32>(1.0));
+    let preserveExtendedRange = (sampling.patternFlags & 4u) != 0u;
+    let rawDestination = textureLoad(destinationTexture, pixel, 0);
+    let destination = select(
+        clamp(rawDestination, vec4<f32>(0.0), vec4<f32>(1.0)),
+        vec4<f32>(rawDestination.rgb, clamp(rawDestination.a, 0.0, 1.0)),
+        preserveExtendedRange);
     let sourceCoordinate = position.xy - sampling.sourceOrigin;
     let sourceIsInside = all(sourceCoordinate >= vec2<f32>(0.0)) &&
         all(sourceCoordinate < sampling.sourceExtent);
     var source = vec4<f32>(0.0);
     if (sourceIsInside) {
-        source = clamp(
-            textureLoad(sourceTexture, vec2<i32>(sourceCoordinate), 0),
-            vec4<f32>(0.0),
-            vec4<f32>(1.0));
+        let rawSource = textureLoad(sourceTexture, vec2<i32>(sourceCoordinate), 0);
+        source = select(
+            clamp(rawSource, vec4<f32>(0.0), vec4<f32>(1.0)),
+            vec4<f32>(rawSource.rgb, clamp(rawSource.a, 0.0, 1.0)),
+            preserveExtendedRange);
     }
 
 
@@ -345,14 +348,18 @@ fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     let destinationAlpha = destination.a;
     let straightSource = unpremultiply(source.rgb, sourceAlpha);
     let straightDestination = unpremultiply(destination.rgb, destinationAlpha);
-    let mixed = clamp(
-        blend(straightDestination, straightSource),
-        vec3<f32>(0.0),
-        vec3<f32>(1.0));
+    let rawMixed = blend(straightDestination, straightSource);
+    let mixed = select(
+        clamp(rawMixed, vec3<f32>(0.0), vec3<f32>(1.0)),
+        rawMixed,
+        preserveExtendedRange);
     let result = vec4<f32>(
         source.rgb * (1.0 - destinationAlpha) +
             destination.rgb * (1.0 - sourceAlpha) +
             mixed * sourceAlpha * destinationAlpha,
-        sourceAlpha + destinationAlpha - sourceAlpha * destinationAlpha);
-    return clamp(result, vec4<f32>(0.0), vec4<f32>(1.0));
+        clamp(sourceAlpha + destinationAlpha - sourceAlpha * destinationAlpha, 0.0, 1.0));
+    return select(
+        clamp(result, vec4<f32>(0.0), vec4<f32>(1.0)),
+        result,
+        preserveExtendedRange);
 }

@@ -81,6 +81,16 @@ public static class Shaders
 
     public static readonly string AdvancedBlendShader = ShaderResource.Load(typeof(Shaders), "AdvancedBlend.wgsl");
 
+    public static string ColorManagementResolveShader => ColorManagementShaders.Resolve;
+
+    private static class ColorManagementShaders
+    {
+        static ColorManagementShaders() { }
+
+        internal static readonly string Resolve =
+            ShaderResource.Load(typeof(Shaders), "ColorManagementResolve.wgsl");
+    }
+
     // Canonical split/instanced fast-path shaders shared across C++, Rust, and C#.
     // Loaded lazily via owned static holders so ordinary startup cost stays minimal.
     public static string NativeSolidBoxShader => NativeFastShaders.SolidBox;

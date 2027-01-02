@@ -1190,6 +1190,7 @@ public unsafe partial class WgpuContext : IDisposable
         else if (metalLayer != null)
         {
             SafeLog("[WGPUCONTEXT] Creating WebGPU Surface from CAMetalLayer\n");
+            RegisterNativeMetalLayerHandle((nint)metalLayer);
             var metalDescriptor = new SurfaceDescriptorFromMetalLayer
             {
                 Chain = new ChainedStruct
@@ -2294,17 +2295,25 @@ public unsafe partial class WgpuContext : IDisposable
             uint configuredHeight = Math.Max(1u, height);
             _isSurfaceConfigured = false;
             PresentMode? configuredPresentMode = null;
-            if (externalSurface is IWebGpuExternalSurfacePresentationApi presentation)
-            {
-                configuredPresentMode = presentation.ConfigureExternalSurface(
-                    Surface, configuredWidth, configuredHeight, _vsync);
-            }
-            else
-            {
-                externalSurface.ConfigureExternalSurface(
-                    Surface,
+            if (!TryConfigureExternalSurfaceWithColor(
+                    externalSurface,
                     configuredWidth,
-                    configuredHeight);
+                    configuredHeight,
+                    out configuredPresentMode))
+            {
+                if (externalSurface is IWebGpuExternalSurfacePresentationApi presentation)
+                {
+                    configuredPresentMode = presentation.ConfigureExternalSurface(
+                        Surface, configuredWidth, configuredHeight, _vsync);
+                }
+                else
+                {
+                    externalSurface.ConfigureExternalSurface(
+                        Surface,
+                        configuredWidth,
+                        configuredHeight);
+                }
+                PublishConfiguredSwapChainColorState(SwapChainFormat);
             }
             if (IsDeviceLost)
             {
@@ -2324,6 +2333,7 @@ public unsafe partial class WgpuContext : IDisposable
             _lastHeight = Math.Max(1, height);
             _configuredPresentMode = null;
             _isSurfaceConfigured = true;
+            PublishConfiguredSwapChainColorState(SwapChainFormat);
             return true;
         }
         if (Surface == null || Device == null)
@@ -2380,7 +2390,7 @@ public unsafe partial class WgpuContext : IDisposable
                     return false;
                 }
 
-                _cachedSurfaceFormat = ChooseSurfaceFormat(formats);
+                _cachedSurfaceFormat = SelectSurfaceFormatForActiveConfiguration(formats);
                 _cachedCompositeAlphaMode = ChooseCompositeAlphaMode(
                     _window?.TransparentFramebuffer == true,
                     alphaModes);
@@ -2398,7 +2408,7 @@ public unsafe partial class WgpuContext : IDisposable
         CompositeAlphaMode alphaMode = _cachedCompositeAlphaMode;
         PresentMode presentMode = _vsync ? _cachedVsyncPresentMode : _cachedUncappedPresentMode;
 
-        ProGpuBackendDiagnostics.WriteLine($"[WebGPU Context] Configuring SwapChain: {width}x{height}, VSync: {_vsync}, Selected Mode: {presentMode}");
+        ProGpuBackendDiagnostics.WriteLine($"[WebGPU Context] Configuring SwapChain: {width}x{height}, VSync: {_vsync}, Selected Mode: {presentMode}, Format: {swapChainFormat}");
 
         // Configure only the latest physical size selected by the normal render tick.
         var surfaceExtras = new NativeSurfaceConfigurationExtras
@@ -2409,6 +2419,9 @@ public unsafe partial class WgpuContext : IDisposable
             },
             DesiredMaximumFrameLatency = Math.Max(1u, DesiredMaximumFrameLatency)
         };
+        TextureFormat aliasViewFormat = TextureFormat.Undefined;
+        bool useAliasViewFormat = _swapChainColorConfiguration.AllowSrgbViewAliasing &&
+                                  SwapChainColorNegotiator.TryGetSrgbAliasFormat(swapChainFormat, out aliasViewFormat);
         var config = new SurfaceConfiguration
         {
             NextInChain = &surfaceExtras.Chain,
@@ -2417,6 +2430,8 @@ public unsafe partial class WgpuContext : IDisposable
             Usage = _surfaceCopiesRequested && CanConfigureSurfaceCopyDst(BackendKind, AdapterBackendType)
                 ? TextureUsage.RenderAttachment | TextureUsage.CopyDst
                 : TextureUsage.RenderAttachment,
+            ViewFormatCount = useAliasViewFormat ? 1u : 0u,
+            ViewFormats = useAliasViewFormat ? &aliasViewFormat : null,
             AlphaMode = alphaMode,
             PresentMode = presentMode,
             Width = width > 0 ? width : 1,
@@ -2444,6 +2459,7 @@ public unsafe partial class WgpuContext : IDisposable
             return false;
         }
         SwapChainFormat = swapChainFormat;
+        PublishConfiguredSwapChainColorState(swapChainFormat);
         _lastWidth = config.Width;
         _lastHeight = config.Height;
         _configuredPresentMode = presentMode;

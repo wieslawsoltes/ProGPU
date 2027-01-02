@@ -67,7 +67,18 @@ public static unsafe class GpuTextureSurfacePresenter
                     return;
                 }
 
-                GpuTextureBlitter.Blit(source, targetView, context.SwapChainFormat);
+                if (context.SwapChainColorState.RequiresColorManagedResolve(source.ColorSpace))
+                {
+                    var resolveRequest = context.SwapChainColorState.CreateResolveRequest(
+                        source.ColorSpace,
+                        sourceIsPremultiplied: source.AlphaMode == GpuTextureAlphaMode.Premultiplied,
+                        outputPremultiplied: true);
+                    GpuColorManagementProcessor.Resolve(source, targetView, context.SwapChainFormat, in resolveRequest);
+                }
+                else
+                {
+                    GpuTextureBlitter.Blit(source, targetView, context.SwapChainFormat);
+                }
                 context.Wgpu.SurfacePresent((Surface*)surfaceHandle);
             }
             finally

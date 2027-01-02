@@ -1155,10 +1155,7 @@ public partial class SKImage : SKObject
     private SKImageInfo CreateNativeTextureReadbackInfo() => new(
         Width,
         Height,
-        Texture.Format is TextureFormat.Bgra8Unorm or
-            TextureFormat.Bgra8UnormSrgb
-                ? SKColorType.Bgra8888
-                : SKColorType.Rgba8888,
+        SKColorSpaceBridge.ResolveColorTypeForTextureFormat(Texture.Format),
         Texture.AlphaMode == GpuTextureAlphaMode.Straight
             ? SKAlphaType.Unpremul
             : SKAlphaType.Premul,
@@ -1166,15 +1163,15 @@ public partial class SKImage : SKObject
 
     private static SKImageInfo CreateTextureInfo(GpuTexture texture)
     {
-        var colorType = texture.Format is TextureFormat.Bgra8Unorm or TextureFormat.Bgra8UnormSrgb
-            ? SKColorType.Bgra8888
-            : SKColorType.Rgba8888;
+        var colorType = SKColorSpaceBridge.ResolveColorTypeForTextureFormat(texture.Format);
         var alphaType = texture.AlphaMode == GpuTextureAlphaMode.Straight
             ? SKAlphaType.Unpremul
             : SKAlphaType.Premul;
         var colorSpace = texture.Format is TextureFormat.Rgba8UnormSrgb or TextureFormat.Bgra8UnormSrgb
             ? SKColorSpace.CreateSrgb()
-            : null;
+            : (!texture.ColorSpace.Equals(ProGpuColorSpace.Srgb)
+                ? SKColorSpaceBridge.FromProGpuColorSpace(texture.ColorSpace)
+                : null);
         return new SKImageInfo((int)texture.Width, (int)texture.Height, colorType, alphaType, colorSpace);
     }
 }
@@ -1392,18 +1389,33 @@ public class SKPixmap : SKObject
         var destinationOffsetX = sourceLeft - srcX;
         var destinationOffsetY = sourceTop - srcY;
         var destinationBase = (byte*)dstPixels;
+        bool useFloatPipeline =
+            _info.ColorType is SKColorType.RgbaF16 or SKColorType.RgbaF16Clamped or SKColorType.RgbaF32 &&
+            dstInfo.ColorType is SKColorType.RgbaF16 or SKColorType.RgbaF16Clamped or SKColorType.RgbaF32;
+
         for (var y = sourceTop; y < sourceBottom; y++)
         {
             var destinationRow = destinationBase + (destinationOffsetY + y - sourceTop) * dstRowBytes;
             for (var x = sourceLeft; x < sourceRight; x++)
             {
+                var destination = (IntPtr)(destinationRow +
+                    (destinationOffsetX + x - sourceLeft) * dstInfo.BytesPerPixel);
+
+                if (useFloatPipeline)
+                {
+                    if (!TryReadColorF(GetPixels(x, y), _info, out var colorF) ||
+                        !TryWriteColorF(destination, dstInfo, colorF))
+                    {
+                        return false;
+                    }
+                    continue;
+                }
+
                 if (!TryReadColor(GetPixels(x, y), _info, out var color))
                 {
                     return false;
                 }
 
-                var destination = (IntPtr)(destinationRow +
-                    (destinationOffsetX + x - sourceLeft) * dstInfo.BytesPerPixel);
                 if (!TryWriteColor(destination, dstInfo, color))
                 {
                     return false;
@@ -1412,6 +1424,97 @@ public class SKPixmap : SKObject
         }
 
         return true;
+    }
+
+    private static unsafe bool TryReadColorF(IntPtr address, SKImageInfo info, out SKColorF color)
+    {
+        color = default;
+        if (address == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        float r, g, b, a;
+        switch (info.ColorType)
+        {
+            case SKColorType.RgbaF16:
+            case SKColorType.RgbaF16Clamped:
+            {
+                var halfs = (Half*)address;
+                r = (float)halfs[0];
+                g = (float)halfs[1];
+                b = (float)halfs[2];
+                a = info.AlphaType == SKAlphaType.Opaque ? 1f : (float)halfs[3];
+                break;
+            }
+            case SKColorType.RgbaF32:
+            {
+                var floats = (float*)address;
+                r = floats[0];
+                g = floats[1];
+                b = floats[2];
+                a = info.AlphaType == SKAlphaType.Opaque ? 1f : floats[3];
+                break;
+            }
+            default:
+                return false;
+        }
+
+        if (info.AlphaType == SKAlphaType.Premul && a > 1e-6f)
+        {
+            r /= a;
+            g /= a;
+            b /= a;
+        }
+
+        color = new SKColorF(r, g, b, a);
+        return true;
+    }
+
+    private static unsafe bool TryWriteColorF(IntPtr address, SKImageInfo info, SKColorF color)
+    {
+        if (address == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        float a = info.AlphaType == SKAlphaType.Opaque ? 1f : color.A;
+        float r = info.AlphaType == SKAlphaType.Premul ? color.R * a : color.R;
+        float g = info.AlphaType == SKAlphaType.Premul ? color.G * a : color.G;
+        float b = info.AlphaType == SKAlphaType.Premul ? color.B * a : color.B;
+
+        switch (info.ColorType)
+        {
+            case SKColorType.RgbaF16:
+            {
+                var halfs = (Half*)address;
+                halfs[0] = (Half)r;
+                halfs[1] = (Half)g;
+                halfs[2] = (Half)b;
+                halfs[3] = (Half)a;
+                return true;
+            }
+            case SKColorType.RgbaF16Clamped:
+            {
+                var halfs = (Half*)address;
+                halfs[0] = (Half)Math.Clamp(r, 0f, 1f);
+                halfs[1] = (Half)Math.Clamp(g, 0f, 1f);
+                halfs[2] = (Half)Math.Clamp(b, 0f, 1f);
+                halfs[3] = (Half)Math.Clamp(a, 0f, 1f);
+                return true;
+            }
+            case SKColorType.RgbaF32:
+            {
+                var floats = (float*)address;
+                floats[0] = r;
+                floats[1] = g;
+                floats[2] = b;
+                floats[3] = a;
+                return true;
+            }
+            default:
+                return false;
+        }
     }
 
     public bool ReadPixels(SKPixmap pixmap) => ReadPixels(pixmap, 0, 0);
@@ -1560,14 +1663,41 @@ public class SKPixmap : SKObject
 
     public bool Erase(SKColorF color) => Erase(color, Rect);
 
-    public bool Erase(SKColorF color, SKRectI subset) =>
-        Erase(
+    public bool Erase(SKColorF color, SKRectI subset)
+    {
+        if (_info.ColorType is SKColorType.RgbaF16 or SKColorType.RgbaF16Clamped or SKColorType.RgbaF32)
+        {
+            var left = Math.Clamp(subset.Left, 0, Width);
+            var top = Math.Clamp(subset.Top, 0, Height);
+            var right = Math.Clamp(subset.Right, 0, Width);
+            var bottom = Math.Clamp(subset.Bottom, 0, Height);
+            if (left >= right || top >= bottom || _pixels == IntPtr.Zero)
+            {
+                return false;
+            }
+
+            for (var y = top; y < bottom; y++)
+            {
+                for (var x = left; x < right; x++)
+                {
+                    if (!TryWriteColorF(GetPixels(x, y), _info, color))
+                    {
+                        return false;
+                    }
+                }
+            }
+
+            return true;
+        }
+
+        return Erase(
             new SKColor(
                 FloatToByte(color.R),
                 FloatToByte(color.G),
                 FloatToByte(color.B),
                 FloatToByte(color.A)),
             subset);
+    }
 
     public bool ComputeIsOpaque()
     {
@@ -1767,6 +1897,61 @@ public class SKPixmap : SKObject
                 blue = 0;
                 alpha = byte.MaxValue;
                 break;
+            case SKColorType.RgbaF16:
+            case SKColorType.RgbaF16Clamped:
+            {
+                var halfs = (Half*)address;
+                float rF = (float)halfs[0];
+                float gF = (float)halfs[1];
+                float bF = (float)halfs[2];
+                float aF = info.AlphaType == SKAlphaType.Opaque ? 1f : (float)halfs[3];
+                if (info.AlphaType == SKAlphaType.Premul && aF > 1e-6f)
+                {
+                    rF /= aF;
+                    gF /= aF;
+                    bF /= aF;
+                }
+                color = new SKColor(FloatToByte(rF), FloatToByte(gF), FloatToByte(bF), FloatToByte(aF));
+                return true;
+            }
+            case SKColorType.RgbaF32:
+            {
+                var floats = (float*)address;
+                float rF = floats[0];
+                float gF = floats[1];
+                float bF = floats[2];
+                float aF = info.AlphaType == SKAlphaType.Opaque ? 1f : floats[3];
+                if (info.AlphaType == SKAlphaType.Premul && aF > 1e-6f)
+                {
+                    rF /= aF;
+                    gF /= aF;
+                    bF /= aF;
+                }
+                color = new SKColor(FloatToByte(rF), FloatToByte(gF), FloatToByte(bF), FloatToByte(aF));
+                return true;
+            }
+            case SKColorType.Rgba1010102:
+            case SKColorType.Bgra1010102:
+            {
+                uint packed = *(uint*)address;
+                uint c0 = packed & 0x3FFu;
+                uint c1 = (packed >> 10) & 0x3FFu;
+                uint c2 = (packed >> 20) & 0x3FFu;
+                uint ca = (packed >> 30) & 0x3u;
+                bool bgra = info.ColorType == SKColorType.Bgra1010102;
+                float rF = (bgra ? c2 : c0) / 1023f;
+                float gF = c1 / 1023f;
+                float bF = (bgra ? c0 : c2) / 1023f;
+                float aF = info.AlphaType == SKAlphaType.Opaque ? 1f : ca / 3f;
+                if (info.AlphaType == SKAlphaType.Premul && aF > 1e-6f)
+                {
+                    rF /= aF;
+                    gF /= aF;
+                    bF /= aF;
+                }
+                color = new SKColor(FloatToByte(rF), FloatToByte(gF), FloatToByte(bF), FloatToByte(aF));
+                return true;
+            }
             default:
                 return false;
         }
@@ -1846,6 +2031,62 @@ public class SKPixmap : SKObject
                 pixel[0] = color.R;
                 pixel[1] = color.G;
                 return true;
+            case SKColorType.RgbaF16:
+            case SKColorType.RgbaF16Clamped:
+            {
+                var halfs = (Half*)address;
+                float aF = alpha / 255f;
+                float rF = color.R / 255f;
+                float gF = color.G / 255f;
+                float bF = color.B / 255f;
+                if (info.AlphaType == SKAlphaType.Premul)
+                {
+                    rF *= aF; gF *= aF; bF *= aF;
+                }
+                halfs[0] = (Half)rF;
+                halfs[1] = (Half)gF;
+                halfs[2] = (Half)bF;
+                halfs[3] = (Half)aF;
+                return true;
+            }
+            case SKColorType.RgbaF32:
+            {
+                var floats = (float*)address;
+                float aF = alpha / 255f;
+                float rF = color.R / 255f;
+                float gF = color.G / 255f;
+                float bF = color.B / 255f;
+                if (info.AlphaType == SKAlphaType.Premul)
+                {
+                    rF *= aF; gF *= aF; bF *= aF;
+                }
+                floats[0] = rF;
+                floats[1] = gF;
+                floats[2] = bF;
+                floats[3] = aF;
+                return true;
+            }
+            case SKColorType.Rgba1010102:
+            case SKColorType.Bgra1010102:
+            {
+                float aF = alpha / 255f;
+                float rF = color.R / 255f;
+                float gF = color.G / 255f;
+                float bF = color.B / 255f;
+                if (info.AlphaType == SKAlphaType.Premul)
+                {
+                    rF *= aF; gF *= aF; bF *= aF;
+                }
+                uint r10 = (uint)Math.Clamp((int)MathF.Round(rF * 1023f), 0, 1023);
+                uint g10 = (uint)Math.Clamp((int)MathF.Round(gF * 1023f), 0, 1023);
+                uint b10 = (uint)Math.Clamp((int)MathF.Round(bF * 1023f), 0, 1023);
+                uint a2 = (uint)Math.Clamp((int)MathF.Round(aF * 3f), 0, 3);
+                bool bgra = info.ColorType == SKColorType.Bgra1010102;
+                *(uint*)address = bgra
+                    ? (b10 | (g10 << 10) | (r10 << 20) | (a2 << 30))
+                    : (r10 | (g10 << 10) | (b10 << 20) | (a2 << 30));
+                return true;
+            }
             default:
                 return false;
         }

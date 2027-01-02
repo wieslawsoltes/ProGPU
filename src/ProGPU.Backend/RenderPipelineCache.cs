@@ -611,6 +611,37 @@ public unsafe class RenderPipelineCache : IDisposable
         }
     }
 
+    /// <summary>
+    /// Releases all cached render pipelines while preserving compiled shader modules
+    /// and compute pipelines (used when a compositor changes its working <see cref="TextureFormat"/>).
+    /// </summary>
+    public void ClearRenderPipelines()
+    {
+        if (_isDisposed)
+        {
+            return;
+        }
+
+        lock (_context.RenderLock)
+        {
+            if (!_context.IsDisposed)
+            {
+                var renderPipelineEnumerator = _renderPipelines.Values.GetEnumerator();
+                while (renderPipelineEnumerator.MoveNext())
+                {
+                    CachedRenderPipeline pipeline =
+                        renderPipelineEnumerator.Current;
+                    _context.DeviceResourceDomain.ReleaseRenderPipeline(
+                        pipeline.CacheKey,
+                        (RenderPipeline*)pipeline.Handle,
+                        _context);
+                }
+            }
+
+            _renderPipelines.Clear();
+        }
+    }
+
     public void Dispose()
     {
         if (_isDisposed) return;

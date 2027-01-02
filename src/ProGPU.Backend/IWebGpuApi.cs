@@ -184,6 +184,33 @@ public unsafe interface IWebGpuExternalSurfacePresentationApi : IWebGpuExternalS
 }
 
 /// <summary>
+/// Optional color-management and HDR swapchain configuration contract for
+/// external native WebGPU backends (such as Dawn <c>SurfaceColorManagement</c>).
+/// </summary>
+public unsafe interface IWebGpuExternalSurfaceColorApi : IWebGpuExternalSurfacePresentationApi
+{
+    SwapChainColorState ConfigureExternalSurfaceColor(
+        Surface* surface,
+        uint width,
+        uint height,
+        bool vsync,
+        SwapChainColorConfiguration colorConfiguration,
+        out PresentMode presentMode);
+}
+
+/// <summary>
+/// Optional browser WebGPU canvas color-management reconfiguration contract
+/// (<c>GPUCanvasContext.configure({ format, colorSpace, toneMapping })</c>).
+/// </summary>
+public interface IWebGpuBrowserSurfaceColorApi
+{
+    void ConfigureBrowserSurfaceColor(
+        TextureFormat format,
+        string colorSpace,
+        string toneMappingMode);
+}
+
+/// <summary>
 /// Owns the instance, adapter, device, and queue behind an externally created
 /// native <see cref="IWebGpuApi"/> implementation.
 /// </summary>

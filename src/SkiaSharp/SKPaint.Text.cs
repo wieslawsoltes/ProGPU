@@ -148,8 +148,9 @@ public partial class SKPaint
 
     public void SetColor(SKColorF color, SKColorSpace colorspace)
     {
-        _ = colorspace;
-        ColorF = color;
+        ColorF = colorspace is null || colorspace.IsSrgb
+            ? color
+            : SKColorSpaceBridge.ConvertColorToSrgb(color, colorspace);
     }
 
     [Obsolete("Use SKFont.GetFontMetrics() instead.", true)]

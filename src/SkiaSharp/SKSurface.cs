@@ -57,6 +57,8 @@ public partial class SKSurface : SKObject, IGpuFramebufferPresenter
 
     public SKSurfaceProperties SurfaceProperties => _surfaceProperties;
 
+    internal SKColorSpace? ColorSpace => _colorSpace;
+
     private static Compositor GetCompositorForContext(WgpuContext context, TextureFormat renderFormat)
     {
         return SharedCompositorCache.GetOrCreate(context, renderFormat, s_compositorCacheScope);
@@ -163,14 +165,17 @@ public partial class SKSurface : SKObject, IGpuFramebufferPresenter
         ArgumentNullException.ThrowIfNull(props);
 
         var ctx = SKContextHelper.GetContext();
+        var textureFormat = SKColorSpaceBridge.ResolveSurfaceTextureFormat(info.ColorType);
+        var colorSpace = SKColorSpaceBridge.ToProGpuColorSpace(info.ColorSpace);
         var texture = new GpuTexture(
             ctx,
             (uint)info.Width,
             (uint)info.Height,
-            TextureFormat.Rgba8Unorm,
+            textureFormat,
             TextureUsage.RenderAttachment | TextureUsage.CopySrc | TextureUsage.CopyDst | TextureUsage.TextureBinding,
             "SKSurface Backing Texture",
-            alphaMode: GpuTextureAlphaMode.Premultiplied
+            alphaMode: GpuTextureAlphaMode.Premultiplied,
+            colorSpace: colorSpace
         );
         return new SKSurface(ctx, info.Width, info.Height, texture, true, IntPtr.Zero, 0, info.ColorType, info.AlphaType, info.ColorSpace, props: props);
     }
@@ -189,14 +194,19 @@ public partial class SKSurface : SKObject, IGpuFramebufferPresenter
             ? ResolveCpuSurfaceRowBytes(info.Width, info.Height, rowBytes, info.ColorType, nameof(rowBytes))
             : rowBytes;
         var ctx = SKContextHelper.GetContext();
+        var textureFormat = pixels == IntPtr.Zero
+            ? SKColorSpaceBridge.ResolveSurfaceTextureFormat(info.ColorType)
+            : TextureFormat.Rgba8Unorm;
+        var colorSpace = SKColorSpaceBridge.ToProGpuColorSpace(info.ColorSpace);
         var texture = new GpuTexture(
             ctx,
             (uint)info.Width,
             (uint)info.Height,
-            TextureFormat.Rgba8Unorm,
+            textureFormat,
             TextureUsage.RenderAttachment | TextureUsage.CopySrc | TextureUsage.CopyDst | TextureUsage.TextureBinding,
             "SKSurface CPU-backed Backing Texture",
-            alphaMode: GpuTextureAlphaMode.Premultiplied
+            alphaMode: GpuTextureAlphaMode.Premultiplied,
+            colorSpace: colorSpace
         );
         return new SKSurface(ctx, info.Width, info.Height, texture, true, pixels, actualRowBytes, info.ColorType, info.AlphaType, info.ColorSpace, props: props);
     }
@@ -336,6 +346,10 @@ public partial class SKSurface : SKObject, IGpuFramebufferPresenter
         ArgumentNullException.ThrowIfNull(colorspace);
         var surface = Create(context, renderTarget, origin, colorType, props);
         surface._colorSpace = colorspace;
+        if (surface._gpuTexture is not null)
+        {
+            surface._gpuTexture.ColorSpace = SKColorSpaceBridge.ToProGpuColorSpace(colorspace);
+        }
         return surface;
     }
 
@@ -345,14 +359,17 @@ public partial class SKSurface : SKObject, IGpuFramebufferPresenter
         ArgumentNullException.ThrowIfNull(props);
         ValidateImageInfoDimensions(info, nameof(info));
 
+        var textureFormat = SKColorSpaceBridge.ResolveSurfaceTextureFormat(info.ColorType);
+        var colorSpace = SKColorSpaceBridge.ToProGpuColorSpace(info.ColorSpace);
         var texture = new GpuTexture(
             context.Context,
             (uint)info.Width,
             (uint)info.Height,
-            TextureFormat.Rgba8Unorm,
+            textureFormat,
             TextureUsage.RenderAttachment | TextureUsage.CopySrc | TextureUsage.CopyDst | TextureUsage.TextureBinding,
             "SKSurface Offscreen Texture",
-            alphaMode: GpuTextureAlphaMode.Premultiplied
+            alphaMode: GpuTextureAlphaMode.Premultiplied,
+            colorSpace: colorSpace
         );
         return new SKSurface(
             context.Context,
@@ -421,7 +438,8 @@ public partial class SKSurface : SKObject, IGpuFramebufferPresenter
 
     private byte[] ReadBackingTexturePixels()
     {
-        var readbackByteCount = checked(_width * _height * 4);
+        var bytesPerPixel = SKColorSpaceBridge.GetBytesPerPixelForTextureFormat(_gpuTexture!.Format);
+        var readbackByteCount = checked(_width * _height * bytesPerPixel);
         if (_readbackPixels is null ||
             _readbackPixels.Length != readbackByteCount)
         {
@@ -446,10 +464,7 @@ public partial class SKSurface : SKObject, IGpuFramebufferPresenter
 
     private SKImageInfo CreateBackingTextureReadbackInfo()
     {
-        var colorType = _gpuTexture!.Format is
-            TextureFormat.Bgra8Unorm or TextureFormat.Bgra8UnormSrgb
-                ? SKColorType.Bgra8888
-                : SKColorType.Rgba8888;
+        var colorType = SKColorSpaceBridge.ResolveColorTypeForTextureFormat(_gpuTexture!.Format);
         var alphaType = _gpuTexture.AlphaMode ==
             GpuTextureAlphaMode.Straight
                 ? SKAlphaType.Unpremul
@@ -628,7 +643,8 @@ public partial class SKSurface : SKObject, IGpuFramebufferPresenter
                     _gpuTexture.Format,
                     TextureUsage.TextureBinding | TextureUsage.CopyDst | TextureUsage.CopySrc,
                     "SKSurface Immutable Snapshot Generation",
-                    alphaMode: _gpuTexture.AlphaMode);
+                    alphaMode: _gpuTexture.AlphaMode,
+                    colorSpace: _gpuTexture.ColorSpace);
                 try
                 {
                     snapshotTexture.CopyBaseLevelRegionFrom(
@@ -697,7 +713,8 @@ public partial class SKSurface : SKObject, IGpuFramebufferPresenter
                 TextureUsage.RenderAttachment | TextureUsage.CopySrc |
                 TextureUsage.CopyDst | TextureUsage.TextureBinding,
                 "SKSurface Copy-on-write Backing Texture",
-                alphaMode: previousTexture.AlphaMode);
+                alphaMode: previousTexture.AlphaMode,
+                colorSpace: previousTexture.ColorSpace);
             try
             {
                 writableTexture.CopyBaseLevelRegionFrom(
